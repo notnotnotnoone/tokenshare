@@ -40,7 +40,7 @@ Each person needs:
 
 Say whether you want to use a friend's plan, share your own, or both. TokenShare checks this computer for what that needs and lists what's left to do. Then pick a way to finish:
 
-- **Set up for me** gets your own tools ready to share. It asks before downloading the Claude Code add-on (about 380 MB, installed into TokenShare's own folder, nothing global), starts each tool in an empty session to make sure it works, and offers to keep TokenShare running in the background.
+- **Set up for me** gets your own tools ready to share. It asks before downloading the Claude Code add-on (about 380 MB, installed into TokenShare's own folder, nothing global), starts each tool in an empty session to make sure it works, and offers to keep TokenShare running in the background. The add-on then updates itself, so friends get new Claude models.
 - **Copy prompt for agent** hands the job to your own agent, with what TokenShare found. The list updates while it works.
 
 Only tools that pass the test can be shared. You can rerun setup, or change the background options, from **Settings** at any time.
@@ -170,9 +170,10 @@ npm run quickstart          # picks quickstart.ps1 on Windows, quickstart.sh els
 
 ## Status
 
-TokenShare is **0.2.0** and early. What has been checked and what hasn't:
+TokenShare is **0.3.0** and early. What has been checked and what hasn't:
 
 - **Built and tested on Windows 11, x64.** Percentage shares, multi-tool codes and squads are new in 0.2.0 and covered by automated tests, but not yet used by hand between real people.
+- **Setup with an agent is new in 0.3.0.** The `tokenshare` command and the setup screen were tried on a computer that already had the tools. An agent hasn't yet done a full setup on a clean one.
 - **macOS has not been tried by hand on a Mac.** A GitHub Actions job runs the tests and builds the `.dmg` for Apple Silicon and Intel.
 - **Linux builds from source but is untested by us.**
 - **Sharing is covered by automated two-computer tests**, including a lender restart while a code is already in use. It has not yet been tried by hand between two separate computers, and redeeming a code into T3 Code on another person's machine has not been tested end to end.

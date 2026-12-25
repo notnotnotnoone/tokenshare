@@ -31,7 +31,7 @@ Turns run natively on the lender's own machine through the official CLI. Login t
 - Backend commands: `get_dashboard`, `set_profile`, `set_lending_enabled`, `add_local_provider`, `create_grant`, `get_grant_ticket`, `revoke_grant`, `accept_ticket`, `remove_borrowed_grant`, `sync_all_peers`, `get_setup`, `install_claude_helper`, `test_tool`, `set_background`, `get_checks`, `get_agent_prompt`.
 - Limits per grant: dollar cap, token cap, safety floor, reset window. Dollar figures are estimates.
 - The safety floor compares against the lender's own remaining quota on the tool being lent. TokenShare reads it from T3 Code's provider snapshot, or asks the `claude` CLI when T3 Code's copy is over five minutes old. Tools neither can read fall back to a number the lender types in, and the UI must say which it is.
-- Claude Code and OpenCode are always listed as local providers. Setup finds and tests them, and a code can only be made for a tool that passed. Claude Code needs a 380 MB add-on, downloaded only after the user agrees.
+- Claude Code and OpenCode are always listed as local providers. Setup finds and tests them, and a code can only be made for a tool that passed. Claude Code needs a 380 MB add-on, downloaded only after the user agrees and then kept up to date in the background, so friends get new models.
 - The user's own agent can set up and repair TokenShare through the `tokenshare` command. It is a capable agent: give it evidence and limits, not scripts. Making codes, limits and switching sharing on stay in the window.
 - Friends' prompts run on the lender's computer, unsandboxed and signed in as the lender. Setup and Share must say so.
 - Borrowed projects travel through their git remote, including uncommitted work. Setup and Redeem must say so.

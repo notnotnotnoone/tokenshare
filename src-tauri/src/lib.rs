@@ -457,10 +457,11 @@ pub fn run() {
             })?;
             let node = Arc::new(node);
 
-            // Both call tokio::spawn, which needs the runtime that setup itself runs outside of.
+            // These call tokio::spawn, which needs the runtime that setup itself runs outside of.
             let background_node = node.clone();
             tauri::async_runtime::spawn(async move {
                 spawn_quota_reader(background_node.store.clone());
+                tools::spawn_helper_updates(background_node.store.data_dir.clone());
                 spawn_background_sync(background_node);
             });
             let daemon_node = node.clone();
