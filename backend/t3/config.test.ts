@@ -367,3 +367,20 @@ describe("T3 Code provider edits", () => {
     expect(readdirSync(dirname(settingsPath)).filter((name) => name.endsWith(".lock") || name.endsWith(".tmp"))).toEqual([]);
   });
 });
+
+it("manages squad pools, and only deletes leftovers that run TokenShare's connector", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ts-t3-pools-"));
+  try {
+    const path = join(dir, "settings.json");
+    const connector = join(dir, "bin", "tokenshare-connector.cmd");
+    const mine = { driver: "acpRegistry", config: { commandPath: "my-own-tool" } };
+    writeFileSync(path, JSON.stringify({ providerInstances: { "squad-mine": mine } }));
+    const pool = { providerId: "squad-abc-claude-code", displayName: "Claude (Flat)", grantId: "squad-abc-claude-code" };
+    await repairT3(path, [pool], connector, 4242);
+    expect(Object.keys(JSON.parse(readFileSync(path, "utf8")).providerInstances).sort()).toEqual(["squad-abc-claude-code", "squad-mine"]);
+    await repairT3(path, [], connector, 4242);
+    expect(Object.keys(JSON.parse(readFileSync(path, "utf8")).providerInstances)).toEqual(["squad-mine"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
