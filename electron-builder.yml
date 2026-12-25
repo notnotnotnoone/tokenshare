@@ -28,24 +28,14 @@ mac:
     - target: dmg
       arch:
         - arm64
-  files:
-    - "!node_modules/@number0/iroh-darwin-x64{,/**/*}"
-    - "!node_modules/@number0/iroh-win32-*{,/**/*}"
-    - "!node_modules/@number0/iroh-linux-*{,/**/*}"
-    - "!node_modules/@number0/iroh-android-*{,/**/*}"
-    - "!node_modules/@number0/iroh-freebsd-*{,/**/*}"
 win:
   icon: build/icon.ico
   target:
     - target: nsis
       arch:
         - x64
-  files:
-    - "!node_modules/@number0/iroh-darwin-*{,/**/*}"
-    - "!node_modules/@number0/iroh-win32-arm64-msvc{,/**/*}"
-    - "!node_modules/@number0/iroh-linux-*{,/**/*}"
-    - "!node_modules/@number0/iroh-android-*{,/**/*}"
-    - "!node_modules/@number0/iroh-freebsd-*{,/**/*}"
+# No per-platform "files" lists: a list with only exclusions makes electron-builder pack the whole
+# repository. npm installs just this platform's iroh binary anyway.
 nsis:
   oneClick: false
   perMachine: false
