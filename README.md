@@ -1,55 +1,140 @@
 # TokenShare
 
-Peer-to-peer AI subscription sharing for friend groups—natively inside stock **T3 Code**, with zero OAuth-token proxying and zero central servers.
+**Pool your AI coding subscriptions with friends, right inside T3 Code.**
 
-## Install
+[![Latest release](https://img.shields.io/github/v/release/notnotnotnoone/tokenshare?style=flat-square&label=release)](https://github.com/notnotnotnoone/tokenshare/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/notnotnotnoone/tokenshare?style=flat-square&color=blue)](LICENSE)
+[![Platform: Windows x64](https://img.shields.io/badge/installer-Windows%20x64-4a4a4a?style=flat-square)](#download)
 
-`npm run installer` builds a Windows installer in `target/release/bundle/nsis`. Send that file to friends; they need neither Rust nor this repo. It isn't code-signed, so Windows SmartScreen asks them to confirm.
+![The TokenShare board in dark theme, showing sample data](docs/screenshots/board-dark.png)
 
-On first launch, **Set up for me** finds Claude Code and OpenCode, downloads the add-on Claude Code needs, tests each tool, and keeps TokenShare running in the tray. Sharing Claude Code needs Node.js 22 or newer.
+TokenShare lets a few friends share the unused part of their AI coding plans. You make a `TS-...` code with limits and send it to a friend. They paste it into TokenShare, and your Claude Code or OpenCode shows up in their **T3 Code** as a provider they can pick for any project.
 
-Borrowed projects need a git remote named `origin` that both people can access.
+Turns run on your computer, through the official CLI you are already signed in to. Your login never leaves your machine, and there is no TokenShare server in the middle.
 
-## Run from source
+## Download
 
-Run one command from the repo root (installs deps if needed, builds `tokenshare-shim`, and launches the Tauri tray app):
+**[Download the latest Windows installer](https://github.com/notnotnotnoone/tokenshare/releases/latest)** (Windows 10/11, x64, about 8 MB)
+
+The installer isn't code-signed yet. Windows SmartScreen will ask you to confirm: click **More info**, then **Run anyway**.
+
+Each person needs:
+
+- **T3 Code**, to use a friend's tool and to see your own quota.
+- **Git**, plus a shared remote. To borrow a friend's tool on a project, the project needs an `origin` remote that both of you can push to, such as a shared GitHub repo.
+- **Something to share:** [OpenCode](https://opencode.ai), or Claude Code with **Node.js 22 or newer** (TokenShare downloads the add-on Claude Code needs; see below).
+
+## First run
+
+Click **Set up for me**. It takes about 40 seconds on a normal connection and:
+
+- checks that T3 Code is installed;
+- finds Claude Code and OpenCode, asks before downloading the Claude Code add-on (about 380 MB, installed into TokenShare's own folder, nothing global), and starts each tool in an empty session to make sure it works;
+- offers to keep TokenShare running in the tray when you close the window and to start it with your computer;
+- explains what sharing means before you make your first code.
+
+Only tools that pass the test can be shared. You can rerun setup, or change the tray and startup options, from **Settings** at any time.
+
+<img src="docs/screenshots/setup.png" alt="The setup summary after Set up for me: Claude Code, OpenCode and T3 Code are ready" width="720">
+
+## How sharing works
+
+1. **Share.** In TokenShare, pick a friend's name, the tool, and the limits. **Create code** gives you a `TS-...` code to send them in chat.
+2. **Redeem.** They paste the code into **Redeem a code**. TokenShare adds you to their T3 Code settings as a local provider (something like *"Sam's Claude"*) and adds TokenShare's quota feed to T3 Code's usage limits. T3 Code picks up the change without a restart.
+3. **Work.** They open a project in T3 Code and pick your provider. Each turn runs on your computer, in its own copy of their project under `~/.tokenshare/worktrees/`, with its own tool process, so several friends can use your quota at once.
+4. **Sync back.** Before and after each turn, changes travel through the project's git remote. Uncommitted edits are included. Nothing touches their current branch or staging area, and the temporary `refs/tokenshare/<session>` ref on the remote is removed when the session ends. If a returning edit conflicts with something they changed, the patch is kept in the project's `.git` folder.
+
+Your T3 Code chats and history stay yours. A borrower can open only threads they started, and requests to list your other sessions, start their own MCP servers, or change your setup are refused.
+
+## The board
+
+| Light theme | Share a friend's tool |
+| --- | --- |
+| ![The board in light theme](docs/screenshots/board-light.png) | ![The Share sheet with a live preview of the friend's tile](docs/screenshots/share.png) |
+
+Everything about your quota in one place:
+
+- **Your own quota** shows how much is left, the session and weekly windows, how much is open to friends, and the floor where they get stopped.
+- **Friends using yours** shows what each friend has spent this window; whoever is running right now is highlighted, with turns, tokens and estimated spend.
+- **Lent this window** and **Next resets** show your total and when each friend's limit resets.
+- **Squad ledger** ranks the group by what they lent and took. It is the one place the app lets its hair down.
+- **Yours from friends** shows each friend's tool you can use: their remaining quota, yours left, status, and when it resets.
+
+Limits are set per friend in the Share sheet:
+
+- **Spend cap** in dollars, per window. Dollars are estimates at API prices, not what your plan actually costs.
+- **Token cap**, if you'd rather count tokens.
+- **Reset window:** every 5 hours, day, week, or never.
+- **Safety floor:** stop lending when your own remaining quota drops below 20, 30, 50 or 70 percent. It always uses the measured number below when one exists.
+
+**Pause all lending** stops every friend at once without revoking anyone. **Revoke** cuts one friend off for good; TokenShare asks first.
+
+## Where the quota numbers come from
+
+Your quota is measured, not typed in.
+
+1. **T3 Code first.** TokenShare reads the provider snapshots T3 Code saves in `~/.t3/caches/` (for Claude Code and OpenCode). It refreshes its reading every minute.
+2. **Claude Code backup.** If T3 Code's copy is more than five minutes old (30 seconds after you press Refresh), TokenShare asks the official `claude` CLI the same `get_usage` question T3 Code asks. No prompt runs, and TokenShare never sees your login token.
+3. **Typed in by hand.** A tool neither route can read uses the percentage you enter, and the board says it was set by you.
+
+Remaining quota is 100 minus the most-used whole-plan window. Limits for a single model are ignored, a window past its reset counts as unused, and a failed check keeps the last known reading.
+
+The safety floor for a friend is checked against this number for the tool you are sharing with them.
+
+## What you're agreeing to
+
+Sharing here is generous, and it trusts people. Read this before you send a code.
+
+- **Their prompts run on your computer, signed in as you.** The tool can read and change any file your account can, not just the project copy. There is no sandbox. The borrower answers the tool's permission prompts. Only share with people you trust.
+- **Your accepted codes stay valid across restarts.** TokenShare saves a network identity in `~/.tokenshare/identity.key`, so codes you already sent keep working after you restart the app. Revoking a friend, or the **Lending on** switch, ends access.
+- **Borrowing sends your project through your git remote.** That includes uncommitted changes, to whoever controls that remote (in practice, your friend). Don't borrow on a project with secrets you don't want on that remote.
+- **Connections are peer-to-peer and encrypted.** TokenShare uses [Iroh](https://www.iroh.computer) (QUIC with hole punching and relay fallback). Iroh's public relay servers only help two machines find each other and forward encrypted packets when a direct connection isn't possible.
+
+## Build from source
+
+To build or change TokenShare you need:
+
+- Rust (stable, via [rustup](https://rustup.rs)) and Node.js 20+ with npm
+- Git
+- On Linux, Tauri's system dependencies ([listed here](https://v2.tauri.app/start/prerequisites/))
+
+From the repo root, one command installs frontend dependencies, builds the shim, and launches the app in development mode:
 
 ```powershell
-# Cross-platform (Windows / macOS / Linux)
-npm run quickstart
-
-# Or directly:
-.\quickstart.ps1   # Windows
-./quickstart.sh    # macOS / Linux
+npm run quickstart          # picks quickstart.ps1 on Windows, quickstart.sh elsewhere
 ```
 
-Then use **Share with a friend** to make a `TS-...` code, or **Redeem a code** to paste a friend's. Redeeming adds their plan and its limits to T3 Code.
+| Task | Command |
+| --- | --- |
+| Run all Rust tests | `cargo test --workspace` |
+| Run the three opt-in live checks (real `claude` CLI, real tools, two nodes over the public relay; needs accounts and network) | `cargo test --workspace -- --ignored` |
+| Type-check and build the UI | `npm run build` |
+| Build a Windows installer into `target/release/bundle/nsis/` | `npm run installer` |
+| Run the desktop app in dev mode | `npm run tauri dev` |
 
-## How It Works
-- **Native ACP Delegation (Route B):** Every friend stays logged into their own official CLI (`claude-agent-acp`, `opencode acp`, or any local ACP command) on their own machine.
-- **Serverless P2P (Iroh):** Lenders mint a single `TS-...` invite code. Borrowers paste it into TokenShare to connect over QUIC P2P (with automatic NAT hole-punching and relay fallback).
-- **Stock T3 Code UI:** TokenShare auto-registers `"Jeremy's Claude"` as a Local ACP provider in `~/.t3/userdata/settings.json` and exposes `http://127.0.0.1:4242/quotas` for T3 Code's `Usage → Limits` tab.
-- **Invisible Shadow-Ref Auto-Git Sync:** Uncommitted edits are snapshotted via a temporary Git index into `refs/tokenshare/<session>` before each turn and applied back cleanly after each turn—never touching your branch or staging area.
-- **Separate Project Copies:** Every thread gets its own `~/.tokenshare/worktrees/<session>` copy, removed when the session ends. This is not a sandbox: a friend can have the tool read and change other files on your computer, so share only with people you trust.
-- **Your Chats Stay Yours:** Borrowers can open only threads they started. Requests to list your other sessions, start their own MCP servers or change your setup are refused.
-- **Composable Grant Policies:** Enforce per-friend USD/token budgets, lender personal safety floors (`lenderMinRemainingPct`), or both, plus instant revoke.
-- **Measured Safety Floors:** Your own remaining quota comes from T3 Code's local provider snapshots (`~/.t3/caches`). For Claude Code, TokenShare asks the official `claude` CLI when that copy is over five minutes old. No prompt is run and no login token is read. Tools neither can read use a number you set by hand.
-- **Group Scoreboard:** Peers gossip usage ledger deltas over Iroh CRDT so everyone sees a live donor vs. freeloader leaderboard.
+`cargo test --workspace` runs 32 automated tests, including a full lender-and-borrower session over two local TokenShare nodes (needs Node.js and git).
 
-## Workspace Layout
-- `crates/tokenshare-core` — Grant policy engine, `TS-...` tickets, T3 `/quotas` schema, T3 `settings.json` patcher, shadow-ref Git sync, CRDT scoreboard.
-- `crates/tokenshare-p2p` — Iroh P2P node, parallel worktree ACP runner, local HTTP/WS daemon (`127.0.0.1:4242`).
-- `crates/tokenshare-shim` — Lightweight CLI spawned by T3 Code as a Local ACP command.
-- `src-tauri` + `src/` — Tauri v2 desktop tray app (React + TypeScript + Tailwind).
+### Project layout
 
-## Development
-```bash
-# Run all Rust tests, including a borrower and lender connected end to end (needs Node.js and git)
-cargo test --workspace
+| Path | What it is |
+| --- | --- |
+| `crates/tokenshare-core` | Grant policy and limits, `TS-...` codes, T3 Code quota format and `settings.json` patcher, shadow-ref git sync, shared ledger |
+| `crates/tokenshare-p2p` | Iroh node, lender sessions and worktree tool runner, quota reader, local HTTP/WebSocket daemon on `127.0.0.1:4242` |
+| `crates/tokenshare-shim` | Small CLI that T3 Code starts for a borrowed provider; bridges ACP over stdio to the local daemon |
+| `src-tauri` | Tauri v2 desktop app: tray, startup, commands, saved state in `~/.tokenshare/` |
+| `src` | React + TypeScript UI: the board, sheets, glass rendering |
+| `docs/SPEC.md` | Design specification |
+| `DESIGN.md` | Colors, type, layout rules and the glass system |
 
-# Build the React frontend
-npm run build
+## Status
 
-# Run the Tauri desktop app in dev mode
-npm run tauri dev
-```
+TokenShare is **0.1.0** and early. What has been checked and what hasn't:
+
+- **Tested on Windows 11, x64.** The installer is built and tested there, including setup, tray and startup, creating and revoking a code, and reading live quota from T3 Code.
+- **macOS and Linux build from source but are untested by us.** Tiles should bend light there too; the rest of the glass falls back to frosted blur.
+- **Sharing is covered by automated two-computer tests**, including a lender restart while a code is already in use. It has not yet been tried by hand between two separate computers, and redeeming a code into T3 Code on another person's machine has not been tested end to end.
+- **No sandbox**, no code signing, and no installer for platforms other than Windows x64 yet.
+
+## License
+
+[MIT](LICENSE). Use it, change it, share it.

@@ -2,6 +2,7 @@
   "name": "tokenshare",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "quickstart": "node -e \"const cp=require('child_process'); const cmd=process.platform==='win32'?'powershell -ExecutionPolicy Bypass -File ./quickstart.ps1':'bash ./quickstart.sh'; cp.execSync(cmd,{stdio:'inherit'})\"",
