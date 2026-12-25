@@ -256,7 +256,7 @@ TokenShare is **0.4.1** and early. What has been checked and what hasn't:
 - **In-app updating hasn't yet installed a real published release.** It is covered by tests and by the packaged Windows app finding a stand-in release.
 
 - **Windows x64 and Apple Silicon macOS are the only targets.** The TypeScript + Electron rewrite is covered by unit tests and by automated two-computer end-to-end tests over real Iroh and git. The GitHub Actions workflow builds and tests both platforms.
-- **v0.4.0 hasn't yet been tried by hand between two separate computers.** Treat it as early until it has been tried that way; v0.3.0's real-world testing does not carry over to the new protocol.
+- **v0.4.1 hasn't yet been tried by hand between two separate computers.** Treat it as early until it has been tried that way; v0.3.0's real-world testing does not carry over to the new protocol.
 - **macOS is built by CI but not yet tried by hand on a Mac.** The `.dmg` is ad-hoc signed, not notarized.
 - **No sandbox, no Apple Developer ID or Windows code signing, and no Linux or Intel Mac build.**
 

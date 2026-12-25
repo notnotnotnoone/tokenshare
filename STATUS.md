@@ -5,14 +5,13 @@ this branch is `release/v0.4.1`: the same commits without the internal audit not
 
 ## Next
 
-1. Try 0.4.0 between two real computers, ideally one Windows and one Mac.
-2. Release 0.4.1, which adds the in-app update button (not yet published). Friends on 0.4.0 install
-   it by hand once. Then publish a later release and check that a 0.4.1 copy updates to it.
+1. Try 0.4.1 between two real computers, ideally one Windows and one Mac.
+2. After the next release, check that a 0.4.1 copy updates to it. 0.4.0 installs 0.4.1 by hand.
 3. Bring `master` up to date: its front page still describes 0.3.0, though its download link now
-   gives 0.4.0. Needs the owner's OK.
+   gives 0.4.1. Needs the owner's OK.
 4. The low-priority review findings left over are in the local audit notes.
 
-v0.4.0 is the latest release on GitHub. v0.3.0 has no auto-updater, so nothing installs by itself.
+v0.4.1 is the latest release on GitHub. v0.3.0 has no auto-updater, so nothing installs by itself.
 
 ## Layout
 
