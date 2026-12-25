@@ -31,7 +31,7 @@ import {
   type AppContext,
 } from "./context";
 import { checkedWindow, endsAt, TEN_YEARS_SECS } from "./sharing";
-import { joinSquad, publishSquad } from "./squads";
+import { joinSquad } from "./squads";
 import { shimExists, t3Target } from "./t3";
 import { borrowedView, grantView } from "./views";
 
@@ -154,8 +154,8 @@ function planShareOf(raw: unknown): PlanShare | null {
   return { window: share.window, percent: share.percent };
 }
 
-/** Makes one grant per tool and one code for all of them. */
-export async function createGrant(context: AppContext, input: CreateGrantInput): Promise<CreatedCode> {
+/** Checks what was asked for and makes one grant per tool, without keeping them yet. */
+export function buildGrants(context: AppContext, input: CreateGrantInput): Grant[] {
   if (!input || typeof input !== "object") throw new Error("That request isn't valid.");
   const state = context.store.state;
   const now = clock(context);
@@ -252,9 +252,15 @@ export async function createGrant(context: AppContext, input: CreateGrantInput):
     grants.push(grant);
   }
 
+  return grants;
+}
+
+/** Makes one grant per tool and one code for all of them. */
+export async function createGrant(context: AppContext, input: CreateGrantInput): Promise<CreatedCode> {
+  const grants = buildGrants(context, input);
   // Encode before saving, so a failed encode never leaves an orphan grant behind.
   const ticketCode = encodeGrants(context, grants);
-  state.issuedGrants.push(...grants);
+  context.store.state.issuedGrants.push(...grants);
   await context.store.save();
   return { grants: grants.map(grantView), ticketCode };
 }
@@ -272,22 +278,13 @@ export async function getGrantTicket(context: AppContext, grantId: string): Prom
   return encodeGrants(context, grants);
 }
 
-/** Ends a code, with every tool on it. */
+/** Ends a code or a share sent to people, with every tool on it. */
 export async function revokeGrant(context: AppContext, grantId: string): Promise<void> {
   const state = context.store.state;
   const grant = state.issuedGrants.find((candidate) => candidate.id === grantId);
   if (!grant) throw new Error("Grant not found");
-  const affected = state.issuedGrants.filter((candidate) => sameCode(candidate, grant));
-  const squadIds = new Set<string>();
-  for (const item of affected) {
-    item.revoked = true;
-    if (item.squadId !== null) squadIds.add(item.squadId);
-  }
-  if (squadIds.size === 0) {
-    await context.store.save();
-    return;
-  }
-  for (const squadId of squadIds) await publishSquad(context, squadId);
+  for (const item of state.issuedGrants) if (sameCode(item, grant)) item.revoked = true;
+  await context.store.save();
 }
 
 function notReached(ticket: GrantTicket): BorrowedQuota {

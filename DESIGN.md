@@ -167,22 +167,22 @@ One family does everything. Contrast comes from size and tight tracking rather t
 
 ## Layout
 
-The board is a grid with 10px gaps that scrolls instead of cramming. Quota and squad share the top row at every size. From 900px wide, friend cards and the live tile stand two rows tall beside what you can borrow, with spend and resets under it and the ledger across the bottom. Below 900px, what you can borrow takes a full row of its own, straight under the top row. The minimum window is 780 by 540. Content stops growing at 1440px wide.
+The board is a grid with 10px gaps that scrolls instead of cramming. The people tile takes the left half at every size. From 900px wide, your quota sits at the top right with the live tile, spend and resets under it, and the ledger runs across the bottom. Below 900px, spend and resets get a row of their own under the people and live tiles. The minimum window is 780 by 540. Content stops growing at 1440px wide.
 
 Tiles use 14px by 16px padding. Sheets use 24px.
 
 ## Elevation & Depth
 
-Tiles are nearly flat: a one-pixel top highlight and a faint shadow. Depth comes from overlap, where friend cards stack and glass sits over color.
+Tiles are nearly flat: a one-pixel top highlight and a faint shadow. Depth comes from glass over color, and from menus and sheets above the board.
 
 **Shadow Vocabulary**
 
-- **Lift**: `0 -6px 14px -9px #0006` in light, `0 -9px 22px -10px #000b` in dark. Between stacked cards.
+- **Lift**: `0 -6px 14px -9px #0006` in light, `0 -9px 22px -10px #000b` in dark. On the share preview card and the first-run art.
 - **Sheet**: `0 24px 60px -20px #0008`. Under sheets only.
 
 ### Named Rules
 
-**The Glass Needs Color Rule.** Glass is used for the quota handle, the friend card panel, the live reset panel, and sheets. Each has color moving behind it. Anywhere else gets a solid fill. With reduced transparency turned on, all four become solid or lose their blur.
+**The Glass Needs Color Rule.** Glass is used for the quota handle, the live reset panel, and sheets. Each has color moving behind it. Anywhere else gets a solid fill. With reduced transparency turned on, all three become solid or lose their blur.
 
 ## Shapes
 
@@ -192,25 +192,23 @@ Corners step down with size: sheets 24px, tiles 18px, cards 14px, controls 10px,
 
 ### Buttons
 
-Compact and quiet, with one loud one. Default buttons use the raised fill. **Solid** inverts text and background, and the top bar has exactly one: "Share with a friend". **Danger** appears only as the final confirm step. Hover darkens the fill, press scales to 0.98, focus is a 2px outline in the text color, and disabled drops to 60% opacity.
+Compact and quiet, with one loud one. Default buttons use the raised fill. **Solid** inverts text and background, and the top bar has exactly one: "Invite a friend". **Danger** appears only as the final confirm step. Hover darkens the fill, press scales to 0.98, focus is a 2px outline in the text color, and disabled drops to 60% opacity.
 
 ### Tiles
 
 A solid panel with its name at the top left and at most one control at the top right. Empty tiles keep their shape with ghost bars or rows in the raised fill, plus one sentence saying what will appear.
 
-### Friend card stack
+### People tile
 
-The signature component. One gradient card per friend, stacked with names and amounts showing. Clicking a card brings it to the front, and its details and actions sit in the glass panel below.
+The signature component. One row per person: avatar, name, a Share button, then a line per tool for what you get and what they get, with twelve ticks and the percent left in that person's color. A share that isn't running yet says why in words instead of ticks. The whole row opens that person's sheet. "Everyone" is the last row once there are three of you, and people you only swapped codes with sit under "Not in a squad". A share waiting for your answer is a solid card in the sender's color at the top, above everything else, whichever squad it came from.
+
+The title becomes a picker when you are in more than one squad. Less common actions (invite, one-time code, another squad, leave) live in the "…" menu beside it.
 
 ### Quota strip
 
-Two rows of fifty bars per plan: the 5-hour limit first and larger, the weekly limit under it. Each says how much is left and when it resets. Orange is yours, striped is promised to friends and squads and not used yet, and the rest is gone.
+Two rows of fifty bars per plan: the 5-hour limit first and larger, the weekly limit under it. Each says how much is left and when it resets. Orange is yours, striped is promised to friends and not used yet, and the rest is gone.
 
 A tool that can't be measured gets one strip to drag instead. There, short gray bars are kept back and tall orange ones are open to friends. The glass marker sits at the current amount and shows a grip only when the number is typed in by hand and can be dragged. The tile always says where the number came from.
-
-### Squad tile
-
-The squad's pool for one tool and one limit: a large total, then one bar split into each member's color. The bright part of a segment is what they have left. Members who are offline are faded and not counted. Five buttons add a slice of your own limit in one tap, and the line above them confirms it and offers Undo. Everything slower, such as dollars, inviting and leaving, is in the squad's sheet.
 
 ### Segments and options
 

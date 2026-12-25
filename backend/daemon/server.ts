@@ -6,14 +6,14 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import { z } from "zod";
-import { buildT3QuotasPayload, type PoolAccount } from "../domain/quotas";
+import { buildT3QuotasPayload } from "../domain/quotas";
 import { silentLog, type Log } from "../log";
 import type { Network } from "../net/channel";
 import { redact } from "../redact";
 import type { Store } from "../store";
-import type { BorrowedQuota, GrantTicket } from "../types";
+import type { GrantTicket } from "../types";
 import { errorText, safeEqual, withTimeout } from "../util";
-import { MAX_ACP_LINE, type AcpHello } from "../wire";
+import { MAX_ACP_LINE } from "../wire";
 import { KEY_HEADER, keyPath, localKey, onlyThisUser } from "./key";
 import { relay } from "./relay";
 
@@ -21,22 +21,7 @@ const MAX_BODY = 64 * 1024;
 const MAX_SESSIONS = 64;
 const RETRY_MS = 5_000;
 
-export interface SquadPick {
-  ticket: GrantTicket;
-  /** Proof of membership for the friend's computer. */
-  squad: NonNullable<AcpHello["squad"]>;
-}
-
-/** Which member's share in which pool. */
-export interface ShareAt {
-  poolId: string;
-  peerId: string;
-  grantId: string;
-}
-
-export type QuotaPools = () => PoolAccount[] | Promise<PoolAccount[]>;
-
-interface DaemonContextBase {
+export interface DaemonContext {
   store: Store;
   network: Network;
   /** TokenShare's version, told by /health. */
@@ -45,12 +30,10 @@ interface DaemonContextBase {
   /** Does what the `tokenshare` command asked. Failures are Errors a person can act on. */
   localCommand(command: string, args: Record<string, unknown>): Promise<unknown>;
   /**
-   * A friend's share from a squad pool, leaving out grant ids that just failed. Null when no squad
-   * has this pool; an error says why none of its shares can be used.
+   * One of the shares behind an entry for someone in a squad, leaving out grant ids that just
+   * failed. Null when there is no such entry; an error says why none of them can be used.
    */
-  pickShare(poolId: string, skip: ReadonlySet<string>): Promise<SquadPick | { error: string } | null>;
-  /** What a live session said is left of a squad share. */
-  shareUsage(share: ShareAt, quota: BorrowedQuota): void;
+  pickShare(entry: string, skip: ReadonlySet<string>): Promise<{ ticket: GrantTicket } | { error: string } | null>;
   /** Runs once a session with a friend is over, to swap usage records. */
   afterSession(ticket: GrantTicket): Promise<unknown>;
   /** Defaults to the saved port. */
@@ -60,12 +43,6 @@ interface DaemonContextBase {
   /** Milliseconds, for exact tests. */
   now?: () => number;
 }
-
-export type DaemonContext = DaemonContextBase &
-  (
-    | { /** The squad pools /quotas lists after the borrowed tools. */ quotaPools: QuotaPools; quotas?: QuotaPools }
-    | { quotas: QuotaPools; quotaPools?: QuotaPools }
-  );
 
 export interface Daemon {
   readonly port: number;
@@ -151,14 +128,8 @@ export async function startDaemon(context: DaemonContext): Promise<Daemon> {
       return reply(response, 200, { ok: true, nodeId: context.network.id, version: context.version });
     }
     if (route === "GET /quotas") {
-      let pools: PoolAccount[] = [];
-      try {
-        pools = (await (context.quotaPools ?? context.quotas)?.()) ?? [];
-      } catch (error) {
-        log.warn("Couldn't work out the squad pools", error);
-      }
       const grants = context.store.state.borrowedGrants.map((borrowed) => borrowed.quota);
-      return reply(response, 200, buildT3QuotasPayload(grants, pools, context.now?.() ?? Date.now()));
+      return reply(response, 200, buildT3QuotasPayload(grants, context.now?.() ?? Date.now()));
     }
     if (route === "POST /local") return local(request, response);
     reply(response, 404, { error: "Not found" });

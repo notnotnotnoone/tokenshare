@@ -42,7 +42,7 @@ export function world() {
   };
 }
 
-export function lend(lender: Computer, policy: Partial<GrantPolicy> = { maxCostUsd: 10 }, squadId?: string): Grant {
+export function lend(lender: Computer, policy: Partial<GrantPolicy> = { maxCostUsd: 10 }, to?: { squad: Squad; peers: Computer[] }): Grant {
   const grant = createGrant(
     lender.store.state.displayName,
     "friend",
@@ -51,7 +51,14 @@ export function lend(lender: Computer, policy: Partial<GrantPolicy> = { maxCostU
     grantPolicy.parse(policy),
     NOW,
   );
-  if (squadId) grant.squadId = squadId;
+  if (to) {
+    grant.direct = {
+      squadId: to.squad.id,
+      everyone: false,
+      startSecs: null,
+      to: to.peers.map(({ network, store }) => ({ peerId: network.id, name: store.state.displayName, answer: "accepted" })),
+    };
+  }
   lender.store.state.issuedGrants.push(grant);
   return grant;
 }

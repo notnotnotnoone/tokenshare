@@ -10,12 +10,8 @@ import type { Runtime } from "./commands/context";
 import { gossipWithTicket } from "./commands/pools";
 import { refreshT3 } from "./commands/local";
 import { toolOptions } from "./commands/setup";
-import {
-  peerContextFor,
-  pickSquadShare,
-  poolAccounts,
-  updateSquadShareUsage,
-} from "./app/squads";
+import { pickDirectShare } from "./app/direct";
+import { peerContextFor } from "./app/squads";
 import { startDaemon, type Daemon } from "./daemon/server";
 import { VERSION } from "./doctor";
 import type { Backend, BackendOptions } from "./host";
@@ -199,10 +195,6 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       turns,
       allowLocalRemotes: env.TOKENSHARE_ALLOW_LOCAL_REMOTES === "1",
       refreshSoon: () => runtime.refreshQuotasSoon(),
-      sessionsChanged: (grantId: string) => {
-        const grant = store!.state.issuedGrants.find((g) => g.id === grantId);
-        if (grant?.squadId) void runtime.syncSquads(grant.squadId);
-      },
     } as PeerContext;
 
     startPeer(runtime.peer);
@@ -214,11 +206,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       port: options.port,
       now,
       localCommand: (command, args) => runLocalCommand(runtime, command, args),
-      quotaPools: () => poolAccounts(runtime),
-      pickShare: (poolId, skip) => pickSquadShare(runtime, poolId, skip),
-      shareUsage: (share, quotaUpdate) => {
-        void updateSquadShareUsage(runtime, share, quotaUpdate);
-      },
+      pickShare: (entry, skip) => pickDirectShare(runtime, entry, skip),
       afterSession: async (ticket) => {
         await gossipWithTicket(runtime, ticket).catch((error) =>
           log.info(`Couldn't swap usage records after a session: ${error instanceof Error ? error.message : String(error)}`),

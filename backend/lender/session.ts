@@ -12,6 +12,7 @@ import {
   sessionId as acpSessionId,
 } from "../acp/messages";
 import { AcpChildHandle } from "../acp/runner";
+import { recipientOf } from "../domain/direct";
 import { denyMessage, isLive, recordTurn } from "../domain/grant";
 import { insertRecord, newUsageRecord } from "../domain/scoreboard";
 import {
@@ -27,7 +28,7 @@ import type { Channel, Network } from "../net/channel";
 import type { Turns } from "../quota/turns";
 import type { Store } from "../store";
 import { findTool } from "../tools";
-import type { ActiveSession, BorrowedQuota, Grant, LocalProvider } from "../types";
+import type { ActiveSession, BorrowedQuota, Grant, LocalProvider, SharedThread } from "../types";
 import { errorText, randomHex, shortName, sleep, withTimeout } from "../util";
 import {
   acpHello,
@@ -293,7 +294,7 @@ class LenderSession {
    */
   #stopIfRevoked(): void {
     if (this.#promptByThread.size === 0) return;
-    if (!shareEnded(this.#store.state, this.#liveGrant(), this.#peerId, this.#me)) return;
+    if (!shareEnded(this.#store.state, this.#liveGrant(), this.#peerId)) return;
     clearInterval(this.#revokeCheck);
     const message = "Your friend has stopped sharing this with you.";
     const quota = this.#currentQuota();
@@ -462,10 +463,19 @@ class LenderSession {
     return null;
   }
 
+  /** Opened through this share, or by the same person through another share of the same tool. */
+  #ownsThread(thread: SharedThread): boolean {
+    if (thread.peerId !== undefined && thread.peerId !== this.#peerId) return false;
+    if (thread.grantId === this.#grantId) return true;
+    const { issuedGrants } = this.#store.state;
+    const from = issuedGrants.find((one) => one.id === thread.grantId);
+    return !!thread.peerId && !!from?.direct && !!this.#liveGrant()?.direct && from.localProviderId === this.#provider.id;
+  }
+
   #folderOf(thread: string): string | null {
     if (!thread || thread.length > 512 || !Object.hasOwn(this.#store.state.sharedThreads, thread)) return null;
     const found = this.#store.state.sharedThreads[thread];
-    if (found.grantId !== this.#grantId || !isSessionId(found.folder)) return null;
+    if (!this.#ownsThread(found) || !isSessionId(found.folder)) return null;
     return found.folder;
   }
 
@@ -562,10 +572,21 @@ class LenderSession {
       const shared = state.sharedThreads[id];
       const grant = state.issuedGrants.find((one) => one.id === shared.grantId);
       // Revoked and expired grants must not keep their threads on this computer.
-      if (!grant || !isLive(grant, now)) delete state.sharedThreads[id];
+      if (grant && isLive(grant, now)) continue;
+      // Unless the same person has another share of the tool to carry on with.
+      const carriesOn =
+        !!shared.peerId &&
+        !!grant?.direct &&
+        state.issuedGrants.some(
+          (one) =>
+            isLive(one, now) &&
+            one.localProviderId === grant.localProviderId &&
+            recipientOf(one, shared.peerId!)?.answer === "accepted",
+        );
+      if (!carriesOn) delete state.sharedThreads[id];
     }
     Object.defineProperty(state.sharedThreads, threadId, {
-      value: { grantId: this.#grantId, folder: entry.name },
+      value: { grantId: this.#grantId, folder: entry.name, peerId: this.#peerId },
       enumerable: true,
       writable: true,
       configurable: true,
@@ -916,7 +937,7 @@ class LenderSession {
           const state = this.#store.state;
           if (
             Object.hasOwn(state.sharedThreads, pending.thread) &&
-            state.sharedThreads[pending.thread].grantId === this.#grantId
+            this.#ownsThread(state.sharedThreads[pending.thread])
           ) {
             delete state.sharedThreads[pending.thread];
             await this.#saveState("a deleted thread");
@@ -1064,7 +1085,7 @@ export async function serveSession(channel: Channel, context: LenderContext): Pr
   }
   let admission: ReturnType<typeof admit>;
   try {
-    admission = admit({ store, turns: context.turns, me }, channel.peerId, hello, clock());
+    admission = admit({ store, turns: context.turns }, channel.peerId, hello, clock());
   } catch (error) {
     log.warn("Couldn't check a friend's session", error);
     await sendOnce(channel, { type: "error", message: "TokenShare couldn't check that session. Try again." }, log);

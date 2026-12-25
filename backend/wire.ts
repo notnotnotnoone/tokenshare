@@ -1,6 +1,6 @@
 // Messages between computers. Every one is one line of JSON and is parsed with these before use.
 import { z } from "zod";
-import { borrowedQuota, isoTime, memberRecord, plainId, usageRecord } from "./types";
+import { borrowedQuota, grantTicket, isoTime, MAX_SECS, memberRecord, plainId, usageRecord } from "./types";
 
 export const ALPN_ACP = "tokenshare/acp/2";
 export const ALPN_CONTROL = "tokenshare/control/2";
@@ -23,7 +23,7 @@ export const acpHello = z.object({
   secret: plainId,
   sessionId: plainId,
   borrowerName: z.string().max(200),
-  /** Sent when the share came from a squad pool: proof of membership. */
+  /** Older versions prove squad membership here. Nothing reads it now. */
   squad: nullable(z.object({ squadId: plainId, secret: plainId, record: memberRecord })),
 });
 
@@ -72,6 +72,16 @@ export const controlRequest = z.discriminatedUnion("type", [
     members: z.record(z.string(), memberRecord),
     sentAt: isoTime.optional(),
   }),
+  /** Shares for the person asked, repeated until they answer. */
+  z.object({
+    type: z.literal("offerShare"),
+    squadId: plainId,
+    secret: plainId,
+    offerId: plainId,
+    startSecs: nullable(z.number().int().positive().max(MAX_SECS)),
+    items: z.array(z.object({ ticket: grantTicket, tool: z.string().min(1).max(80) })).min(1).max(64),
+  }),
+  z.object({ type: z.literal("answerShare"), offerId: plainId, accept: z.boolean() }),
 ]);
 
 export const controlError = z.enum(["unknownGrant", "notMember", "badRequest", "other"]).catch("other");
@@ -80,6 +90,7 @@ export const controlResponse = z.discriminatedUnion("type", [
   z.object({ type: z.literal("quota"), quota: borrowedQuota }),
   z.object({ type: z.literal("gossipAck"), records: z.array(usageRecord).max(5000) }),
   z.object({ type: z.literal("squad"), members: z.record(z.string(), memberRecord) }),
+  z.object({ type: z.literal("offerAnswer"), answer: z.enum(["asked", "accepted", "declined"]) }),
   z.object({ type: z.literal("error"), message: z.string(), code: controlError.default("other") }),
 ]);
 

@@ -4,12 +4,14 @@ import type { PersistedState, Squad, UsageRecord } from "../types";
 
 /**
  * Only records this computer lent, since nobody accepts any other kind: those lent to the peer,
- * and for a squad also those lent out of its pool. Nothing from unrelated friends.
+ * and for a squad also those lent to others in it. Nothing from unrelated friends.
  */
 export function recordsFor(state: PersistedState, me: string, peerId: string, squad: Squad | null): UsageRecord[] {
   const lent = recordsToSend(state.ledger, me, { peerId, squad: squad !== null }).filter((r) => r.lenderPeerId === me);
-  const pool = new Set(state.issuedGrants.filter((g) => squad && g.squadId === squad.id).map((g) => g.id));
-  return lent.filter((r) => r.borrowerPeerId === peerId || pool.has(r.grantId));
+  const inSquad = new Set(
+    state.issuedGrants.filter((g) => squad && (g.direct?.squadId ?? g.squadId) === squad.id).map((g) => g.id),
+  );
+  return lent.filter((r) => r.borrowerPeerId === peerId || inSquad.has(r.grantId));
 }
 
 /** Keeps what the peer may tell this computer: their own lending, to it or within the squad. */

@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import type { ActiveSessionInfo, BorrowedGrant, DashboardSnapshot, Ends, Grant, GrantPolicy, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
+import type { ActiveSessionInfo, BorrowedGrant, DashboardSnapshot, Ends, Grant, GrantPolicy, PlanWindow, ProviderQuota, QuotaWindow, Recipient } from "../types";
 
 export const DEFAULT_FLOOR = 30;
 
@@ -146,7 +146,7 @@ export type Limit =
 
 type Stopped = "revoked" | "expired" | "paused" | "used-up" | "drained" | "unreadable" | "floor";
 
-/** One code you made. It can cover several tools. */
+/** One code you made, or one share you sent to people in a squad. It can cover several tools. */
 export interface Friend {
   /** The id of the code's first grant. */
   id: string;
@@ -169,9 +169,14 @@ export interface Friend {
   resetsAt: number | null;
   expiresAt: number | null;
   createdAt: number;
-  /** The squad this reaches them through, or null for a code of their own. */
-  squad: string | null;
-  /** Revoked or expired: the code is over either way. */
+  /** Who it was sent to, or null for a code. */
+  to: Recipient[] | null;
+  /** Sent to everyone in a squad, who all draw from this one amount. */
+  everyone: boolean;
+  squadId: string | null;
+  /** How long it lasts once someone accepts, until they do. */
+  startSecs: number | null;
+  /** Revoked or expired: it is over either way. */
   revoked: boolean;
   session: ActiveSessionInfo | null;
   /** Why the friend can't start a turn right now, or null if they can. */
@@ -222,7 +227,7 @@ function planLeft(grant: Grant, data: DashboardSnapshot, now: number): { left: n
 
 const REASONS: Record<Stopped, string> = {
   revoked: "Access ended",
-  expired: "Code expired",
+  expired: "Time ran out",
   paused: "Paused by you",
   "used-up": "Limit reached",
   drained: "Your own plan ran out",
@@ -271,16 +276,18 @@ function toFriend(grants: Grant[], data: DashboardSnapshot, now: number): Friend
   const tightest = (working.length ? working : tools).reduce<number | null>((low, t) => (t.plan && (low === null || t.plan.left < low) ? t.plan.left : low), null);
   const stopped = working.length ? null : tools[0].stopped;
   const earliest = (times: (number | null)[]) => times.reduce<number | null>((low, at) => (at !== null && (low === null || at < low) ? at : low), null);
+  const direct = first.direct ?? null;
+  const name = nameOf(first, data);
   const names = grants.map((g) => data.localProviders.find((p) => p.id === g.localProviderId)?.displayName ?? ownedLabel(g.label, g.lenderName));
   const session = data.activeSessions.find((s) => grants.some((g) => g.id === s.grantId)) ?? null;
 
   return {
     id: first.id,
     codeId: first.codeId ?? null,
-    name: first.borrowerName,
+    name,
     tool: joinNames(names),
     tools: names,
-    color: friendColor(first.borrowerName),
+    color: friendColor(name),
     spent,
     tokens,
     turns,
@@ -292,7 +299,10 @@ function toFriend(grants: Grant[], data: DashboardSnapshot, now: number): Friend
     resetsAt: earliest(share ? tools.map((t) => t.plan?.resetsAt ?? null) : usage.map((u) => u.end)),
     expiresAt: lastEnd === Infinity ? null : lastEnd,
     createdAt: Date.parse(first.createdAt),
-    squad: null,
+    to: direct?.to ?? null,
+    everyone: direct?.everyone === true,
+    squadId: direct?.squadId ?? null,
+    startSecs: direct?.startSecs ?? null,
     revoked: grants.every((g) => g.revoked || ended(g)),
     session,
     stopped,
@@ -300,7 +310,17 @@ function toFriend(grants: Grant[], data: DashboardSnapshot, now: number): Friend
   };
 }
 
-/** Everyone holding one of your codes, oldest first. Squad pools are left out. */
+function nameOf(grant: Grant, data: DashboardSnapshot): string {
+  const { direct } = grant;
+  if (!direct) return grant.borrowerName;
+  if (direct.everyone) return data.squads.length > 1 && grant.borrowerName !== "Everyone" ? `Everyone in ${grant.borrowerName}` : "Everyone";
+  // They may have changed their name since.
+  const [to] = direct.to;
+  const known = data.squads.flatMap((squad) => squad.members).find((member) => member.peerId === to?.peerId);
+  return known?.name ?? to?.name ?? grant.borrowerName;
+}
+
+/** Everything you share now or shared before, oldest first. Squad pools from old versions are left out. */
 export function friendsFrom(data: DashboardSnapshot, now: number): Friend[] {
   const codes = new Map<string, Grant[]>();
   for (const grant of data.issuedGrants) {
@@ -311,16 +331,19 @@ export function friendsFrom(data: DashboardSnapshot, now: number): Friend[] {
   return [...codes.values()].map((grants) => toFriend(grants, data, now)).sort((a, b) => a.createdAt - b.createdAt);
 }
 
-/** Squad members running on what you put in a pool, one entry per session. The numbers are the whole squad's. */
-export function poolSessions(data: DashboardSnapshot, now: number): Friend[] {
-  return data.activeSessions.flatMap((session) => {
-    const grant = data.issuedGrants.find((g) => g.id === session.grantId);
-    if (!grant?.squadId) return [];
-    const squad = data.squads.find((s) => s.id === grant.squadId);
-    const friend = toFriend([{ ...grant, borrowerName: session.borrowerName }], data, now);
-    return [{ ...friend, id: `pool-${session.sessionId}`, session, squad: squad?.name ?? "your squad" }];
+/** The same for the live tile, with whoever is running on what everyone shares under their own name. */
+export function running(data: DashboardSnapshot, friends: Friend[]): Friend[] {
+  return friends.flatMap((friend) => {
+    if (!friend.everyone) return [friend];
+    const ids = new Set(data.issuedGrants.filter((g) => (g.codeId ?? g.id) === (friend.codeId ?? friend.id)).map((g) => g.id));
+    const sessions = data.activeSessions.filter((session) => ids.has(session.grantId));
+    if (!sessions.length) return [friend];
+    return sessions.map((session) => ({ ...friend, id: `live-${session.sessionId}`, name: session.borrowerName, color: friendColor(session.borrowerName), session }));
   });
 }
+
+/** Whether nobody it was sent to wants it, so it promises nothing. */
+export const isRefused = (grant: Grant) => !!grant.direct && grant.direct.to.every((to) => to.answer === "declined");
 
 /** "Jonas's Claude Code" becomes "Claude Code". */
 export function ownedLabel(label: string, owner: string): string {
@@ -365,8 +388,10 @@ export interface Borrowed {
   source: BorrowedGrant;
 }
 
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 export function toBorrowed(source: BorrowedGrant, now: number, using: string[]): Borrowed {
-  const { ticket, quota } = source;
+  const { ticket, quota, direct } = source;
   const remaining = quota.lenderRemainingPct ?? null;
   const floor = quota.policyMode === "perFriendBudget" ? null : (quota.lenderFloorPct ?? null);
   const paused = quota.paused === true;
@@ -383,7 +408,7 @@ export function toBorrowed(source: BorrowedGrant, now: number, using: string[]):
 
   let status = "Ready to use";
   if (quota.revoked) status = "Access ended";
-  else if (expired) status = "Code expired";
+  else if (expired) status = "Time ran out";
   else if (paused) status = "Sharing paused";
   else if (neverReached) status = "Not reached yet";
   else if (!quota.online) status = quota.paused === false ? "Peer offline" : "Offline or paused";
@@ -394,16 +419,17 @@ export function toBorrowed(source: BorrowedGrant, now: number, using: string[]):
   const left = over || unknown ? null : Math.max(0, Math.round(100 - quota.usedPercent));
 
   let caption = "left for you to use";
-  if (quota.revoked) caption = "They ended this code";
-  else if (expired) caption = "This code ran out";
+  if (quota.revoked) caption = "They ended this";
+  else if (expired) caption = "This ran out";
   else if (paused) caption = left === null ? "They paused sharing" : "left when paused";
   else if (left === null) caption = "Nothing to show yet";
   else if (!quota.online) caption = "left when last seen";
 
   return {
     id: ticket.grantId,
-    name: ticket.lenderName,
-    tool: ownedLabel(ticket.displayName, ticket.lenderName),
+    // Keeps the "(2)" T3 Code shows for a second person with that name.
+    name: direct ? ticket.displayName.replace(new RegExp(`'s ${escaped(direct.tool)}$`), "") : ticket.lenderName,
+    tool: direct?.tool ?? ownedLabel(ticket.displayName, ticket.lenderName),
     color: friendColor(ticket.lenderName),
     ready,
     left,
@@ -462,7 +488,7 @@ export interface FloorRange {
   guarded: number;
 }
 
-const isLive = (grant: Grant, now = Date.now()) => !grant.revoked && !past(grant.policy.expiresAt, now);
+const isLive = (grant: Grant, now = Date.now()) => !grant.revoked && !isRefused(grant) && !past(grant.policy.expiresAt, now);
 
 export function floorRange(data: DashboardSnapshot, providerId: string, now = Date.now()): FloorRange {
   const live = data.issuedGrants.filter((g) => isLive(g, now) && g.localProviderId === providerId);

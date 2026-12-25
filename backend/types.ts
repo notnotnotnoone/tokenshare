@@ -56,6 +56,24 @@ export const grantUsage = z.object({
   planResetsAt: orNull(isoTime),
 });
 
+/** Someone in a group who was sent a share, and what they said to it. */
+export const recipient = z.object({
+  peerId: plainId,
+  name: text(80),
+  /** "waiting" hasn't reached them. "asked" has. "outdated" means their app is too old for it. */
+  answer: z.enum(["waiting", "asked", "accepted", "declined", "outdated"]),
+});
+
+/** Set on a grant sent straight to people in a group, instead of through a code. */
+export const directGrant = z.object({
+  squadId: plainId,
+  /** Sent to everyone in the group at the time, who all draw from it. */
+  everyone: z.boolean(),
+  /** How long it lasts from the first yes. Null once that has turned into an end time. */
+  startSecs: orNull(z.number().int().positive().max(MAX_SECS)),
+  to: z.array(recipient).min(1).max(64),
+});
+
 export const grant = z.object({
   id: plainId,
   providerInstanceId: z.string().max(64),
@@ -69,7 +87,9 @@ export const grant = z.object({
   revoked: z.boolean(),
   createdAt: isoTime,
   codeId: orNull(z.string()),
+  /** Only on shares put in a squad's pool before 0.5.0, which have all ended. */
   squadId: orNull(z.string()),
+  direct: directGrant.nullish(),
 });
 
 export const grantTicket = z.object({
@@ -111,6 +131,20 @@ export const borrowedGrant = z.object({
   addedAt: isoTime,
   /** Their TokenShare said it didn't know the code, which a reset or restored state also does. */
   unknownToLender: z.boolean().optional(),
+  /** Sent straight here by someone in a group. All of one person's shares of a tool are one entry in T3 Code. */
+  direct: z.object({ tool: text(80), squadId: plainId }).optional(),
+});
+
+/** Shares someone in a group sent here together, waiting for a yes or no. */
+export const offer = z.object({
+  id: plainId,
+  squadId: plainId,
+  lenderPeerId: plainId,
+  startSecs: orNull(z.number().int().positive().max(MAX_SECS)),
+  receivedAt: isoTime,
+  items: z.array(z.object({ ticket: grantTicket, tool: text(80) })).min(1).max(64),
+  /** Said no while their computer was away. Kept until it hears. */
+  declined: z.boolean().optional(),
 });
 
 export const activeSession = z.object({
@@ -123,7 +157,12 @@ export const activeSession = z.object({
 });
 
 /** Who a thread belongs to and which project copy it uses. */
-export const sharedThread = z.object({ grantId: plainId, folder: plainId });
+export const sharedThread = z.object({
+  grantId: plainId,
+  folder: plainId,
+  /** Whose it is, so it carries on when their next share of the same tool takes over. */
+  peerId: z.string().max(128).optional(),
+});
 
 export const usageRecord = z.object({
   recordId: z.string().min(1).max(64),
@@ -232,6 +271,13 @@ export const persistedState = z.object({
   sharedThreads: z.record(z.string(), sharedThread).default(() => ({})),
   keepRunning: z.boolean().default(false),
   squads: z.array(squad).default(() => []),
+  offers: z.array(offer).default(() => []),
+  /** Whose tools were said yes to, so more of the same goes straight in. */
+  accepted: z.array(z.object({ peerId: plainId, tool: text(80) })).default(() => []),
+  /** Entries for people in groups that were put in T3 Code, by provider id, with the name they have there. */
+  t3Direct: z.record(z.string(), z.string()).default(() => ({})),
+  /** The share last used through each of those entries, so its threads can be opened again. */
+  lastUsed: z.record(z.string(), z.string()).default(() => ({})),
 });
 
 export type ProviderKind = z.infer<typeof providerKind>;
@@ -243,6 +289,9 @@ export type Ends = z.infer<typeof ends>;
 export type GrantPolicy = z.infer<typeof grantPolicy>;
 export type GrantUsage = z.infer<typeof grantUsage>;
 export type Grant = z.infer<typeof grant>;
+export type Recipient = z.infer<typeof recipient>;
+export type DirectGrant = z.infer<typeof directGrant>;
+export type Offer = z.infer<typeof offer>;
 export type GrantTicket = z.infer<typeof grantTicket>;
 export type BorrowedQuota = z.infer<typeof borrowedQuota>;
 export type BorrowedGrant = z.infer<typeof borrowedGrant>;

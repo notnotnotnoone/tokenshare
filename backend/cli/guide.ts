@@ -104,5 +104,5 @@ TokenShare's own files are in \`~/.tokenshare\`:
 - **To use a friend's plan:** \`doctor --goal borrow\` passes. Once the user has entered a code, \`doctor --test --grant <id>\` also opens a session.
 - **To share:** \`doctor --test --goal share\` passes, with at least one tool that opened a session.
 
-Then tell the user what you changed and what is left for them. That is usually entering a friend's code, or pressing **Share with a friend**.
+Then tell the user what you changed and what is left for them. That is usually entering a friend's invite or code, or pressing **Invite a friend**.
 `;

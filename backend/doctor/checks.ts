@@ -5,7 +5,7 @@ import { promises as fs } from "node:fs";
 import net from "node:net";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { offeredTools, poolId } from "../domain/squad";
+import { directEntries, entryNames } from "../domain/direct";
 import { defaultState, isHeld } from "../store";
 import { defaultT3SettingsPath, inspectT3, isT3SetUp, type T3Entry } from "../t3/config";
 import { t3Entries } from "../daemon/local";
@@ -176,7 +176,6 @@ export async function examine(exam: Exam): Promise<Report> {
   }
   const port = exam.port ?? state.daemonPort;
   const toolOptions = toolOptionsFrom(exam);
-  const me = exam.me ?? (await ownPeerId(exam.dataDir)) ?? "";
 
   if (stateOk) {
     const answers = await answersOnPort(exam.dataDir, port);
@@ -185,14 +184,14 @@ export async function examine(exam: Exam): Promise<Report> {
     checks.push(await gitCheck(exam, platform, toolOptions));
     if (goalWants(exam.goal, "borrow")) {
       checks.push(await t3Check(paths, platform));
-      let entries = t3Entries(state, me, now);
+      let entries = t3Entries(state, now);
       if (exam.grant) entries = entries.filter((entry) => entry.grantId === exam.grant);
       if (await isT3SetUp(paths.t3Settings ?? "")) {
         const settingsCheck = await t3SettingsCheck(paths, entries, port, platform);
         if (settingsCheck) checks.push(settingsCheck);
       }
       if (exam.grant || exam.deep) {
-        checks.push(...(await friendChecks(exam, state, reachable, me, now)));
+        checks.push(...(await friendChecks(exam, state, reachable, now)));
       }
     }
     if (goalWants(exam.goal, "share") && !exam.grant) {
@@ -523,24 +522,16 @@ async function friendChecks(
   exam: Exam,
   state: PersistedState,
   reachable: boolean,
-  me: string,
   now: number,
 ): Promise<Check[]> {
-  const wanted: Array<{ id: string; name: string; lender: string }> = state.borrowedGrants.map((b) => ({
+  const wanted: Array<{ id: string; name: string; lender: string }> = state.borrowedGrants.filter((b) => !b.direct).map((b) => ({
     id: b.ticket.grantId,
     name: b.ticket.displayName,
     lender: b.ticket.lenderName,
   }));
-  for (const squad of state.squads) {
-    // Include pools T3 Code couldn't be given yet, so they can still be checked and repaired.
-    const tools = new Map<string, string>();
-    for (const tool of [...squad.t3Tools, ...offeredTools(squad, me, now)]) {
-      const id = poolId(squad, tool);
-      if (!tools.has(id)) tools.set(id, tool);
-    }
-    for (const [id, tool] of tools) {
-      wanted.push({ id, name: `${tool} (${squad.name})`, lender: `Anyone in ${squad.name}` });
-    }
+  const entries = directEntries(state, now);
+  for (const [id, name] of entryNames(state, entries)) {
+    wanted.push({ id, name, lender: entries.get(id)![0].ticket.lenderName });
   }
   if (exam.grant) {
     const grant = exam.grant;

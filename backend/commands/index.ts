@@ -1,14 +1,8 @@
 // Routes the window's commands to the code that does each one.
 import { removeBorrowedGrant } from "../app/borrowed";
 import { createGrant, getGrantTicket, previewCode, redeemCode, revokeGrant } from "../app/codes";
-import {
-  contributeToSquad,
-  createSquad,
-  getSquadCode,
-  leaveSquad,
-  takeBackFromSquad,
-  undoSquadContribution,
-} from "../app/squads";
+import { answerOffer, shareWith } from "../app/direct";
+import { createSquad, getSquadCode, leaveSquad } from "../app/squads";
 import type { Runtime } from "./context";
 import { dashboardSnapshot } from "./dashboard";
 import { getAgentPrompt, getChecks } from "./doctor";
@@ -60,15 +54,11 @@ export async function runCommand(
       return createSquad(runtime, argsFor("create_squad", rawArgs).name);
     case "get_squad_code":
       return getSquadCode(runtime, argsFor("get_squad_code", rawArgs).squadId);
-    case "contribute_to_squad":
-      return contributeToSquad(runtime, argsFor("contribute_to_squad", rawArgs).input);
-    case "undo_squad_contribution": {
-      const { squadId, grantId, previousPercent } = argsFor("undo_squad_contribution", rawArgs);
-      return undoSquadContribution(runtime, squadId, grantId, previousPercent);
-    }
-    case "take_back_from_squad": {
-      const { squadId, grantId } = argsFor("take_back_from_squad", rawArgs);
-      return takeBackFromSquad(runtime, squadId, grantId);
+    case "share_with":
+      return shareWith(runtime, argsFor("share_with", rawArgs).input);
+    case "answer_offer": {
+      const { offerId, accept } = argsFor("answer_offer", rawArgs);
+      return answerOffer(runtime, offerId, accept);
     }
     case "leave_squad":
       return leaveSquad(runtime, argsFor("leave_squad", rawArgs).squadId);

@@ -32,102 +32,8 @@ export function Gauge({ left, faded, off = "var(--dim)" }: { left: number | null
   );
 }
 
-export function BorrowedTiles({
-  borrowed,
-  now,
-  onOpen,
-  onRedeem,
-}: {
-  borrowed: Borrowed[];
-  now: number;
-  onOpen: (id: string) => void;
-  onRedeem: () => void;
-}) {
-  if (borrowed.length > 2) {
-    return (
-      <div className="borrowed">
-        <section className="tile">
-          <div className="head">
-            <h2>Yours to use</h2>
-            <span className="muted">{borrowed.filter((b) => b.ready).length} ready</span>
-          </div>
-          <div className="shelf">
-            {borrowed.map((b) => (
-              <button key={b.id} type="button" onClick={() => onOpen(b.id)} style={b.color}>
-                <Avatar name={b.name} color={b.color} />
-                <span className="two">
-                  <span style={{ fontWeight: 600 }}>{b.name}</span>
-                  <span className="muted text-xs">
-                    {b.tool}. {b.ready && !b.source.t3Configured ? "Not in T3 Code" : b.status}
-                  </span>
-                </span>
-                <span className="ticks" aria-hidden="true" style={{ opacity: b.ready ? 1 : 0.45 }}>
-                  {Array.from({ length: 12 }, (_, i) => (
-                    <i key={i} className={b.left !== null && (i / 12) * 100 < b.left ? "lit" : ""} />
-                  ))}
-                </span>
-                <span className="fig text-right">{b.left === null ? "?" : `${b.left}%`}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      </div>
-    );
-  }
-
-  return (
-    <div className="borrowed">
-      {borrowed.map((b) => (
-        <section key={b.id} className={`tile gauge-tile ${b.ready ? "ready" : ""}`} style={b.color}>
-          <div className="head">
-            <h2>
-              <button type="button" className="cover" onClick={() => onOpen(b.id)}>
-                {b.name}'s {b.tool}
-              </button>
-            </h2>
-            <ChevronRight className="chevron muted" size={16} aria-hidden="true" />
-          </div>
-          <div className="gauge">
-            <Gauge left={b.left} faded={!b.ready} />
-            <div className={`num ${b.ready ? "" : "muted"}`}>{b.left === null ? "?" : `${b.left}%`}</div>
-          </div>
-          <p className="muted mt-px text-center">{b.caption}</p>
-          <div className="facts">
-            {b.status === "Ready to use" ? (
-              b.source.t3Configured ? (
-                <Line label="To use it">Pick it in T3 Code</Line>
-              ) : (
-                <Line label="Status">Not in T3 Code</Line>
-              )
-            ) : (
-              <Line label="Status">{b.status}</Line>
-            )}
-            <Line label="Resets in">{borrowedReset(b, now)}</Line>
-            <Line label="Code ends">{expiryText(b.expiresAt, now)}</Line>
-          </div>
-        </section>
-      ))}
-      {borrowed.length < 2 && (
-        <section className="tile">
-          <div className="head">
-            <h2>{borrowed.length ? "Got another code?" : "Yours to use"}</h2>
-          </div>
-          <p className="muted mt-1">
-            {borrowed.length
-              ? "Every friend's tool you add gets its own tile."
-              : "When a friend sends you a code, their tools show up here and in T3 Code."}
-          </p>
-          <div className="gauge mt-auto!">
-            <Gauge left={null} faded />
-          </div>
-          <button type="button" className="btn mt-auto" onClick={onRedeem}>
-            Enter a code
-          </button>
-        </section>
-      )}
-    </div>
-  );
-}
+/** What T3 Code and the checks call it: one code, or everything from one person's tool. */
+const idOf = ({ source: { direct, ticket } }: Borrowed) => (direct ? ticket.providerInstanceId : ticket.grantId);
 
 export function BorrowedSheet({
   borrowed: b,
@@ -147,10 +53,11 @@ export function BorrowedSheet({
   const [technical, setTechnical] = useState(false);
   const [problem, setProblem] = useState("");
   const { ticket, t3Configured } = b.source;
+  const checkId = idOf(b);
   const [elsewhere, setElsewhere] = useState(false);
   const command = [
     `"${data.shimPath}"`,
-    `--grant ${ticket.grantId}`,
+    `--grant ${checkId}`,
     ...(data.daemonPort === 4242 ? [] : [`--daemon-url http://127.0.0.1:${data.daemonPort}`]),
   ].join(" ");
 
@@ -177,7 +84,7 @@ export function BorrowedSheet({
           <Line label="You get">{b.share}</Line>
           <Line label="Left for you">{leftDisplay}</Line>
           <Line label="Resets in">{borrowedReset(b, now)}</Line>
-          <Line label="Code ends">{expiryText(b.expiresAt, now)}</Line>
+          <Line label="Ends">{expiryText(b.expiresAt, now)}</Line>
           <Line label="Left on their plan">{b.theirQuota}</Line>
           <Line label="In T3 Code">{t3Configured ? "Added" : "Not added"}</Line>
         </div>
@@ -219,7 +126,7 @@ export function BorrowedSheet({
           </dl>
         )}
 
-        <Problem agentGoal="borrow" grantId={ticket.grantId} onError={setProblem}>
+        <Problem agentGoal="borrow" grantId={checkId} onError={setProblem}>
           {problem}
         </Problem>
         {asking ? (
@@ -227,7 +134,9 @@ export function BorrowedSheet({
             <p className="mt-4" style={{ fontWeight: 600 }}>
               Remove {b.name}'s {b.tool}?
             </p>
-            <p className="mt-1">It also comes out of T3 Code. To get it back you'd need the code again.</p>
+            <p className="mt-1">
+              It also comes out of T3 Code. {b.source.direct ? `${b.name} can always share it again.` : "To get it back you'd need the code again."}
+            </p>
             <div className="actions">
               <button type="button" className="btn" autoFocus onClick={() => setAsking(false)}>
                 Keep
@@ -268,6 +177,7 @@ export function BorrowedSheet({
 /** What to do when a friend's tool can't be used: ask the friend, or have an agent look here. */
 function BorrowedHelp({ borrowed: b, now, onError }: { borrowed: Borrowed; now: number; onError: (message: string) => void }) {
   const { ticket, quota, t3Configured } = b.source;
+  const checkId = idOf(b);
   const [friend, setFriend] = useState<Check | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
@@ -285,9 +195,9 @@ function BorrowedHelp({ borrowed: b, now, onError }: { borrowed: Borrowed; now: 
     setLooking(true);
     setCheckError(null);
     api
-      .checks("borrow", ticket.grantId)
+      .checks("borrow", checkId)
       .then((report) => {
-        if (!closed) setFriend(report.checks.find((c) => c.id === `friend:${ticket.grantId}`) ?? null);
+        if (!closed) setFriend(report.checks.find((c) => c.id === `friend:${checkId}`) ?? null);
       })
       .catch((error: unknown) => {
         if (!closed) setCheckError(explain(error));
@@ -298,13 +208,13 @@ function BorrowedHelp({ borrowed: b, now, onError }: { borrowed: Borrowed; now: 
     return () => {
       closed = true;
     };
-  }, [away, ticket.grantId]);
+  }, [away, checkId]);
 
   if (paused && t3Configured) {
     return (
       <div className="help">
         <p className="muted" role="status">
-          {b.name} paused sharing right now. Your code stays ready for when they turn sharing back on.
+          {b.name} paused sharing right now. It works again when they turn sharing back on.
         </p>
       </div>
     );
@@ -312,7 +222,7 @@ function BorrowedHelp({ borrowed: b, now, onError }: { borrowed: Borrowed; now: 
   if (!away && t3Configured) return null;
   if (checkError) {
     return (
-      <Problem agentGoal="borrow" grantId={ticket.grantId} onError={onError}>
+      <Problem agentGoal="borrow" grantId={checkId} onError={onError}>
         {`Couldn't check connection: ${checkError}`}
       </Problem>
     );
@@ -328,7 +238,7 @@ function BorrowedHelp({ borrowed: b, now, onError }: { borrowed: Borrowed; now: 
               Copy a message for {b.name}
             </CopyButton>
           )}
-          <AgentPrompt goal="borrow" problem={problem} grantId={ticket.grantId} onError={onError} />
+          <AgentPrompt goal="borrow" problem={problem} grantId={checkId} onError={onError} />
         </>
       )}
     </div>

@@ -486,7 +486,7 @@ describe("lender session", () => {
     await withTimeout(w.sessions[wrong.index], 5_000, "wrong secret session didn't stop");
   });
 
-  it("requires a squad secret and the borrower's own signed, present record (CRIT-02)", async () => {
+  it("only opens for the person it was sent to (CRIT-02)", async () => {
     const w = await world();
     const squad: Squad = {
       id: "squad-abcdef",
@@ -498,7 +498,7 @@ describe("lender session", () => {
     };
     w.store.state.squads.push(squad);
     const grant = w.grant({ maxCostUsd: 5 });
-    grant.squadId = squad.id;
+    grant.direct = { squadId: squad.id, everyone: false, startSecs: null, to: [{ peerId: "somebody-else", name: "Cy", answer: "accepted" }] };
     const raw: MemberRecord = memberRecord.parse({
       name: "Friend",
       relayUrl: null,
@@ -511,25 +511,12 @@ describe("lender session", () => {
     const signed = signRecord(squad.id, w.borrower.id, raw, w.borrower.sign);
     squad.members[w.borrower.id] = signed;
 
-    const refused = await openHello(w, grant, "sess-nosquad", { squad: null });
-    expect(refused.first).toMatchObject({
-      type: "error",
-      message: "Only people in the squad this was shared with can use it.",
-    });
-    await withTimeout(w.sessions[refused.index], 5_000, "refused squad session didn't stop");
+    const refused = await openHello(w, grant, "sess-stranger");
+    expect(refused.first).toMatchObject({ type: "error", message: "This wasn't shared with you, or it was taken back." });
+    await withTimeout(w.sessions[refused.index], 5_000, "refused session didn't stop");
 
-    const unsigned = await openHello(w, grant, "sess-unsigned", {
-      squad: { squadId: squad.id, secret: squad.secret, record: raw },
-    });
-    expect(unsigned.first).toMatchObject({
-      type: "error",
-      message: "Only people in the squad this was shared with can use it.",
-    });
-    await withTimeout(w.sessions[unsigned.index], 5_000, "unsigned squad session didn't stop");
-
-    const good = await openHello(w, grant, "sess-squad", {
-      squad: { squadId: squad.id, secret: squad.secret, record: signed },
-    });
+    grant.direct.to = [{ peerId: w.borrower.id, name: "Friend", answer: "accepted" }];
+    const good = await openHello(w, grant, "sess-squad");
     expect(good.first.type).toBe("ready");
     await good.channel.send({ type: "close" });
     await withTimeout(w.sessions[good.index], 5_000, "squad session didn't stop");

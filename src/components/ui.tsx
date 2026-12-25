@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, Ellipsis } from "lucide-react";
 import { agentCanHelp, api, explain, type AgentPromptInput } from "../lib/api";
 import type { Limit } from "../lib/model";
 import type { Goal } from "../types";
@@ -55,6 +55,47 @@ export function Options<T extends string | number>({ label, value, options, onCh
           {option.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** A few less common actions behind one button. Picking any of them closes it. */
+export function Menu({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="menu">
+      <button ref={button} type="button" className="btn icon" aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Ellipsis size={16} aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          className="menu-items"
+          // Focus goes back to the button first, so a sheet opened from here returns to it.
+          onClickCapture={() => button.current?.focus()}
+          onClick={() => setOpen(false)}
+        >
+          {children}
+        </div>
+      )}
     </div>
   );
 }

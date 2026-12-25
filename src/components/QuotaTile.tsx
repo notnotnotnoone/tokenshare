@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { countdown, floorRange, isQuotaStale, percentText, planWindow, quotaTools, readBy, readByShort, remainingOn, windowName } from "../lib/model";
+import { countdown, floorRange, isQuotaStale, isRefused, percentText, planWindow, quotaTools, readBy, readByShort, remainingOn, windowName } from "../lib/model";
 import type { DashboardSnapshot, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
 import { Options } from "./ui";
 
@@ -59,7 +59,7 @@ export function QuotaStrip({
 function promisedIn(data: DashboardSnapshot, providerId: string, window: PlanWindow, now: number): number {
   return data.issuedGrants.reduce((sum, g) => {
     const share = g.policy.planShare;
-    if (g.revoked || g.localProviderId !== providerId || share?.window !== window) return sum;
+    if (g.revoked || isRefused(g) || g.localProviderId !== providerId || share?.window !== window) return sum;
     if (g.policy.expiresAt && Date.parse(g.policy.expiresAt) <= now) return sum;
     const current = !g.usage.planResetsAt || Date.parse(g.usage.planResetsAt) > now;
     return sum + Math.max(0, share.percent - (current ? (g.usage.planUsedPct ?? 0) : 0));
@@ -112,7 +112,7 @@ function drainedText(data: DashboardSnapshot, providerId: string, quota: Provide
     if (left === null) return [];
     return [{ left, resetsAt, given: promised[kind], name: windowName(kind) }];
   });
-  const sharing = data.issuedGrants.some((g) => !g.revoked && g.localProviderId === providerId && !(g.policy.expiresAt && Date.parse(g.policy.expiresAt) <= now));
+  const sharing = data.issuedGrants.some((g) => !g.revoked && !isRefused(g) && g.localProviderId === providerId && !(g.policy.expiresAt && Date.parse(g.policy.expiresAt) <= now));
   // With two limits empty, it's the later reset that brings everything back.
   const empty = limits.filter((l) => l.left <= 0).sort((a, b) => (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
   if (empty && sharing) return `Your ${empty.name} is used up, so nothing you shared works ${empty.resetsAt ? `for another ${countdown(empty.resetsAt - now)}` : "until it resets"}.`;
@@ -239,15 +239,15 @@ export function QuotaTile({
   let title = `${open}% open to friends`;
   if (known === null) title = "Drag to set what's left";
   else if (!data.lendingEnabled) title = "Sharing is paused";
-  else if (!codes) title = "No active codes yet";
-  else if (!guarded) title = "No codes use this limit yet";
+  else if (!codes) title = "Nothing shared yet";
+  else if (!guarded) title = "Nothing you share stops on this yet";
   else if (value <= low) title = "Friends are stopped";
   else if (value <= high) title = "Some friends are stopped";
 
   let note = `Friends stop at ${high}%`;
-  if (!codes) note = `New codes stop at ${high}%`;
-  else if (!guarded) note = "Your current codes don't stop on this";
-  else if (guarded < codes) note = `${guarded} of ${codes} codes stop on this`;
+  if (!codes) note = `New shares stop at ${high}%`;
+  else if (!guarded) note = "What you share now doesn't stop on this";
+  else if (guarded < codes) note = `${guarded} of ${codes} shares stop on this`;
   else if (low !== high) note = `Friends stop at ${low}% to ${high}%`;
 
   return (

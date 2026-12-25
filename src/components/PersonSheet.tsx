@@ -1,0 +1,185 @@
+import { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { api, explain } from "../lib/api";
+import { compactTokens, durationText, expiryText, headline, percentText, plural, type Friend } from "../lib/model";
+import { waitingText, type Person } from "../lib/people";
+import { Avatar, CopyButton, Problem, Sheet } from "./ui";
+
+/** Everything between you and one person, or what a whole squad draws from. */
+export function PersonSheet({
+  person,
+  everyone,
+  now,
+  onShare,
+  onStop,
+  onOpenBorrowed,
+  onClose,
+}: {
+  person: Person;
+  everyone?: boolean;
+  now: number;
+  onShare?: () => void;
+  onStop: (id: string) => Promise<void>;
+  onOpenBorrowed: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [problem, setProblem] = useState("");
+  const { name, gives, gets } = person;
+  let where = person.online ? "Online" : "Offline";
+  if (everyone) where = "They all draw from the same amount, first come, first served.";
+  else if (person.online === null) where = "Not in a squad with you";
+
+  return (
+    <Sheet title={name} onClose={onClose}>
+      <div className="mb-1 flex items-center gap-3">
+        <Avatar name={name} color={person.color} />
+        <div className="min-w-0">
+          <h2 className="mb-0!">{name}</h2>
+          <p className="muted text-[13px]">{where}</p>
+        </div>
+      </div>
+
+      {!everyone && (
+        <>
+          <h3>You can use</h3>
+          {gives.length ? (
+            <div className="rows">
+              {gives.map((b) => (
+                <button key={b.id} type="button" className="text-left" onClick={() => onOpenBorrowed(b.id)}>
+                  <span className="grow">
+                    <span className="block" style={{ fontWeight: 550 }}>
+                      {b.tool}
+                    </span>
+                    <span className="muted block text-[13px]">{b.ready && !b.source.t3Configured ? "Not in T3 Code" : b.status}</span>
+                    <span className="muted block text-[13px]">
+                      {b.share} · {b.expiresAt ? `Ends ${expiryText(b.expiresAt, now).toLowerCase()}` : "No end"}
+                    </span>
+                  </span>
+                  <span className="fig">{b.left === null ? "" : `${b.left}% left`}</span>
+                  <ChevronRight size={16} className="muted flex-none" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="muted">Nothing from {name} right now.</p>
+          )}
+        </>
+      )}
+
+      <h3>{everyone ? "What you share" : "They can use"}</h3>
+      {gets.length ? (
+        <div className="rows">
+          {gets.map((f) => (
+            <Given key={f.id} friend={f} now={now} onStop={onStop} onError={setProblem} />
+          ))}
+        </div>
+      ) : (
+        <p className="muted">{everyone ? "Nothing shared with everyone right now." : "You aren't sharing anything with them right now."}</p>
+      )}
+
+      <Problem agentGoal="share" onError={setProblem}>
+        {problem}
+      </Problem>
+      <div className="actions">
+        <button type="button" className="btn" data-first={onShare ? undefined : ""} onClick={onClose}>
+          Done
+        </button>
+        {onShare && (
+          <button type="button" className="btn solid min-w-0" data-first onClick={onShare}>
+            <span className="truncate">Share with {everyone ? "everyone" : name}</span>
+          </button>
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+const ANSWERS = {
+  waiting: "not online yet",
+  asked: "hasn't answered",
+  accepted: "accepted",
+  declined: "said no",
+  outdated: "needs to update TokenShare",
+} as const;
+
+function Given({
+  friend: f,
+  now,
+  onStop,
+  onError,
+}: {
+  friend: Friend;
+  now: number;
+  onStop: (id: string) => Promise<void>;
+  onError: (message: string) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const waiting = waitingText(f);
+  const { value, unit } = headline(f);
+
+  async function stop() {
+    setBusy(true);
+    try {
+      await onStop(f.id);
+    } catch (error) {
+      onError(explain(error));
+      setBusy(false);
+    }
+  }
+
+  if (asking) {
+    return (
+      <div className="flex-wrap">
+        <div className="grow">
+          <p className="whitespace-normal!" style={{ fontWeight: 600 }}>
+            {f.to ? `Stop sharing ${f.tool} with ${f.everyone ? "everyone" : f.name}?` : `End ${f.name}'s code?`}
+          </p>
+          <p className="text-[13px] whitespace-normal!">
+            {f.session ? "Their current turn can finish. " : ""}
+            {f.to ? "You can share it again whenever you like." : "You can't undo this. They'd need a new code."}
+          </p>
+        </div>
+        <button type="button" className="btn" autoFocus onClick={() => setAsking(false)}>
+          Keep
+        </button>
+        <button type="button" className="btn danger" disabled={busy} onClick={() => void stop()}>
+          {f.to ? "Stop sharing" : "End code"}
+        </button>
+      </div>
+    );
+  }
+
+  let ends = f.expiresAt ? `Ends ${expiryText(f.expiresAt, now).toLowerCase()}` : "No end";
+  if (f.startSecs) ends = `${durationText(f.startSecs)} from when they accept`;
+  const limits = [
+    f.share,
+    f.floor ? `Stops at ${f.floor}%` : "",
+    f.maxTokens && f.limit.kind !== "tokens" ? `Max ${compactTokens(f.maxTokens)} tokens` : "",
+    ends,
+  ];
+  const refused = !!f.to && f.to.every((one) => one.answer === "declined");
+  return (
+    <div className="flex-wrap">
+      <div className="grow">
+        <p style={{ fontWeight: 550 }}>{f.tool}</p>
+        <p className="muted text-[13px]">{waiting ?? `${f.status}. ${plural(f.turns, "turn")}`}</p>
+        <p className="muted text-[13px]">{limits.filter(Boolean).join(" · ")}</p>
+        {f.everyone && (
+          <p className="muted text-[13px] whitespace-normal!">{f.to!.map((one) => `${one.name} ${ANSWERS[one.answer]}`).join(", ")}</p>
+        )}
+      </div>
+      {!waiting && (
+        <p className="fig text-right">{f.limit.kind === "plan" && f.stopped !== "unreadable" ? `${percentText((f.limit.left / f.limit.cap) * 100)} left` : `${value} ${unit}`}</p>
+      )}
+      {!f.to && (
+        <CopyButton text={() => api.grantCode(f.id)} onError={onError}>
+          Copy code
+        </CopyButton>
+      )}
+      <button type="button" className="btn" disabled={busy} onClick={() => (waiting ? void stop() : setAsking(true))}>
+        {refused ? "Clear" : waiting ? "Cancel" : f.to ? "Stop" : "End"}
+      </button>
+    </div>
+  );
+}

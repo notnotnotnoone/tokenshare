@@ -7,7 +7,7 @@ import { errorText, randomHex, serial, withTimeout } from "../util";
 import {
   ALPN_ACP, borrowerFrame, lenderFrame, MAX_ACP_LINE, type AcpHello, type BorrowerFrame, type LenderFrame,
 } from "../wire";
-import type { DaemonContext, SquadPick } from "./server";
+import type { DaemonContext } from "./server";
 
 const CONNECT_MS = 15_000;
 const ANSWER_MS = 30_000;
@@ -105,15 +105,8 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
     // Which tool this is about comes from the code, not from what their computer says now.
     const { grantId, providerInstanceId, displayName } = ticket;
     const quota = { ...said, grantId, providerInstanceId, displayName };
-    const borrowed = context.store.state.borrowedGrants.find((b) => b.ticket.grantId === id);
-    if (!borrowed) {
-      try {
-        context.shareUsage({ poolId: id, peerId: ticket.lenderNodeId, grantId }, quota);
-      } catch (error) {
-        log.warn("Couldn't note a squad share's usage", error);
-      }
-      return;
-    }
+    const borrowed = context.store.state.borrowedGrants.find((b) => b.ticket.grantId === grantId);
+    if (!borrowed) return;
     const ended = quota.revoked !== borrowed.quota.revoked;
     borrowed.quota = quota;
     if (ended) void context.store.save().catch((error) => log.warn("Couldn't save that a code ended", error));
@@ -131,7 +124,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
     }
   };
 
-  /** Finds whose share this is and gets their first answer. A squad pool tries the next on failure. */
+  /** Finds whose share this is and gets their first answer. An entry for someone in a squad tries their next on failure. */
   async function adopt(): Promise<Adopted> {
     const direct = context.store.state.borrowedGrants.find((b) => b.ticket.grantId === id)?.ticket;
     const skip = new Set<string>();
@@ -139,10 +132,9 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
     let refusal: LenderFrame = { type: "error", message: REMOVED };
     while (!gone && skip.size < MAX_PICKS && Date.now() < until) {
       let ticket: GrantTicket;
-      let squad: AcpHello["squad"] = null;
       if (direct) ticket = direct;
       else {
-        let picked: SquadPick | { error: string } | null;
+        let picked: { ticket: GrantTicket } | { error: string } | null;
         try {
           picked = await context.pickShare(id, skip);
         } catch (error) {
@@ -155,13 +147,13 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
           break;
         }
         if (skip.has(picked.ticket.grantId)) break;
-        ({ ticket, squad } = picked);
+        ({ ticket } = picked);
       }
       let to: Channel | null = null;
       try {
         to = await reach(ticket, Math.max(1, Math.min(CONNECT_MS, until - Date.now())));
         const borrowerName = context.store.state.displayName;
-        const hello: AcpHello = { grantId: ticket.grantId, secret: ticket.secret, sessionId, borrowerName, squad };
+        const hello: AcpHello = { grantId: ticket.grantId, secret: ticket.secret, sessionId, borrowerName, squad: null };
         await to.send(hello);
         const first = await unlessLeft(withTimeout(next(to), ANSWER_MS, "No answer"));
         if (first) observe(first, ticket);

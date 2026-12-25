@@ -4,14 +4,12 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { askApp } from "../daemon/client";
-import { setBackground, t3Entries } from "../daemon/local";
-import { offeredTools, poolId } from "../domain/squad";
+import { noteInT3, setBackground, t3Entries } from "../daemon/local";
 import {
   addCheck,
   answersOnPort,
   errorDetail,
   examine,
-  ownPeerId,
   program,
   reportJson,
   savedState,
@@ -136,29 +134,15 @@ async function repairT3Alone(store: Store, ctx: Context, grant: string | null): 
   const settings = defaultT3SettingsPath(ctx.env);
   const connector = connectorPath(ctx);
   if (!existsSync(connector)) throw new Error("TokenShare's connector is missing. Reinstall TokenShare.");
-  const me = (await ownPeerId(ctx.dataDir)) ?? "";
   const now = ctx.now();
-  let entries = t3Entries(store.state, me, now);
+  let entries = t3Entries(store.state, now);
   if (grant) {
     entries = entries.filter((entry) => entry.grantId === grant);
     if (entries.length === 0) throw new Error(`There's no borrowed tool ${grant}, or its code has ended.`);
   }
   const port = ctx.port ?? store.state.daemonPort;
   const changed = await repairT3(settings, entries, connector, port);
-  const repaired = new Set(entries.map((entry) => entry.grantId));
-  for (const borrowed of store.state.borrowedGrants) {
-    if (repaired.has(borrowed.ticket.grantId)) borrowed.t3Configured = true;
-  }
-  for (const squad of store.state.squads) {
-    const tools = new Map<string, string>();
-    for (const tool of [...squad.t3Tools, ...offeredTools(squad, me, now)]) {
-      const id = poolId(squad, tool);
-      if (!tools.has(id)) tools.set(id, tool);
-    }
-    for (const [id, tool] of tools) {
-      if (repaired.has(id) && !squad.t3Tools.includes(tool)) squad.t3Tools.push(tool);
-    }
-  }
+  noteInT3(store.state, entries);
   await store.save();
   return changed;
 }
@@ -356,8 +340,7 @@ async function runSetup(command: Extract<Command, { kind: "setup" }>, ctx: Conte
     if (goal !== "share") {
       const saved = await savedState(ctx.dataDir);
       if (saved.ok) {
-        const me = (await ownPeerId(ctx.dataDir)) ?? "";
-        const entries = t3Entries(saved.state, me, ctx.now());
+        const entries = t3Entries(saved.state, ctx.now());
         if (entries.length > 0) {
           try {
             await askHost(host, "repairT3", {}, ctx);

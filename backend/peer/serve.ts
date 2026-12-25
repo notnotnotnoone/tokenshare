@@ -1,14 +1,16 @@
 // Answers what other computers ask outside a coding session: quotas, the ledger and squads.
+import { mayUseGrant } from "../domain/direct";
 import { isSignedBy, mergeSquad } from "../domain/squad";
 import type { Channel } from "../net/channel";
 import type { Grant, PersistedState, Squad } from "../types";
 import { safeEqual, withTimeout } from "../util";
 import { controlRequest, MAX_CONTROL_LINE, type ControlRequest, type ControlResponse } from "../wire";
 import { MAX_SYNC_MEMBERS, PEER_TIMEOUT_MS } from "./client";
-import { clock, connectPools, trySave, type PeerContext } from "./context";
+import { clock, trySave, type PeerContext } from "./context";
+import { hearAnswer, takeOffer } from "./direct";
 import { countWrongGuess, isLockedOut, LOCKED_OUT } from "./guard";
 import { recordsFor, takeRecords } from "./ledger";
-import { isMember, judgeForFriend, mayUseGrant, memberOf, refreshOwn } from "./shares";
+import { isMember, judgeForFriend, memberOf, refreshOwn } from "./shares";
 
 type Request<T extends ControlRequest["type"]> = Extract<ControlRequest, { type: T }>;
 type Refusal = Extract<ControlResponse, { type: "error" }>;
@@ -48,6 +50,12 @@ async function respond(context: PeerContext, peerId: string, request: ControlReq
       return answerGossip(context, peerId, request, now);
     case "squadSync":
       return answerSquad(context, peerId, request, now);
+    case "offerShare":
+      return answerOffered(context, peerId, request, now);
+    case "answerShare":
+      return (await hearAnswer(context, peerId, request.offerId, request.accept))
+        ? { type: "offerAnswer", answer: request.accept ? "accepted" : "declined" }
+        : unknownGrant();
   }
 }
 
@@ -105,7 +113,7 @@ async function answerSquad(
     countWrongGuess(store, peerId, `${squadId} ${secret}`, now);
     return notMember();
   }
-  // Nobody reads a squad, and the share secrets in it, without showing up in it.
+  // Nobody reads a squad without showing up in it.
   const claim = Object.hasOwn(members, peerId) ? members[peerId] : undefined;
   if (Object.keys(members).length > MAX_SYNC_MEMBERS || !claim || !isSignedBy(squad.id, peerId, claim)) {
     return refusal("badRequest", "TokenShare couldn't check who you are in that squad.");
@@ -129,9 +137,25 @@ async function answerSquad(
     return refusal("other", "That squad has no room for you, or your computer's clock is wrong.");
   }
   if (!gone) store.reached.set(peerId, true);
-  // Not awaited: writing T3 Code's settings can take longer than the caller waits.
-  void connectPools(context);
   if (changed) await trySave(context);
   // Someone saying goodbye needs nothing back.
   return { type: "squad", members: gone ? {} : squad.members };
+}
+
+/** Shares from someone in a group. Only people both computers know are in it can offer any. */
+async function answerOffered(
+  context: PeerContext,
+  peerId: string,
+  request: Request<"offerShare">,
+  now: number,
+): Promise<ControlResponse> {
+  const squad = findSquad(context.store.state, request.squadId, request.secret);
+  if (!squad) {
+    countWrongGuess(context.store, peerId, `${request.squadId} ${request.secret}`, now);
+    return notMember();
+  }
+  if (!isMember(squad, peerId)) return notMember();
+  const answer = await takeOffer(context, peerId, request);
+  // Not "badRequest", which is how a version too old for offers answers.
+  return answer ? { type: "offerAnswer", answer } : refusal("other", "TokenShare couldn't take that share.");
 }

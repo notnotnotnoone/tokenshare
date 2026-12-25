@@ -12,6 +12,18 @@ function parse<T extends z.ZodType>(schema: T, args: unknown, what = "request"):
 
 const noArgs = z.object({}).strict();
 
+/** What a share is limited to, however it is sent. */
+const limits = z.object({
+  localProviderIds: z.array(z.string().max(64)).max(64),
+  mode: policyMode,
+  planShare: planShare.nullable(),
+  ends,
+  maxCostUsd: z.number().nullable(),
+  maxTokens: z.number().nullable(),
+  lenderMinRemainingPct: z.number().nullable(),
+  windowSecs: z.number().nullable(),
+});
+
 export const schemas = {
   get_dashboard: noArgs,
   set_profile: z
@@ -37,55 +49,21 @@ export const schemas = {
     })
     .strict(),
   remove_local_provider: z.object({ providerId: z.string().min(1).max(64) }).strict(),
-  create_grant: z
-    .object({
-      input: z
-        .object({
-          borrowerName: z.string().max(4000),
-          localProviderIds: z.array(z.string().max(64)).max(64),
-          mode: policyMode,
-          planShare: planShare.nullable(),
-          ends,
-          maxCostUsd: z.number().nullable(),
-          maxTokens: z.number().nullable(),
-          lenderMinRemainingPct: z.number().nullable(),
-          windowSecs: z.number().nullable(),
-        })
-        .strict(),
-    })
-    .strict(),
+  create_grant: z.object({ input: limits.extend({ borrowerName: z.string().max(4000) }).strict() }).strict(),
   get_grant_ticket: z.object({ grantId: z.string().min(1).max(64) }).strict(),
   revoke_grant: z.object({ grantId: z.string().min(1).max(64) }).strict(),
   redeem_code: z.object({ code: z.string().max(200_000), autoConfigureT3: z.boolean() }).strict(),
   preview_code: z.object({ code: z.string().max(200_000) }).strict(),
   create_squad: z.object({ name: z.string().max(4000) }).strict(),
   get_squad_code: z.object({ squadId: z.string().min(1).max(64) }).strict(),
-  contribute_to_squad: z
+  share_with: z
     .object({
-      input: z
-        .object({
-          squadId: z.string().min(1).max(64),
-          localProviderId: z.string().min(1).max(64),
-          planShare: planShare.nullable(),
-          usd: z.number().nullable(),
-          ends,
-        })
+      input: limits
+        .extend({ squadId: z.string().min(1).max(64), to: z.string().min(1).max(64).nullable() })
         .strict(),
     })
     .strict(),
-  undo_squad_contribution: z
-    .object({
-      squadId: z.string().min(1).max(64),
-      grantId: z.string().min(1).max(64),
-      previousPercent: z
-        .number()
-        .refine(Number.isFinite, "Pick a percentage between 1 and 100.")
-        .nullable(),
-    })
-    .strict(),
-  take_back_from_squad: z
-    .object({ squadId: z.string().min(1).max(64), grantId: z.string().min(1).max(64).nullable() })
-    .strict(),
+  answer_offer: z.object({ offerId: z.string().min(1).max(64), accept: z.boolean() }).strict(),
   leave_squad: z.object({ squadId: z.string().min(1).max(64) }).strict(),
   remove_borrowed_grant: z.object({ grantId: z.string().min(1).max(64) }).strict(),
   sync_all_peers: noArgs,

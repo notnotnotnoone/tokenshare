@@ -3,10 +3,10 @@ import { Check as Tick } from "lucide-react";
 import { api, explain } from "../lib/api";
 import type { SetupTools } from "../lib/useSetup";
 import type { Check, DashboardSnapshot, Goal, Report } from "../types";
-import { Gauge } from "./BorrowedTiles";
+import { Gauge } from "./BorrowedSheet";
 import { AgentPrompt, CopyButton, Problem } from "./ui";
 
-export type WelcomeNext = "setup" | "share" | "redeem" | "home";
+export type WelcomeNext = "setup" | "invite" | "redeem" | "home";
 
 /** Often enough to follow an agent at work in another window. */
 const POLL_MS = 2500;
@@ -72,7 +72,7 @@ export function Welcome({
   const go = useCallback(
     async (next: WelcomeNext) => {
       if (next !== "home" && !name.trim()) {
-        setProblem("Add your name first. Friends see it on your codes.");
+        setProblem("Add your name first. Friends see it when you share.");
         nameRef.current?.focus();
         return;
       }
@@ -121,7 +121,7 @@ export function Welcome({
           </span>
           <Picked on={share} />
           <strong>Share mine</strong>
-          <span>Send a friend a code for a slice of your plan, with a limit you set.</span>
+          <span>Invite a friend, then share a slice of your plan with a limit you set.</span>
         </button>
 
         <section className="tile wide" aria-label="Setup">
@@ -175,12 +175,12 @@ export function Welcome({
                   <>
                     {borrow && (
                       <button type="button" className="btn solid" disabled={busy} onClick={() => void go("redeem")}>
-                        Enter a friend's code
+                        Enter a friend's invite
                       </button>
                     )}
                     {share && (
-                      <button type="button" className={borrow ? "btn" : "btn solid"} disabled={busy} onClick={() => void go("share")}>
-                        Share with a friend
+                      <button type="button" className={borrow ? "btn" : "btn solid"} disabled={busy} onClick={() => void go("invite")}>
+                        Invite a friend
                       </button>
                     )}
                   </>

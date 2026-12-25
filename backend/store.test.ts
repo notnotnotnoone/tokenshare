@@ -53,6 +53,24 @@ describe("Store", () => {
     expect(again.state).toEqual(store.state);
   });
 
+  it("ends squad pools from 0.4.1, and keeps codes and squads", async () => {
+    const pooled = { ...OLD.issuedGrants[0], id: "grant-2", squadId: "squad-1" };
+    const member = { name: "Bo", relayUrl: null, directAddrs: [], shares: [], left: false, updatedAt: "2026-01-01T00:00:00Z", sig: "" };
+    const before = {
+      ...OLD,
+      schema: 2,
+      issuedGrants: [OLD.issuedGrants[0], pooled],
+      squads: [{ id: "squad-1", name: "Crew", secret: "s", members: { bo: member }, t3Tools: ["Claude Code"], lastUsed: {} }],
+    };
+    writeFileSync(join(dir, "state.json"), JSON.stringify(before));
+    const { state } = await Store.open(dir);
+    expect(state.issuedGrants.map(({ id, revoked }) => [id, revoked])).toEqual([["grant-1", false], ["grant-2", true]]);
+    expect(state.squads[0]).toMatchObject({ name: "Crew", members: { bo: { name: "Bo" } }, t3Tools: ["Claude Code"] });
+    expect(state.borrowedGrants).toHaveLength(1);
+    expect(state.lenderRemainingPct).toBe(100);
+    expect(JSON.parse(readFileSync(join(dir, "state.v041.json"), "utf8"))).toEqual(before);
+  });
+
   it("sets an unreadable file aside and says so, instead of wiping it", async () => {
     writeFileSync(join(dir, "state.json"), "{ not json");
     const store = await Store.open(dir);

@@ -136,7 +136,7 @@ export function SettingsSheet({
             {saved && !nameChanged ? "Saved" : "Save"}
           </button>
         </div>
-        <p className="muted mt-2 text-[13px]">Friends see this on new codes. Codes you already sent keep the old name.</p>
+        <p className="muted mt-2 text-[13px]">People in your squads see it change. Codes you already sent keep the old name.</p>
       </form>
 
       <h3>Tools friends can use</h3>
@@ -162,7 +162,7 @@ export function SettingsSheet({
                 <p style={{ fontWeight: 600 }}>Remove {p.displayName}?</p>
                 <p className="mt-1 text-[13px]">
                   {liveCount > 0
-                    ? `${liveCount} active ${liveCount === 1 ? "code uses" : "codes use"} this tool and will stop working.`
+                    ? `${liveCount} active ${liveCount === 1 ? "share uses" : "shares use"} this tool and will stop working.`
                     : "You can add it again later."}
                 </p>
                 <div className="mt-2 flex justify-end gap-2">

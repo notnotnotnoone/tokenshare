@@ -1,7 +1,7 @@
 # TokenShare — Design Specification
 
 ## 1. Overview
-**TokenShare** is a desktop app for **Windows x64** and **Apple Silicon macOS** that lets a small friend group pool unused AI coding subscriptions (Claude Code, OpenCode, or any local ACP CLI) directly inside stock **T3 Code**, without forking T3 Code, without central servers, and without OAuth-token proxying. Version 0.4.0 is a strict TypeScript + Electron rewrite of the v0.3.0 Rust + Tauri app; it has no project Rust code and no Cargo build.
+**TokenShare** is a desktop app for **Windows x64** and **Apple Silicon macOS** that lets a small friend group share unused AI coding subscriptions (Claude Code, OpenCode, or any local ACP CLI) directly inside stock **T3 Code**, without forking T3 Code, without central servers, and without OAuth-token proxying. Version 0.4.0 is a strict TypeScript + Electron rewrite of the v0.3.0 Rust + Tauri app; it has no project Rust code and no Cargo build.
 
 Each friend keeps their subscription logged into the **official, unmodified CLI** on their own machine. When a borrower prompts a friend's provider in T3 Code (e.g. `"Jeremy's Claude"`), the connector relays the Agent Client Protocol (ACP) session peer-to-peer over **Iroh**, synchronizes the repository via invisible Git shadow refs, executes the turn natively on the lender's machine in an isolated parallel git worktree copy, meters usage against configurable grant policies, and surfaces granted quota bars directly inside T3 Code's `Usage → Limits` tab.
 
@@ -56,13 +56,13 @@ All source is TypeScript (ES modules, strict) except the React JSX UI and small 
 
 * `backend/` — backend with **no Electron imports**, usable in Node and Electron:
   * `types.ts`, `wire.ts`, `util.ts`, `log.ts`, `redact.ts`, `store.ts`, `host.ts`, `launcher.ts`, `backend.ts` — shared zod schemas, wire messages, storage/migration, redaction, launcher scripts and lifecycle wiring.
-  * `domain/` — pure policy and data logic: `grant.ts`, `ticket.ts` (`TS-`/`SQ-` code encoding), `quotas.ts` (T3 quota payload), `squad.ts` (signed member records, pool selection), `scoreboard.ts` (usage records, caps, leaderboard).
+  * `domain/` — pure policy and data logic: `grant.ts`, `ticket.ts` (`TS-`/`SQ-` code encoding), `quotas.ts` (T3 quota payload), `squad.ts` (signed member records), `direct.ts` (shares sent to people: who may use them, when they start, T3 Code entries), `scoreboard.ts` (usage records, caps, leaderboard).
   * `quota/` — `readings.ts` (T3 snapshot and Claude CLI parsing, reset detection, freshness), `reader.ts` (reads T3 cache, probes `claude get_usage`, refresh backoff), `turns.ts` (charges plan-share usage from readings).
   * `git/` — `borrower.ts` (snapshot upload, apply), `lender.ts` (bare cache + worktree per thread, safe git config), `lender` copies, `apply.ts` (per-file atomic apply, conflicts, backup ref), `remote.ts`, `run.ts`, `sync.ts`.
   * `acp/` — `messages.ts` (shared-request filtering, path mapping), `runner.ts` (spawns the local ACP tool).
   * `tools/` — `find.ts`, `locate.ts`, `check.ts`, `session.ts`, `helper.ts` (Claude add-on download/update), `runner.ts`, `types.ts`.
-  * `lender/` — `admit.ts` (grant/squad admission and policy checks), `meter.ts` (token/cost extraction), `session.ts` (one borrower session on the lender's tool: parallel worktrees, path swapping, pre/post-turn sync, usage recording).
-  * `peer/` — `node.ts`, `serve.ts`, `client.ts`, `shares.ts`, `ledger.ts`, `sync.ts`, `guard.ts`, `context.ts` — Iroh control/ACP serving, ping/gossip/squad sync, signed own-share records.
+  * `lender/` — `admit.ts` (grant admission and policy checks), `meter.ts` (token/cost extraction), `session.ts` (one borrower session on the lender's tool: parallel worktrees, path swapping, pre/post-turn sync, usage recording).
+  * `peer/` — `node.ts`, `serve.ts`, `client.ts`, `direct.ts` (offers and answers), `shares.ts`, `ledger.ts`, `sync.ts`, `guard.ts`, `context.ts` — Iroh control/ACP serving, ping/gossip/squad sync, signed own member records.
   * `net/` — `channel.ts` (`Network`, `Channel`), `iroh.ts`, `memory.ts` (tests), `lines.ts`.
   * `daemon/` — `server.ts` (HTTP/WebSocket daemon), `key.ts` (local key and `onlyThisUser`), `client.ts` (CLI side), `relay.ts`, `local.ts` (T3 entries, local test/background helpers).
   * `t3/` — `config.ts` (JSONC-safe settings patcher, backup, lock, inspect/repair).
@@ -72,7 +72,7 @@ All source is TypeScript (ES modules, strict) except the React JSX UI and small 
   * `app/`, `commands/` — window actions and command routing.
 * `electron/` — Electron shell: `main.ts` (one window, tray, single-instance lock, close-to-tray, start-with-computer, CSP/navigation hardening, IPC trusted-sender checks, startup/shutdown), `preload.ts` (narrow `window.tokenshare.invoke` bridge).
 * `scripts/build.mjs` — esbuild bundles `electron/main.ts` → `dist-app/main.cjs`, `electron/preload.ts` → `dist-app/preload.cjs`, `backend/shim/main.ts` → `dist-app/shim.cjs`, `backend/cli/main.ts` → `dist-app/cli.cjs` (CJS, Node 22 target; `@number0/iroh` and `electron` external).
-* `src/` — React + TypeScript + Vite + Tailwind UI. One board shows your own quota, friends using yours, who is live, what you lent, upcoming resets, the squad ledger, and what you can borrow. Share, Enter a code, Setup, Settings, squad and borrowed-tool sheets open over it. The visual system is in `DESIGN.md`. In `vite` dev mode without the desktop bridge the UI runs against labelled sample data.
+* `src/` — React + TypeScript + Vite + Tailwind UI. One board shows the people you share with (what goes each way, and offers waiting for an answer), your own quota, who is live, what you lent, upcoming resets and the squad ledger. Share, Invite, Enter a code, Setup, Settings, person and borrowed-tool sheets open over it. The visual system is in `DESIGN.md`. In `vite` dev mode without the desktop bridge the UI runs against labelled sample data.
 * `test/` — vitest e2e tests (`test/e2e/`) and support harness (`test/support/`): two isolated copies in temporary folders over real Iroh, a real connector, a fake ACP agent, and a local git remote.
 * `electron-builder.yml`, `build/` — packaging config and app icons. `release/` is the installer output (`dist/` is UI output, `dist-app/` is bundle output; all three are ignored).
 
@@ -94,7 +94,7 @@ All source is TypeScript (ES modules, strict) except the React JSX UI and small 
 
 The first sync happens when a thread opens (T3 Code gives up after 90 seconds, so the upload wait is 20 seconds; a slow upload continues in the background and the first prompt waits for it), then before every prompt that starts while no other turn is running, and after the prompt completes. If the project has no `origin`, or a sync fails, the prompt still runs and the chat says so. If a pre-prompt sync fails because the friend's copy can't be fetched, the prompt is refused with a plain message.
 
-**What crosses the connection.** The lender checks an ACP hello frame (`grantId`, secret, session id, borrower name, optional signed squad proof) and admits the connection only for a valid live grant, or a valid squad member's share. It accepts only the shared ACP requests from `backend/acp/messages.ts`, only for threads that grant opened, and drops the borrower's MCP servers, extra folders and `_meta` options. New prompts are checked against the grant; a turn already running may finish. One prompt per grant runs at a time; a peer can hold at most 8 sessions here.
+**What crosses the connection.** The lender checks an ACP hello frame (`grantId`, secret, session id, borrower name) and admits the connection only for a valid live grant. A grant sent to people in a squad also requires that the connection's own peer id is one of its recipients, that they haven't declined, and that they still share a squad with the lender. It accepts only the shared ACP requests from `backend/acp/messages.ts`, only for threads that grant opened, and drops the borrower's MCP servers, extra folders and `_meta` options. New prompts are checked against the grant; a turn already running may finish. One prompt per grant runs at a time; a peer can hold at most 8 sessions here.
 
 ### 4.2.1 Tools and setup
 `backend/tools/` finds programs on `PATH` and in the usual install folders (including npm's `.cmd` files on Windows, and Homebrew/nvm folders when an app opened from Finder has a bare `PATH`). Testing a tool starts it, opens an empty session and sends no prompt. Claude Code runs through `@agentclientprotocol/claude-agent-acp` (`claude-agent-acp`), installed into `~/.tokenshare/tools/claude/<version>` via npm with install scripts turned off, in a staging folder then renamed into place. The add-on brings its own Claude Code, which decides the models friends see, so once it is installed TokenShare looks for a new release at startup and once a day. A new one is used only after it has opened a session; the one before it is kept. Sharing Claude Code requires Node.js 22 or newer and npm; a known fallback add-on version is used if the newest doesn't work. OpenCode runs `opencode acp` and needs neither.
@@ -111,9 +111,10 @@ A friend's prompt runs unsandboxed on the lender's computer, so it could run the
 `backend/redact.ts` hides codes, grant/squad secrets, the local key and API keys in reports, prompts and the log. If the local port is taken, the daemon says so on the board and in `doctor` and retries every five seconds.
 
 ### 4.2.3 Saved data, upgrades and desktop shell
-TokenShare's data folder is `~/.tokenshare` (or `$TOKENSHARE_HOME`). `backend/store.ts` opens `state.json` with zod (schema 2). A file written by v0.3.0 has no `schema` field and defaults to schema 1:
+TokenShare's data folder is `~/.tokenshare` (or `$TOKENSHARE_HOME`). `backend/store.ts` opens `state.json` with zod (schema 3). A file written by v0.3.0 has no `schema` field and defaults to schema 1:
 
 * Before migrating, the raw file is copied to `state.v030.json` (exclusive create, mode 0600, never overwritten). Migration sets `schema` to 2; a legacy typed-in `lenderRemainingPct` of 100 becomes `null` (unknown), so a safety floor cannot treat "100% left" as a full plan.
+* A schema 2 file (0.4.x) is copied to `state.v041.json` the same way. Schema 3 ends every grant that fed a squad pool; squads, members and codes stay.
 * If `state.json` can't be parsed, the original is copied to `state.unreadable-<timestamp>.json`, TokenShare starts with default state, logs the failure, and reports `stateLoadError` on the board until acknowledged. It never deletes the unreadable file.
 * `identity.key` is 32 random bytes created once (`wx`, mode 0600) and reused as the Iroh secret key; sent codes point at its public peer id, so it must never be deleted or regenerated casually.
 * `local.key` is a fresh random secret with owner-only permissions (mode 0600 on Unix; `icacls` strips inherited permissions on Windows) used as the daemon's `x-tokenshare-key` header. A damaged key is replaced at daemon start only.
@@ -128,7 +129,8 @@ Each grant has:
 * `displayName`: e.g. `Jeremy's Claude`
 * `localProviderId`: which local tool it shares
 * `codeId`: grants made from one code share a code id, so one `TS-...` code covers several tools and dollar/token caps cover all of them
-* `squadId`: set when the grant feeds a squad pool
+* `squadId`: only on grants that fed a squad pool before 0.5.0; all of them are revoked
+* `direct`: set when the grant was sent to people in a squad: `{ squadId, everyone, startSecs, to: [{ peerId, name, answer }] }`, where `answer` is `waiting`, `asked`, `accepted`, `declined` or `outdated`. `startSecs` turns into `expiresAt` at the first accept.
 * `policy`:
   * `mode`: `perFriendBudget`, `lenderSafetyFloor` or `combined`
   * `planShare`: optional `{ window: "session" | "weekly", percent }` — a percentage of the lender's own 5-hour or weekly limit, refilled at reset
@@ -150,7 +152,7 @@ Remaining quota is 100 minus the most-used whole-plan window. A window past its 
 
 **How percent shares are counted.** Tools don't report a turn's percentage of a plan, so TokenShare watches the plan reading rise. Turns overlapping a reading are weighted by estimated turn cost; the increase in the shared window since the previous reading is split among those turns and charged to their grants (`backend/quota/turns.ts`). A turn already running is allowed to finish, so the last one can overshoot.
 
-`GET http://127.0.0.1:<port>/quotas` returns the borrowed grants and squad pools:
+`GET http://127.0.0.1:<port>/quotas` returns the borrowed grants, with everything from one person's one tool as one account:
 ```json
 {
   "version": 1,
@@ -172,7 +174,7 @@ Remaining quota is 100 minus the most-used whole-plan window. A window past its 
   ]
 }
 ```
-Windows carry labels such as `Granted quota`, `Your 20% of their 5-hour limit`, `Grant revoked`, `Code expired`, `Sharing paused`, `Peer offline`, plus an optional `lender-floor` window when a safety floor applies. Squad pools follow as accounts with a `pool` window (`Squad pool, now on X's`, `Squad pool, paused`, `No shares in pool`, `Squad pool, used up` or `Nobody online`).
+Windows carry labels such as `Granted quota`, `Your 20% of their 5-hour limit`, `Grant revoked`, `Code expired`, `Sharing paused`, `Peer offline`, plus an optional `lender-floor` window when a safety floor applies.
 
 ### 4.4 T3 Code Auto-Configuration
 Patches `~/.t3/userdata/settings.json` (or `$T3CODE_HOME/userdata/settings.json`) using `jsonc-parser` edits so comments/formatting, BOM, CRLF and unrelated settings are preserved. A short-lived lock file (`settings.json.tokenshare.lock`) serialises edits, and the first pre-TokenShare contents are backed up as `settings.json.tokenshare.bak` (atomic writes). It inserts/updates `providerInstances.<provider_instance_id>` (ids starting with `ts-` only):
@@ -189,26 +191,28 @@ Patches `~/.t3/userdata/settings.json` (or `$T3CODE_HOME/userdata/settings.json`
   }
 }
 ```
-`--daemon-url` is omitted when the port is the default 4242. Squad pool providers use the same shape with the pool id (e.g. `ts-squad-...`) and display name `Claude Code (Squad name)`. The quota URL is added under `usageLimitSources.tokenshare` (`kind: "http"`, `label: "TokenShare"`, `enabled: true`) and removed when no borrowed or squad entries remain. Repair keeps user-renamed display names and user-disabled switches; it removes only leftover `ts-` providers no longer backed by a live code or pool. T3 Code watches the file, so no restart is needed. Settings shows the URL to paste by hand as a fallback. At app start, if T3 Code is already set up, TokenShare repairs its entries to the current connector path and port.
+`--daemon-url` is omitted when the port is the default 4242. Shares sent by people in a squad use the same shape with one id per person and tool (`ts-from-<hash>`), which is also the `--grant` value; the daemon picks the working share behind it. Two people with the same name become `Sam` and `Sam (2)`. The quota URL is added under `usageLimitSources.tokenshare` (`kind: "http"`, `label: "TokenShare"`, `enabled: true`) and removed when no borrowed entries remain. Repair keeps user-renamed display names and user-disabled switches; it removes only leftover `ts-` providers no longer backed by a live code or share. T3 Code watches the file, so no restart is needed. Settings shows the URL to paste by hand as a fallback. At app start, if T3 Code is already set up, TokenShare repairs its entries to the current connector path and port.
 
 ### 4.5 Gossip Scoreboard
 Every completed turn emits a `UsageRecord { recordId, grantId, lenderPeerId, borrowerPeerId, lenderName, borrowerName, providerLabel, inputTokens, outputTokens, cachedTokens, estimatedUsd, timestamp }`. Records are deduplicated by `recordId` (grow-only set, capped at 10,000) and exchanged with friends when a session ends and with granting grants/squads over Iroh control (`gossipSync`). Incoming records are parsed with zod; only records whose `lenderPeerId` is the authenticated sender and are not self-lent are accepted, timestamps more than 24 hours in the future are rejected, and existing ids are never overwritten. Friends exchange records involving them after sessions and through control gossip; a squad receives only what that sender lent (not other members' private records). `leaderboard()` sums donated vs. consumed tokens/USD and turns per peer, sorted by highest net contribution.
 
 ### 4.6 Squads
-A squad is a pool with a shared secret distributed in its `SQ-...` invite (base64url JSON with squad id, name, secret, inviter and address hints). Members keep their own copy of `members` and sync via `squadSync`. Each member record is signed with their computer's Ed25519 key over a canonical JSON encoding of `{squadId, peerId, record}`; only the member themselves can update their record (`mergeSquad` ignores records not validly signed for that peer and squad, rejects future `updatedAt`, and sets new members subject to the 64-member cap). Unsigned leftovers from v0.3.0 are replaced by signed records. Each record lists that member's active shares (`grantId`, secret, tool, plan share or USD amount, expiry, used%, owner-used%, stopped reason, current users, reset) plus name/addresses and a `left` flag.
+A squad is a list of people who can send each other shares, with a shared secret distributed in its `SQ-...` invite (base64url JSON with squad id, name, secret, inviter and address hints). Members keep their own copy of `members` and sync via `squadSync`. Each member record is signed with their computer's Ed25519 key over a canonical JSON encoding of `{squadId, peerId, record}`; only the member themselves can update their record (`mergeSquad` ignores records not validly signed for that peer and squad, rejects future `updatedAt`, and sets new members subject to the 64-member cap). Unsigned leftovers from v0.3.0 are replaced by signed records. Each record holds that member's name, addresses and a `left` flag. Its `shares` list is a leftover from pools and is always empty.
 
-Pool selection chooses the online reachable share with the most left for the requested tool, skipping failed/timed-out/capped shares and retrying others. Share usage updates go out when a session starts/ends and every 20 seconds. Shares ending within 10 minutes of each other may be merged; pieces with different ends stay separate. `takeBackFromSquad` removes a piece; `leaveSquad` revokes the leaver's shares, writes a signed goodbye record, sends it to present members, and removes squad providers from T3 Code. A leaver's old records are refused by other members' admission checks. Anyone with the invite can join and use the pool; there is no owner and no server-side removal.
+**Sending a share.** `share_with` makes one grant per tool with `direct` set and offers them to each recipient over Iroh control. If someone can't be reached the offer stays `waiting` and is sent again when both are online; a peer too old to read it is marked `outdated`. The receiver only takes offers from an authenticated peer they share a squad with. A tool they have accepted from that person before is taken straight away; otherwise it waits in `state.offers` for `answer_offer`. Accepting adds a borrowed grant with `direct { tool, squadId }` and tells the sender, who starts the clock. An answer given while the sender is offline is delivered later. Stopping, cancelling and expiry reach the other side the same way.
+
+`leaveSquad` writes a signed goodbye record, sends it to present members, and ends direct shares both ways with anyone who no longer shares a squad. A leaver is refused by admission checks. Anyone with the invite can join; there is no owner and no server-side removal.
 
 ### 4.7 Local Daemon, Connector and Session Flow
 The local daemon (`backend/daemon/server.ts`) listens on `127.0.0.1:<daemonPort>` (default 4242; retries every 5 s if busy). Every request must come from this computer: `Origin` must be absent and `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (rejects browser pages and DNS-rebinding). Routes:
 * `GET /health` → `{ ok: true, nodeId, version }`.
-* `GET /quotas` → T3 Code quota payload for borrowed grants and squad pools.
+* `GET /quotas` → T3 Code quota payload for borrowed grants.
 * `POST /local` → authenticated by `x-tokenshare-key` matching `local.key`; body `{ do: <command>, ...args }` (`testTool`, `installClaudeAddon`, `repairT3`, `background`, `askFriend`), 64 KB body cap, plain-English errors.
 * `WS /ws/acp/<grantId>` → authenticated by `x-tokenshare-key` and local-only host checks, grant id shape validated, capped payload (32 MB lines) and 64 concurrent sessions. Relays ACP frames and sync frames to the lender over Iroh.
 
 The connector (`dist-app/shim.cjs`, invoked through `tokenshare-connector`) accepts `--grant <id>`, `--daemon-url <url>` and `--no-git-sync`, reads `local.key`, connects to the daemon WebSocket, and bridges ACP JSON-RPC between T3 Code's stdio and the peer session. It handles project snapshot uploads before session open/prompts and applying returned changes after prompts, emits chat notices for sync problems, and turns connection/auth/grant errors into plain messages in the thread (a stand-in session explains failures in T3 Code chats). All stdout lines are JSON-RPC; diagnostics go to stderr in redacted form.
 
-On the lender, `admit()` checks the grant secret, squad proof and current policy, then starts (or reuses) the local ACP tool inside the thread's worktree copy. The session runner maps file paths, forwards allowed ACP messages, streams permission requests, counts tokens/cost from tool events, records grant usage and a `UsageRecord`, updates quota state for pings, and cleans up copies/temporary refs when the session closes. Dozens of hostile inputs (peer frames, files, tool output, codes, URLs) are capped and parsed with zod; remote logs are redacted.
+On the lender, `admit()` checks the grant secret, the recipient and current policy, then starts (or reuses) the local ACP tool inside the thread's worktree copy. The session runner maps file paths, forwards allowed ACP messages, streams permission requests, counts tokens/cost from tool events, records grant usage and a `UsageRecord`, updates quota state for pings, and cleans up copies/temporary refs when the session closes. Dozens of hostile inputs (peer frames, files, tool output, codes, URLs) are capped and parsed with zod; remote logs are redacted.
 
 ### 4.8 Release and CI
 `.github/workflows/macos.yml` runs on pushes to `master`, pull requests, published releases and manual dispatch with two jobs in a matrix: `macos-15` (`macos-apple-silicon`, uploads `release/*.dmg`) and `windows-2022` (`windows`, uploads `release/*-setup.exe`, its `.blockmap` and `release/latest.yml`). Steps are `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, `npm run test:e2e`, `npm run dist` (which passes `--publish never`, so electron-builder uploads nothing), artifact upload (`actions/upload-artifact@v4`), and on a published release `gh release upload "$TAG" <files> --clobber`, with `latest.yml` uploaded after the installer. There are no Rust steps.

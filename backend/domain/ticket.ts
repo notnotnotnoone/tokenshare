@@ -279,6 +279,6 @@ export function decodeSquadInvite(text: string): SquadInvite {
     inviterName: shortName(raw.data.inviterName),
     directAddrs: raw.data.directAddrs.slice(0, MAX_ADDRS),
   });
-  if (!parsed.success || parsed.data.name.length === 0) throw new Error("ticket is missing required fields");
+  if (!parsed.success) throw new Error("ticket is missing required fields");
   return parsed.data;
 }

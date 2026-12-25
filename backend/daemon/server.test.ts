@@ -18,7 +18,7 @@ import {
 } from "../peer/testing";
 import { registerSecret } from "../redact";
 import { Store } from "../store";
-import type { BorrowedQuota, GrantTicket, PersistedState } from "../types";
+import { persistedState, type BorrowedQuota, type GrantTicket, type PersistedState } from "../types";
 import { nowIso, sleep, withTimeout } from "../util";
 import {
   acpHello,
@@ -29,7 +29,7 @@ import {
   MAX_HELLO_LINE,
 } from "../wire";
 import { KEY_HEADER, keyPath, localKey } from "./key";
-import { startDaemon, type Daemon, type DaemonContext, type SquadPick } from "./server";
+import { startDaemon, type Daemon, type DaemonContext } from "./server";
 import { localNodeId, whoAnswers, askApp } from "./client";
 import { askFriend, repairT3, setBackground, t3Entries, testTool } from "./local";
 
@@ -229,11 +229,7 @@ describe("local daemon requests", () => {
     const lender = await worldComputers.computer("Ana");
     const ticket = ticketFor(lender, lend(lender));
     borrow(borrower, ticket);
-    const daemon = await openDaemon(borrower, {
-      quotaPools: () => [
-        { id: "squad-crew-claude-code", label: "Crew", usedPercent: 20, anyoneOnline: true, next: "Ana" },
-      ],
-    });
+    const daemon = await openDaemon(borrower);
     const auth = await http(daemon.port, "GET", "/health");
     expect(auth.status).toBe(200);
     expect(JSON.parse(auth.body)).toEqual({ ok: true, nodeId: borrower.network.id, version: "0.4.0-test" });
@@ -250,10 +246,7 @@ describe("local daemon requests", () => {
     expect(quotas.headers["cache-control"]).toBe("no-store");
     const payload = JSON.parse(quotas.body);
     expect(payload.version).toBe(1);
-    expect(payload.accounts.map((account: { id: string }) => account.id)).toEqual([
-      ticket.grantId,
-      "squad-crew-claude-code",
-    ]);
+    expect(payload.accounts.map((account: { id: string }) => account.id)).toEqual([ticket.grantId]);
   });
 
   it("asks /local for the key and redacts failures", async () => {
@@ -321,10 +314,8 @@ describe("local daemon requests", () => {
       network,
       version: "test",
       log: { info: () => {}, warn: (message) => warnings.push(message), error: () => {} },
-      quotaPools: () => [],
       localCommand: async () => null,
       pickShare: async () => null,
-      shareUsage: () => {},
       afterSession: async () => null,
       port: busy,
       retryMs: 20,
@@ -562,28 +553,17 @@ describe("connector websocket", () => {
     await bad.closed;
   });
 
-  it("tries the next share in a squad pool and sends usage to the squad", async () => {
+  it("tries the next of their shares, and notes what each has left", async () => {
     const borrower = await worldComputers.computer("Bo");
     const first = await worldComputers.computer("Ana");
     const second = await worldComputers.computer("Cy");
     const ticketOne = ticketFor(first, lend(first));
     const ticketTwo = ticketFor(second, lend(second));
-    ticketOne.providerInstanceId = "ts-pool";
-    ticketTwo.providerInstanceId = "ts-pool";
-    const poolId = "squad-crew-claude-code";
-    const squad = {
-      squadId: "squad-crew",
-      secret: "squadsecret",
-      record: {
-        name: "Cy",
-        relayUrl: null,
-        directAddrs: [],
-        shares: [],
-        left: false,
-        updatedAt: nowIso(NOW),
-        sig: "",
-      },
-    };
+    const entry = "ts-from-ana";
+    ticketOne.providerInstanceId = entry;
+    ticketTwo.providerInstanceId = entry;
+    borrow(borrower, ticketOne);
+    borrow(borrower, ticketTwo);
     first.network.listen({
       [ALPN_ACP]: async (channel) => {
         await receiveAs(channel, acpHello, MAX_HELLO_LINE);
@@ -606,41 +586,31 @@ describe("connector websocket", () => {
       },
     });
     const calls: Array<{ pool: string; skip: string[] }> = [];
-    const usage: Array<{ poolId: string; peerId: string; grantId: string; used: number; owner: string }> = [];
     const after: GrantTicket[] = [];
     const daemon = await openDaemon(borrower, {
       pickShare: async (pool, skip) => {
         calls.push({ pool, skip: [...skip] });
-        if (skip.size === 0) return { ticket: ticketOne, squad } as SquadPick;
-        if (skip.has(ticketOne.grantId)) return { ticket: ticketTwo, squad } as SquadPick;
+        if (skip.size === 0) return { ticket: ticketOne };
+        if (skip.has(ticketOne.grantId)) return { ticket: ticketTwo };
         return null;
-      },
-      shareUsage: (share, quota) => {
-        usage.push({
-          poolId: share.poolId,
-          peerId: share.peerId,
-          grantId: share.grantId,
-          used: quota.usedPercent,
-          owner: quota.grantId,
-        });
       },
       afterSession: async (ticket) => {
         after.push(ticket);
       },
     });
     const key = await localKey(borrower.store.dataDir);
-    const client = await dial(daemon.port, `/ws/acp/${poolId}`, { [KEY_HEADER]: key });
+    const client = await dial(daemon.port, `/ws/acp/${entry}`, { [KEY_HEADER]: key });
     const ready = (await client.next()) as { type: string; sessionId: string };
     expect(ready.type).toBe("ready");
     expect(ready.sessionId).toMatch(/^sess-/);
     expect(calls).toEqual([
-      { pool: poolId, skip: [] },
-      { pool: poolId, skip: [ticketOne.grantId] },
+      { pool: entry, skip: [] },
+      { pool: entry, skip: [ticketOne.grantId] },
     ]);
-    expect(secondHello).toMatchObject({ grantId: ticketTwo.grantId, squad });
-    expect(usage).toEqual([
-      { poolId, peerId: first.network.id, grantId: ticketOne.grantId, used: 0, owner: ticketOne.grantId },
-      { poolId, peerId: second.network.id, grantId: ticketTwo.grantId, used: 15, owner: ticketTwo.grantId },
+    expect(secondHello).toMatchObject({ grantId: ticketTwo.grantId, squad: null });
+    expect(borrower.store.state.borrowedGrants.map(({ quota }) => [quota.paused, quota.usedPercent])).toEqual([
+      [true, 0],
+      [false, 15],
     ]);
     client.ws.close(1000);
     await client.closed;
@@ -676,7 +646,7 @@ describe("client and local helpers", () => {
     await expect(askApp(borrower.store.dataDir, daemon.port + 1, "ping")).rejects.toThrow("stopped answering");
   });
 
-  it("lists live borrowed tools and squad pools for T3 Code", () => {
+  it("lists codes one by one and squad shares by person for T3 Code", () => {
     const borrower = {
       ...worldComputersBase(),
     };
@@ -723,43 +693,20 @@ describe("client and local helpers", () => {
       ticket: { ...live.ticket, grantId: "grant-expired" },
       quota: { ...live.quota, grantId: "grant-expired", expiresAt: nowIso(NOW - 1) },
     });
-    state.squads.push({
-      id: "squad-crew",
-      name: "Crew",
-      secret: "squadsecret",
-      members: {
-        ana: {
-          name: "Ana",
-          relayUrl: null,
-          directAddrs: [],
-          shares: [
-            {
-              grantId: "grant-shared",
-              secret: "sharedsecret",
-              tool: "Claude Code",
-              planShare: { window: "weekly", percent: 10 },
-              maxCostUsd: null,
-              expiresAt: null,
-              usedPercent: 0,
-              ownerUsedPercent: 0,
-              stopped: null,
-              users: [],
-              resetsAt: null,
-            },
-          ],
-          left: false,
-          updatedAt: nowIso(NOW),
-          sig: "",
-        },
-      },
-      t3Tools: ["OpenCode"],
-      lastUsed: {},
-    });
-    const entries = t3Entries(state, "me", NOW);
+    const direct = { tool: "Claude Code", squadId: "squad-crew" };
+    for (const [grantId, lenderName, at] of [["g-1", "Ana", 1], ["g-2", "Ana", 2], ["g-3", "Bo", 3]] as const) {
+      state.borrowedGrants.push({
+        ...live,
+        ticket: { ...live.ticket, grantId, lenderName, lenderNodeId: lenderName, providerInstanceId: `ts-from-${lenderName}` },
+        addedAt: nowIso(NOW + at),
+        direct,
+      });
+    }
+    const entries = t3Entries(state, NOW);
     expect(entries).toEqual([
       { providerId: "ts-live", displayName: "Ana's Claude", grantId: "grant-live" },
-      { providerId: "squad-crew-opencode", displayName: "OpenCode (Crew)", grantId: "squad-crew-opencode" },
-      { providerId: "squad-crew-claude-code", displayName: "Claude Code (Crew)", grantId: "squad-crew-claude-code" },
+      { providerId: "ts-from-Ana", displayName: "Ana's Claude Code", grantId: "ts-from-Ana" },
+      { providerId: "ts-from-Bo", displayName: "Bo's Claude Code", grantId: "ts-from-Bo" },
     ]);
   });
 
@@ -818,7 +765,6 @@ describe("client and local helpers", () => {
       settingsPath: settings,
       shimPath: shim,
       port: 4242,
-      me: "Bo",
       now: NOW,
     });
     expect(changed).toEqual([ticket.providerInstanceId, "usageLimitSources"]);
@@ -827,10 +773,10 @@ describe("client and local helpers", () => {
     expect(saved.usageLimitSources.tokenshare.url).toBe("http://127.0.0.1:4242/quotas");
     expect(borrower.store.state.borrowedGrants[0]!.t3Configured).toBe(true);
     expect(
-      await repairT3(borrower.store, { settingsPath: settings, shimPath: shim, port: 4242, me: "Bo", now: NOW }),
+      await repairT3(borrower.store, { settingsPath: settings, shimPath: shim, port: 4242, now: NOW }),
     ).toEqual([]);
     await expect(
-      repairT3(borrower.store, { settingsPath: settings, shimPath: shim, port: 4242, me: "Bo", now: NOW, grant: "nope" }),
+      repairT3(borrower.store, { settingsPath: settings, shimPath: shim, port: 4242, now: NOW, grant: "nope" }),
     ).rejects.toThrow("There's no borrowed tool nope");
   });
 
@@ -869,32 +815,4 @@ describe("client and local helpers", () => {
   });
 });
 
-function worldComputersBase(): PersistedState {
-  return {
-    schema: 2,
-    displayName: "Bo",
-    lendingEnabled: true,
-    daemonPort: 4242,
-    lenderRemainingPct: null,
-    localProviders: [],
-    issuedGrants: [],
-    borrowedGrants: [] as Array<{
-      ticket: GrantTicket;
-      quota: BorrowedQuota;
-      t3Configured: boolean;
-      addedAt: string;
-    }>,
-    ledger: { records: {} },
-    toolChecks: {},
-    sharedThreads: {},
-    keepRunning: false,
-    squads: [] as Array<{
-      id: string;
-      name: string;
-      secret: string;
-      members: Record<string, never>;
-      t3Tools: string[];
-      lastUsed: Record<string, string>;
-    }>,
-  };
-}
+const worldComputersBase = (): PersistedState => persistedState.parse({ displayName: "Bo", lendingEnabled: true, daemonPort: 4242, localProviders: [] });

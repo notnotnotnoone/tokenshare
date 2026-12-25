@@ -3,10 +3,11 @@ import { ChevronRight } from "lucide-react";
 import { api, explain } from "../lib/api";
 import { extractCodes } from "../lib/codes";
 import { countdown, joinNames, ownedLabel, plural, previewColor, shareText } from "../lib/model";
+import { squadTitle } from "../lib/people";
 import type { CodePreview, Redeemed } from "../types";
 import { AgentPrompt, CopyButton, Problem, Sheet } from "./ui";
 
-const NO_CODE = "There's no code in that. Codes start with TS- or SQ-.";
+const NO_CODE = "There's no invite or code in that. They start with SQ- or TS-.";
 const PASTE_SHORTCUT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "Cmd+V" : "Ctrl+V";
 
 async function readCode(text: string): Promise<{ code: string; preview: CodePreview }> {
@@ -26,16 +27,16 @@ const isExpiredPreview = (preview: CodePreview | undefined) =>
 
 export function RedeemSheet({
   quotasUrl,
+  nodeId,
   initialCode,
   onRedeem,
-  onOpenSquad,
   onClose,
 }: {
   quotasUrl: string;
+  nodeId: string;
   /** Text that was already pasted somewhere else. */
   initialCode?: string;
   onRedeem: (code: string, addToT3: boolean) => Promise<Redeemed>;
-  onOpenSquad: (id: string) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState(initialCode ?? "");
@@ -125,19 +126,19 @@ export function RedeemSheet({
     }
   }
 
-  if (done) return <Success done={done} addToT3={addToT3} quotasUrl={quotasUrl} onOpenSquad={onOpenSquad} onClose={onClose} />;
+  if (done) return <Success done={done} addToT3={addToT3} quotasUrl={quotasUrl} nodeId={nodeId} onClose={onClose} />;
 
   const preview = found?.preview;
   const expired = isExpiredPreview(preview);
   let action = "Add it";
   if (preview?.kind === "friend") action = `Add ${preview.lenderName}'s ${preview.tools.length > 2 ? plural(preview.tools.length, "tool") : joinNames(preview.tools)}`;
-  if (preview?.kind === "squad") action = `Join ${preview.squadName}`;
-  const busyText = preview?.kind === "squad" ? "Joining squad" : found ? "Reaching your friend" : "Checking code...";
+  if (preview?.kind === "squad") action = `Join ${preview.squadName || preview.invitedBy}`;
+  const busyText = preview?.kind === "squad" ? "Joining" : found ? "Reaching your friend" : "Checking code...";
 
   return (
-    <Sheet key="form" title="Enter a code" small locked={busy} onClose={onClose}>
+    <Sheet key="form" title="Enter an invite or code" small locked={busy} onClose={onClose}>
       <form onSubmit={(event) => void submit(event)} noValidate>
-        <h2>Enter a code</h2>
+        <h2>Enter an invite or code</h2>
         <div className="label-row">
           <label className="label" htmlFor="redeem-code">
             Paste what your friend sent you
@@ -150,7 +151,7 @@ export function RedeemSheet({
           ref={box}
           id="redeem-code"
           className="field paste"
-          placeholder="The code, or the whole message"
+          placeholder="The invite, the code, or the whole message"
           autoComplete="off"
           spellCheck={false}
           data-first
@@ -199,11 +200,13 @@ function Found({ preview }: { preview: CodePreview }) {
   if (preview.kind === "squad") {
     return (
       <div className="found" style={previewColor(preview.invitedBy)}>
-        <strong>{preview.squadName}</strong>
+        <strong>{preview.squadName || preview.invitedBy}</strong>
         <span>
-          A squad with {plural(preview.members, "person", "people")}. Invited by {preview.invitedBy}.
+          {preview.members > 1
+            ? `A squad with ${plural(preview.members, "person", "people")}. Invited by ${preview.invitedBy}.`
+            : `${preview.invitedBy} invited you.`}
         </span>
-        <span>Everyone in it can use what the others put in the pool.</span>
+        <span>Joining doesn't share anything. Each of you decides that later.</span>
       </div>
     );
   }
@@ -227,13 +230,13 @@ function Success({
   done,
   addToT3,
   quotasUrl,
-  onOpenSquad,
+  nodeId,
   onClose,
 }: {
   done: Redeemed;
   addToT3: boolean;
   quotasUrl: string;
-  onOpenSquad: (id: string) => void;
+  nodeId: string;
   onClose: () => void;
 }) {
   const [problem, setProblem] = useState("");
@@ -242,14 +245,11 @@ function Success({
     const { squad } = done;
     return (
       <Sheet key="added" title="Joined" small onClose={onClose}>
-        <h2>You're in {squad.name}</h2>
-        <p>Open it to see what's in the pool and add some of your own plan.</p>
+        <h2>{squad.name ? `You're in ${squad.name}` : `You're connected with ${squadTitle(squad, nodeId)}`}</h2>
+        <p>From now on you can share with each other from the board, without codes.</p>
         <div className="actions">
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn solid" data-first onClick={onClose}>
             Done
-          </button>
-          <button type="button" className="btn solid" data-first onClick={() => onOpenSquad(squad.id)}>
-            Open squad
           </button>
         </div>
       </Sheet>

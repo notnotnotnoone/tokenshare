@@ -260,7 +260,7 @@ describe("share codes and friends over the memory network", () => {
 });
 
 describe("squads over the memory network", () => {
-  it("creates a squad, joins, contributes, undoes, takes back and leaves", async () => {
+  it("creates a squad, joins, shares, answers, takes back and leaves", async () => {
     const ana = await world.computer("Ana");
     const bo = await world.computer("Bo");
     const squad = await ana.invoke<{ id: string; name: string; members: unknown[] }>("create_squad", {
@@ -280,42 +280,35 @@ describe("squads over the memory network", () => {
     let anaDash = await ana.invoke<DashboardSnapshot>("get_dashboard");
     expect(anaDash.squads[0].members.map((m) => m.name).sort()).toEqual(["Ana", "Bo"]);
 
-    await bo.invoke("contribute_to_squad", {
-      input: {
-        squadId: squad.id,
-        localProviderId: "claude-code",
-        planShare: null,
-        usd: 5,
-        ends: { kind: "never" },
-      },
-    });
-    await ana.invoke("sync_all_peers");
+    const input = {
+      squadId: squad.id,
+      to: ana.runtime.network.id,
+      localProviderIds: ["claude-code"],
+      mode: "perFriendBudget",
+      planShare: null,
+      maxCostUsd: 5,
+      maxTokens: null,
+      lenderMinRemainingPct: null,
+      windowSecs: null,
+      ends: { kind: "never" },
+    };
+    await bo.invoke("share_with", { input });
+    await bo.invoke("share_with", { input: { ...input, maxCostUsd: 3 } });
     anaDash = await ana.invoke<DashboardSnapshot>("get_dashboard");
-    const boMember = anaDash.squads[0].members.find((m) => m.name === "Bo")!;
-    expect(boMember.shares).toHaveLength(1);
-    expect(boMember.shares[0].maxCostUsd).toBe(5);
-    expect(boMember.shares[0].tool).toBe("Claude Code");
-    const poolTool = anaDash.squads[0].tools.find((t) => t.tool === "Claude Code")!;
-    expect(poolTool.nextGrantId).toBe(boMember.shares[0].grantId);
-    expect(poolTool.t3Configured).toBe(false);
+    expect(anaDash.offers).toHaveLength(2);
+    expect(anaDash.offers[0]).toMatchObject({ lenderName: "Bo", tools: ["Claude Code"], policy: { maxCostUsd: 5 } });
+    await ana.invoke("answer_offer", { offerId: anaDash.offers[0].id, accept: true });
+    await ana.invoke("answer_offer", { offerId: anaDash.offers[1].id, accept: false });
+    anaDash = await ana.invoke<DashboardSnapshot>("get_dashboard");
+    expect(anaDash.offers).toEqual([]);
+    expect(anaDash.borrowedGrants).toHaveLength(1);
+    const boDash = await bo.invoke<DashboardSnapshot>("get_dashboard");
+    expect(boDash.issuedGrants.map((grant) => grant.direct!.to[0].answer).sort()).toEqual(["accepted", "declined"]);
 
-    const grantId = bo.runtime.store.state.issuedGrants.find((g) => g.squadId === squad.id)!.id;
-    await bo.invoke("undo_squad_contribution", { squadId: squad.id, grantId, previousPercent: null });
+    const taken = boDash.issuedGrants.find((grant) => grant.direct!.to[0].answer === "accepted")!;
+    await bo.invoke("revoke_grant", { grantId: taken.id });
     await ana.invoke("sync_all_peers");
-    anaDash = await ana.invoke<DashboardSnapshot>("get_dashboard");
-    expect(anaDash.squads[0].members.find((m) => m.name === "Bo")!.shares).toEqual([]);
-
-    await bo.invoke("contribute_to_squad", {
-      input: { squadId: squad.id, localProviderId: "claude-code", planShare: null, usd: 3, ends: { kind: "never" } },
-    });
-    const second = bo.runtime.store.state.issuedGrants.find((g) => g.squadId === squad.id && !g.revoked)!.id;
-    await bo.invoke("take_back_from_squad", { squadId: squad.id, grantId: second });
-    await expect(bo.invoke("take_back_from_squad", { squadId: squad.id, grantId: "grant-missing" })).rejects.toThrow(
-      /Grant not found/,
-    );
-    await ana.invoke("sync_all_peers");
-    anaDash = await ana.invoke<DashboardSnapshot>("get_dashboard");
-    expect(anaDash.squads[0].members.find((m) => m.name === "Bo")!.shares).toEqual([]);
+    expect((await ana.invoke<DashboardSnapshot>("get_dashboard")).borrowedGrants).toEqual([]);
 
     await bo.invoke("leave_squad", { squadId: squad.id });
     await ana.invoke("sync_all_peers");
@@ -324,37 +317,45 @@ describe("squads over the memory network", () => {
     expect((await bo.invoke<DashboardSnapshot>("get_dashboard")).squads).toEqual([]);
   });
 
-  it("adds a squad pool to T3 Code when auto-configure is on", async () => {
+  it("adds a tool from someone in a squad to T3 Code when auto-configure is on", async () => {
     const ana = await world.computer("Ana", { t3: true });
     const bo = await world.computer("Bo", { t3: true });
-    const squad = await ana.invoke<{ id: string }>("create_squad", { name: "Crew" });
-    await ana.invoke("contribute_to_squad", {
-      input: { squadId: squad.id, localProviderId: "claude-code", planShare: null, usd: 5, ends: { kind: "never" } },
-    });
+    const squad = await ana.invoke<{ id: string }>("create_squad", { name: "" });
     const code = await ana.invoke<string>("get_squad_code", { squadId: squad.id });
-    const redeemed = await bo.invoke<Redeemed>("redeem_code", { code, autoConfigureT3: true });
-    expect(redeemed.kind).toBe("squad");
+    await bo.invoke<Redeemed>("redeem_code", { code, autoConfigureT3: true });
+    await ana.invoke("share_with", {
+      input: {
+        squadId: squad.id,
+        to: null,
+        localProviderIds: ["claude-code"],
+        mode: "perFriendBudget",
+        planShare: null,
+        maxCostUsd: 5,
+        maxTokens: null,
+        lenderMinRemainingPct: null,
+        windowSecs: null,
+        ends: { kind: "never" },
+      },
+    });
+    const [offer] = (await bo.invoke<DashboardSnapshot>("get_dashboard")).offers;
+    await bo.invoke("answer_offer", { offerId: offer.id, accept: true });
     const settings = settingsAt(bo.t3Dir);
-    const pools = Object.keys(settings.providerInstances).filter((id) => id.startsWith("squad-"));
-    expect(pools).toHaveLength(1);
-    const pool = pools[0];
+    const [entry, ...rest] = Object.keys(settings.providerInstances).filter((id) => id.startsWith("ts-from-"));
+    expect(rest).toEqual([]);
     const port = bo.runtime.daemon.port;
-    expect(settings.providerInstances[pool]).toMatchObject({
+    expect(settings.providerInstances[entry]).toMatchObject({
       driver: "acpRegistry",
-      displayName: "Claude Code (Crew)",
+      displayName: "Ana's Claude Code",
       enabled: true,
       config: {
         source: "local",
         commandPath: bo.runtime.connector,
-        commandArgs: ["--grant", pool, "--daemon-url", `http://127.0.0.1:${port}`],
+        commandArgs: ["--grant", entry, "--daemon-url", `http://127.0.0.1:${port}`],
       },
     });
     expect(settings.usageLimitSources.tokenshare.url).toBe(`http://127.0.0.1:${port}/quotas`);
     const dashboard = await bo.invoke<DashboardSnapshot>("get_dashboard");
-    const mine = dashboard.squads[0].tools.find((tool) => tool.tool === "Claude Code");
-    expect(mine?.t3Configured).toBe(true);
-    const anaGrant = ana.runtime.store.state.issuedGrants.find((grant) => grant.squadId === squad.id)!;
-    expect(mine?.nextGrantId).toBe(anaGrant.id);
+    expect(dashboard.borrowedGrants[0].t3Configured).toBe(true);
   });
 
   it("hands an ACP connection to the lender handler", async () => {

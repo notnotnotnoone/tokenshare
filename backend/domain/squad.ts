@@ -1,4 +1,4 @@
-// A squad: friends who put parts of their plans in a pool that everyone in it can use.
+// A squad: people who can send each other parts of their plans. Two of them are a duo.
 // There is no server: each member keeps a copy of the squad and swaps it with the others.
 import { isIP } from "node:net";
 import { verifySignature } from "../net/iroh";
@@ -16,16 +16,6 @@ const PERCENT_SLACK = 1e-9;
 
 export type SignFn = (data: Uint8Array) => string;
 export type VerifyFn = (peerId: string, data: Uint8Array, signatureHex: string) => boolean;
-
-export interface ShareRef {
-  peerId: string;
-  member: MemberRecord;
-  share: SharedSlice;
-}
-
-export type PickResult =
-  | { ok: true; choice: ShareRef; changed: boolean }
-  | { ok: false; message: string };
 
 /** A signed member record is only valid for its own squad and peer. */
 function canonicalJson(value: unknown): string {
@@ -221,25 +211,11 @@ export function cleanRecord(record: MemberRecord): MemberRecord {
   };
 }
 
-/** How much is left, to compare shares. Plan points and dollars count alike within their kind. */
-export function shareLeft(share: SharedSlice): number {
-  const size = share.planShare ? share.planShare.percent : (share.maxCostUsd ?? 0);
-  const used = Number.isFinite(share.usedPercent) ? share.usedPercent : 100;
-  return (size * Math.max(0, 100 - used)) / 100;
-}
-
-export function isExpired(share: SharedSlice, now: number): boolean {
-  if (share.expiresAt == null) return false;
-  const at = Date.parse(share.expiresAt);
-  return Number.isFinite(at) && at <= now;
-}
-
+/** Without a name it is shown as the people in it. */
 export function newSquad(name: string): Squad {
-  const clean = shortName(name);
-  if (!clean) throw new Error("Give the squad a name.");
   return {
     id: `squad-${randomHex(6)}`,
-    name: clean,
+    name: shortName(name),
     secret: newSecret(),
     members: {},
     t3Tools: [],
@@ -343,37 +319,9 @@ export function presentMembers(squad: Squad): Array<[string, MemberRecord]> {
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-/** The provider id a pool has in T3 Code. */
+/** The provider id a pool had in T3 Code before 0.5.0, to take it out again. */
 export function poolId(squad: Squad, tool: string): string {
   return sanitizeT3Id(`${squad.id}-${tool}`);
-}
-
-/** Shares other members put in the pool with this id. */
-export function sharesFor(squad: Squad, me: string, pool: string, now: number): ShareRef[] {
-  const result: ShareRef[] = [];
-  for (const [peerId, member] of presentMembers(squad)) {
-    if (peerId === me) continue;
-    for (const share of member.shares) {
-      if (!isExpired(share, now) && poolId(squad, share.tool) === pool) {
-        result.push({ peerId, member, share });
-      }
-    }
-  }
-  return result;
-}
-
-/** Names of the tools other members offer, one per pool. */
-export function offeredTools(squad: Squad, me: string, now: number): string[] {
-  const pools = new Map<string, string>();
-  for (const [peerId, member] of presentMembers(squad)) {
-    if (peerId === me) continue;
-    for (const share of member.shares) {
-      if (isExpired(share, now)) continue;
-      const id = poolId(squad, share.tool);
-      if (!pools.has(id)) pools.set(id, share.tool);
-    }
-  }
-  return [...pools.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, tool]) => tool);
 }
 
 /** Leaves the squad locally: our tombstone stays so old copies cannot bring us back. */
@@ -391,110 +339,4 @@ export function leaveSquad(squad: Squad, me: string, now: number, sign: SignFn):
         sig: "",
       };
   return updateOwn(squad, me, gone, now, sign);
-}
-
-type ShareRank = [number, number, number];
-
-function shareRank(share: SharedSlice, usedPercent: number): ShareRank {
-  const size = share.planShare ? share.planShare.percent : (share.maxCostUsd ?? 0);
-  const left = (size * Math.max(0, 100 - clampPercent(usedPercent))) / 100;
-  // Prefer real plan shares over estimated dollars, then more left, then fewer people on it.
-  return [share.planShare ? 1 : 0, left, -(share.users?.length ?? 0)];
-}
-
-function compareRank(a: ShareRank, b: ShareRank): number {
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
-  }
-  return 0;
-}
-
-/** What `pickShare` would most likely choose, without asking anyone. */
-export function nextShare(
-  squad: Squad,
-  me: string,
-  pool: string,
-  now: number,
-  reached: (peerId: string) => boolean = () => true,
-): ShareRef | null {
-  const last = squad.lastUsed[pool] ?? null;
-  let best: { ref: ShareRef; isLast: boolean; rank: ShareRank } | null = null;
-  for (const ref of sharesFor(squad, me, pool, now)) {
-    if (!reached(ref.peerId)) continue;
-    if (ref.share.stopped != null) continue;
-    if (!(ref.share.usedPercent < 100)) continue;
-    const candidate = {
-      ref,
-      isLast: last !== null && ref.share.grantId === last,
-      rank: shareRank(ref.share, ref.share.usedPercent),
-    };
-    if (
-      !best ||
-      (candidate.isLast !== best.isLast ? candidate.isLast : compareRank(candidate.rank, best.rank) > 0)
-    ) {
-      best = candidate;
-    }
-  }
-  return best?.ref ?? null;
-}
-
-async function safeAsk(
-  ask: (choice: ShareRef) => Promise<number | null>,
-  choice: ShareRef,
-): Promise<number | null> {
-  try {
-    return await ask(choice);
-  } catch {
-    return null;
-  }
-}
-
-function usableUsed(used: number | null): used is number {
-  return used !== null && Number.isFinite(used) && used < 100;
-}
-
-/**
- * Picks whose share a new session runs on, asking each member for its live usage. The last one
- * used comes first while it still works; otherwise the usable share with the most left wins.
- */
-export async function pickShare(
-  squad: Squad,
-  me: string,
-  pool: string,
-  now: number,
-  ask: (choice: ShareRef) => Promise<number | null>,
-): Promise<PickResult> {
-  const shares = sharesFor(squad, me, pool, now);
-  if (shares.length === 0) {
-    return { ok: false, message: `Nobody else in ${squad.name} has put this in the pool right now.` };
-  }
-  const candidates = shares.filter((ref) => ref.share.stopped == null);
-  const last = squad.lastUsed[pool] ?? null;
-  let chosen: ShareRef | null = null;
-  let remaining = candidates;
-  const at = candidates.findIndex((ref) => ref.share.grantId === last);
-  if (at >= 0) {
-    const candidate = candidates[at];
-    remaining = candidates.filter((_, index) => index !== at);
-    const used = await safeAsk(ask, candidate);
-    if (usableUsed(used)) chosen = candidate;
-  }
-  if (!chosen) {
-    const live = await Promise.all(
-      remaining.map(async (ref) => ({ ref, used: await safeAsk(ask, ref) })),
-    );
-    let best: { ref: ShareRef; rank: ShareRank } | null = null;
-    for (const { ref, used } of live) {
-      if (!usableUsed(used)) continue;
-      const candidate = { ref, rank: shareRank(ref.share, used) };
-      if (!best || compareRank(candidate.rank, best.rank) > 0) best = candidate;
-    }
-    chosen = best?.ref ?? null;
-  }
-  if (!chosen) {
-    return { ok: false, message: `Nobody in ${squad.name} is online with anything left to share. Try again later.` };
-  }
-  const changed = last !== chosen.share.grantId;
-  if (changed) squad.lastUsed[pool] = chosen.share.grantId;
-  return { ok: true, choice: chosen, changed };
 }

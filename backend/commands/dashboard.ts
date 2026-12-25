@@ -60,5 +60,6 @@ export function dashboardSnapshot(runtime: Runtime): DashboardSnapshot {
     usingGrants: store.using(),
     leaderboard: parts.leaderboard,
     squads: parts.squads,
+    offers: parts.offers,
   };
 }

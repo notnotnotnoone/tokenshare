@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { countdown, quotaTools, usd, usdShort, YOUR_COLOR, type Borrowed, type Friend } from "../lib/model";
+import { waitingText } from "../lib/people";
 import type { DashboardSnapshot } from "../types";
 
 interface Share {
@@ -8,7 +9,7 @@ interface Share {
   color?: CSSProperties;
 }
 
-export function LentTile({ data, friends, now }: { data: DashboardSnapshot; friends: Friend[]; now: number }) {
+export function LentTile({ friends }: { friends: Friend[] }) {
   const byName = new Map<string, Share>();
   for (const f of friends) {
     if (f.spent <= 0) continue;
@@ -16,20 +17,6 @@ export function LentTile({ data, friends, now }: { data: DashboardSnapshot; frie
     const share = byName.get(key) ?? { name: f.name, spent: 0, color: f.color };
     byName.set(key, { ...share, spent: share.spent + f.spent });
   }
-  // Include current-window spend on your squad pool grants so totals reconcile with Live now and Squad ledger.
-  for (const g of data.issuedGrants) {
-    if (!g.squadId) continue;
-    const windowMs = (g.policy.windowSecs ?? 0) * 1000;
-    const over = windowMs > 0 && Date.parse(g.usage.windowStartedAt) + windowMs <= now;
-    const spent = over ? 0 : g.usage.usedCostUsd;
-    if (spent <= 0) continue;
-    const squad = data.squads.find((s) => s.id === g.squadId);
-    const label = squad ? `${squad.name} pool` : "Squad pool";
-    const key = `squad:${g.squadId}`;
-    const share = byName.get(key) ?? { name: label, spent: 0 };
-    byName.set(key, { ...share, spent: share.spent + spent });
-  }
-
   const sorted = [...byName.values()].sort((a, b) => b.spent - a.spent);
   const total = sorted.reduce((sum, s) => sum + s.spent, 0);
 
@@ -42,11 +29,10 @@ export function LentTile({ data, friends, now }: { data: DashboardSnapshot; frie
   const columnTotal = total - (first?.spent ?? 0);
   const firstPct = total > 0 && first ? Math.min(72, Math.max(30, (first.spent / total) * 100)) : 100;
 
-  // Only comparable when every code counted here has a dollar limit and no squad pool spend is mixed in.
-  const hasSquadSpend = [...byName.keys()].some((k) => k.startsWith("squad:"));
+  // Only comparable when every code counted here has a dollar limit.
   const counted = friends.filter((f) => !f.revoked || f.spent > 0);
   const caps = counted.map((f) => (f.limit.kind === "usd" && !f.revoked ? f.limit.cap : null));
-  const cap = !hasSquadSpend && caps.length && caps.every((c) => c !== null) ? caps.reduce<number>((sum, c) => sum + (c ?? 0), 0) : null;
+  const cap = caps.length && caps.every((c) => c !== null) ? caps.reduce<number>((sum, c) => sum + (c ?? 0), 0) : null;
 
   return (
     <section className="tile" style={{ gridArea: "lent" }}>
@@ -116,7 +102,7 @@ export function ResetsTile({
 
   const upcoming = [
     ...(own?.resetsAt ? [{ id: "you", name: "You", color: YOUR_COLOR, at: Date.parse(own.resetsAt) }] : []),
-    ...friends.filter((f) => !f.revoked).map((f) => ({ id: f.id, name: f.name, color: f.color, at: f.resetsAt })),
+    ...friends.filter((f) => !f.revoked && !waitingText(f)).map((f) => ({ id: f.id, name: f.name, color: f.color, at: f.resetsAt })),
     ...borrowed.map((b) => ({ id: b.id, name: `From ${b.name}`, color: b.color, at: b.resetsAt })),
   ]
     .filter((r): r is typeof r & { at: number } => r.at !== null && r.at > now)

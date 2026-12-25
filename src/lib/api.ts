@@ -28,14 +28,13 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   throw new Error("This page only works inside the TokenShare desktop app.");
 }
 
-export interface CreateGrantInput {
-  borrowerName: string;
-  /** One code can cover several tools. */
+export interface ShareLimits {
+  /** One share can cover several tools. */
   localProviderIds: string[];
   mode: PolicyMode;
   /** Null when the limit is in dollars or tokens instead. */
   planShare: PlanShare | null;
-  /** With a reset, each tool on the code ends at its own. */
+  /** With a reset, each tool ends at its own. */
   ends: Ends;
   maxCostUsd: number | null;
   maxTokens: number | null;
@@ -43,15 +42,14 @@ export interface CreateGrantInput {
   windowSecs: number | null;
 }
 
-/** Puts more of one tool's plan in a squad's pool. Adds to what you put in earlier if both end together. */
-export interface ContributeInput {
+export interface CreateGrantInput extends ShareLimits {
+  borrowerName: string;
+}
+
+export interface ShareWithInput extends ShareLimits {
   squadId: string;
-  localProviderId: string;
-  /** Exactly one of `planShare` and `usd` is set. */
-  planShare: PlanShare | null;
-  usd: number | null;
-  /** Until then a plan share refills at every reset. Dollars refill weekly, and only when there is no end. */
-  ends: Ends;
+  /** Someone's peer id, or null for everyone in the squad now. */
+  to: string | null;
 }
 
 export interface AddProviderInput {
@@ -90,7 +88,7 @@ Ask me before installing anything. Never ask me to paste a TS- or SQ- code here.
 
 /** Whether an agent could do something about an error, unlike a mistyped code, expired invite, or missing input. */
 export function agentCanHelp(message: string) {
-  return !/^(That code|This code|This is your own|You made this code|All of that limit|This share can't|That squad|That duration|This page only works|There's no code|You're already in|You already have|Someone has already started|TokenShare can't read|Add |Enter |Pick |Give |Switch to dollars|Duration |Limits have|Couldn't reach the clipboard)|no longer exists|isn't ready to share yet\. Open Settings/.test(
+  return !/^(That code|This code|This is your own|You made this code|That squad|That duration|This page only works|There's no invite|You're already in|You already have|TokenShare can't read|Add |Enter |Pick |Give |Switch to dollars|Duration |Limits have|Couldn't reach the clipboard)|no longer exists|isn't ready to share yet\. Open Settings/.test(
     message,
   );
 }
@@ -105,18 +103,16 @@ export const api = {
   removeProvider: (providerId: string) => call<void>("remove_local_provider", { providerId }),
   createGrant: (input: CreateGrantInput) => call<{ grants: Grant[]; ticketCode: string }>("create_grant", { input }),
   grantCode: (grantId: string) => call<string>("get_grant_ticket", { grantId }),
-  /** Ends the whole code, so every tool it covers. */
+  /** Ends a whole code or a share sent to people, so every tool it covers. */
   revokeGrant: (grantId: string) => call<void>("revoke_grant", { grantId }),
   /** Accepts friends' codes and squad codes. */
   redeem: (code: string, autoConfigureT3: boolean) => call<Redeemed>("redeem_code", { code, autoConfigureT3 }),
   previewCode: (code: string) => call<CodePreview>("preview_code", { code }),
   createSquad: (name: string) => call<Squad>("create_squad", { name }),
   squadCode: (squadId: string) => call<string>("get_squad_code", { squadId }),
-  contribute: (input: ContributeInput) => call<void>("contribute_to_squad", { input }),
-  undoContribution: (squadId: string, grantId: string, previousPercent: number | null) =>
-    call<void>("undo_squad_contribution", { squadId, grantId, previousPercent }),
-  /** Takes back one share, or everything you put in when `grantId` is null. */
-  takeBack: (squadId: string, grantId: string | null) => call<void>("take_back_from_squad", { squadId, grantId }),
+  /** Sends a share straight to someone in a squad. A length of time starts when they accept. */
+  shareWith: (input: ShareWithInput) => call<{ grants: Grant[] }>("share_with", { input }),
+  answerOffer: (offerId: string, accept: boolean) => call<void>("answer_offer", { offerId, accept }),
   leaveSquad: (squadId: string) => call<void>("leave_squad", { squadId }),
   removeBorrowed: (grantId: string) => call<void>("remove_borrowed_grant", { grantId }),
   syncPeers: () => call<void>("sync_all_peers"),
@@ -161,9 +157,6 @@ export function explain(error: unknown): string {
   if (/Local provider .* not found/i.test(raw)) return "That tool isn't set up on this computer any more.";
   if (/invalid time value/i.test(raw)) {
     return "That duration is out of range. Pick something between 1 minute and 365 days.";
-  }
-  if (/already used|cannot undo.*used|usedPercent/i.test(raw)) {
-    return "Someone has already started using that share, so it can't be undone.";
   }
   if (/address already in use|eaddrinuse|port \d+.*in use/i.test(raw)) {
     return "Another program is already using TokenShare's local port.";

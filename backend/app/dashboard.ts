@@ -3,18 +3,21 @@ import type {
   BorrowedGrant as BorrowedGrantView,
   Grant as GrantView,
   MemberScore,
+  Offer as OfferView,
   Squad as SquadView,
 } from "../../src/types";
+import { groupMember } from "../domain/direct";
 import { leaderboard } from "../domain/scoreboard";
 import type { PersistedState } from "../types";
 import type { AppContext } from "./context";
 import { squadViews } from "./squads";
-import { borrowedView, grantView } from "./views";
+import { borrowedView, grantView, offerView } from "./views";
 
 export interface DashboardParts {
   issuedGrants: GrantView[];
   borrowedGrants: BorrowedGrantView[];
   squads: SquadView[];
+  offers: OfferView[];
   leaderboard: MemberScore[];
 }
 
@@ -40,6 +43,9 @@ export function dashboardParts(context: AppContext): DashboardParts {
     issuedGrants: dashboardIssuedGrants(state),
     borrowedGrants: dashboardBorrowedGrants(state),
     squads: dashboardSquads(context),
+    offers: state.offers
+      .filter((offer) => !offer.declined)
+      .map((offer) => offerView(offer, groupMember(state, offer.lenderPeerId)?.name || offer.items[0].ticket.lenderName)),
     leaderboard: dashboardLeaderboard(state),
   };
 }

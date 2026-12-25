@@ -22,7 +22,7 @@ export function UpdateSheet({
         {inApp
           ? "TokenShare downloads the update, closes, installs it and opens again."
           : "TokenShare can't install updates itself on a Mac. Download the new .dmg from the release page, quit TokenShare and replace it in Applications."}{" "}
-        Your codes, friends and settings stay as they are.
+        Your squads, codes and settings stay as they are.
       </p>
       <p className="mt-3">
         {working > 0

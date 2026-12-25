@@ -1,6 +1,6 @@
 # TokenShare
 
-**Pool your AI coding subscriptions with friends, right inside T3 Code.**
+**Share your AI coding subscriptions with friends, right inside T3 Code.**
 
 [![Latest release](https://img.shields.io/github/v/release/notnotnotnoone/tokenshare?style=flat-square&label=release)](https://github.com/notnotnotnoone/tokenshare/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/notnotnotnoone/tokenshare?style=flat-square&color=blue)](LICENSE)
@@ -8,7 +8,7 @@
 
 ![The TokenShare board in dark theme, showing sample data](docs/screenshots/board-dark.png)
 
-TokenShare lets a few friends share the unused part of their AI coding plans. You make a `TS-...` code with limits and send it to a friend. They paste it into TokenShare, and your Claude Code or OpenCode shows up in their **T3 Code** as a provider they can pick for any project.
+TokenShare lets a few friends share the unused part of their AI coding plans. You invite a friend once, then share as much as you like, for as long as you like. They accept, and your Claude Code or OpenCode shows up in their **T3 Code** as a provider they can pick for any project.
 
 Turns run on your computer, through the official CLI you are already signed in to. Your login never leaves your machine, and there is no TokenShare server in the middle.
 
@@ -47,6 +47,12 @@ From 0.4.1, the installed app looks for a new release when it opens and every si
 - **macOS:** the app is only ad-hoc signed and can't replace itself. **Open download page** takes you to the release; download the new `.dmg` and replace the app in Applications.
 
 0.4.0 and older can't update themselves: install 0.4.1 by hand once, over the old version.
+
+## Upgrading to 0.5.0
+
+- **Everyone in a squad has to update** before you can share with each other. Someone still on 0.4.x shows as needing an update.
+- **Squads, their members and one-time codes carry over.** What was in a squad's pool ends, and "Claude Code (Your squad)" leaves T3 Code. Threads that used it can't continue; start a new one on the person's own entry.
+- The file from before is kept next to `state.json` as `state.v041.json`.
 
 ## Upgrading from 0.3.0
 
@@ -115,8 +121,8 @@ While the app is open, commands that change things ask it to do the work, so the
 
 ## How sharing works
 
-1. **Share.** Pick a friend's name, one or more tools, how much, and how long the code lasts: say 20% of every 5-hour limit for 7 days, 10% of your weekly limit for 2 hours, or $15. **Create code** gives you one `TS-...` code that covers every tool you picked.
-2. **Enter the code.** They paste the code into **Enter a code** (or press Ctrl+V / Cmd+V anywhere on the board) and see what it is before adding it. TokenShare adds each tool to their T3 Code settings as a local provider (something like *"Sam's Claude Code"*) and adds TokenShare's quota feed to T3 Code's usage limits. T3 Code picks up the change without a restart.
+1. **Invite.** Press **Invite a friend** and send them the `SQ-...` invite. They paste it into **Enter a code** (or press Ctrl+V / Cmd+V anywhere on the board). You do this once per friend, and it shares nothing by itself.
+2. **Share.** Press **Share** next to their name and pick the tools, how much and how long: say 20% of every 5-hour limit for 7 days, 10% of your weekly limit for 2 hours, or $15. They press **Accept**, and TokenShare adds each tool to their T3 Code (something like *"Sam's Claude Code"*) together with what's left on it. T3 Code picks up the change without a restart.
 3. **Work.** They open a project in T3 Code and pick your provider. Each turn runs on your computer, in its own copy of their project under `~/.tokenshare/worktrees/`, with its own tool process, so several friends can use your quota at once. A thread reopened later gets the same folder, because tools look threads up by folder.
 4. **Sync back.** Before and after each turn, changes travel through the project's git remote. Uncommitted edits are included. Nothing touches their current branch or staging area. Temporary `refs/tokenshare/<session>` refs on the remote are removed when the session ends. If a returning edit conflicts with something they changed, their files are left as they are, the friend's version is kept as a `.patch` file in the project's `.git` folder, and files as they were before the turn are kept under `refs/tokenshare-backup`.
 
@@ -124,36 +130,42 @@ Your T3 Code chats and history stay yours. A borrower can open only threads they
 
 ## Squads
 
-A squad is a shared pool. Start one, send its `SQ-...` invite, and everyone in it can add a slice of their own limit in one tap: **Add 2%**, **Add 5%**, up to **Add 40%** of the weekly or 5-hour limit, or some dollars.
+A squad is the people you share with. Two of you are a duo, and it becomes a squad when a third person joins with the same invite. You can be in several, and naming them is optional.
 
-Each tool in the pool shows up in T3 Code as one provider, named like "Claude Code (Your squad)". A session runs on whichever online member has the most left, and moves to someone else once that share runs out. A thread stays on the computer it started on, so start a new one after a move.
+- **Joining shares nothing.** People in a squad can offer each other shares; nobody can use your plan until you share it.
+- **Share with one person or with Everyone.** Everyone draws from one amount, first come, first served, and it covers the people in the squad at that moment, not whoever joins later.
+- **The first share has to be accepted,** once per person and tool. More from the same person on the same tool goes straight in. A length of time starts when they accept.
+- **It waits if they're offline.** The board shows what hasn't arrived or been accepted yet, and you can cancel it.
+- **One entry per person and tool in T3 Code,** which always runs on that person's plan and goes away when the share ends.
 
-The squad tile lists every plan in the pool: whose it is, who is running on it right now, which one your next thread will use, and what's left. If someone uses up their own plan, their line says so, so it doesn't look like the squad took it.
+There is no owner and no server: members keep each other up to date directly, and each member's record is signed with their computer's key, so nobody else can speak for them. Anyone with the invite can join and nobody can be removed, so if someone shouldn't be there, leave and start a new one.
 
-A one-tap share ends when that limit resets, unless you pick something else beside it: a set time, or no end, which refills it at every reset. The squad's sheet also takes a custom length. Parts that end at different times are kept apart, so adding 5% for two hours doesn't cut short the 10% you left in. **Take back** pulls a part out early, and **Leave** ends your shares in a squad. There is no owner and no server: members keep each other up to date directly. Each member's record is signed with their computer's key, so nobody else can speak for them. Anyone with the invite can join and use the pool, and nobody can be removed, so only send it to people you'd trust with your computer.
+### One-time codes
+
+For someone you don't want to invite, the **…** menu on the board has **Make a one-time code**. It takes the same limits and gives you one `TS-...` code for every tool you picked. Whoever has the code can use it. People you've swapped codes with are listed under **Not in a squad**.
 
 ## The board
 
-| Light theme | Share a friend's tool |
+| Light theme | Share with someone |
 | --- | --- |
-| ![The board in light theme](docs/screenshots/board-light.png) | ![The Share sheet with a live preview of the friend's tile](docs/screenshots/share.png) |
+| ![The board in light theme](docs/screenshots/board-light.png) | ![The Share sheet with a live preview of what they get](docs/screenshots/share.png) |
 
 Everything about your quota in one place:
 
 - **Your plan** shows your 5-hour session limit and your weekly limit as separate bars, and the floor where friends get stopped. It warns you when your own use eats into what you promised.
-- **Friends using yours** shows what each friend has spent this window; whoever is running right now is highlighted, with turns, tokens and estimated spend.
+- **The people tile** lists everyone in your squad: what you get from them, what they get from you, how much is left each way, and anything waiting for an answer. Click someone for the details, or to stop sharing.
+- **Live** shows who is running on your plan right now, with turns, tokens and estimated spend.
 - **Used by friends** and **Next resets** show your total and when each friend's limit resets.
 - **Squad ledger** ranks the group by what they lent and took. It is the one place the app lets its hair down.
-- **A tile for each friend's tool you can use** shows their remaining quota, yours left, status, and when it resets.
 
-Limits are set per code in the Share sheet:
+Limits are set per share in the Share sheet:
 
 - **5-hour limit** or **Weekly limit:** a percentage of your plan's own limit. It refills when that limit resets, and is counted separately for each tool.
-- **Dollars:** estimated at API prices, not what your plan actually costs. Shared by every tool the code covers.
-- **How long the code works:** until your next reset, 2 hours to 20 days, a length you type, or no end. With several tools on one code, each stops at its own reset.
+- **Dollars:** estimated at API prices, not what your plan actually costs. Shared by every tool you picked.
+- **How long:** until your next reset, 2 hours to 20 days, a length you type, or no end. With several tools, each stops at its own reset.
 - **More limits:** a safety floor that stops lending when your own remaining quota drops too low, how often a dollar amount refills, and a token cap.
 
-**Sharing on** / **Sharing paused** in the top bar stops every friend at once without revoking anyone; current turns can finish and codes keep. **Revoke** cuts one friend's code off for good; TokenShare asks first.
+**Sharing on** / **Sharing paused** in the top bar stops every friend at once without ending anything; current turns can finish. **Stop** ends one share, and TokenShare asks first.
 
 ## Where the quota numbers come from
 

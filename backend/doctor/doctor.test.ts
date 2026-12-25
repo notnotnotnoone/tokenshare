@@ -3,7 +3,7 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { borrowedQuota, persistedState, type MemberRecord, type PersistedState } from "../types";
+import { borrowedQuota, persistedState, type PersistedState } from "../types";
 import { holdFolder } from "../store";
 import type { CommandRunner } from "../tools/types";
 import {
@@ -20,7 +20,6 @@ import {
   type Exam,
   type Goal,
 } from "./index";
-import { poolId } from "../domain/squad";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
 const dirs: string[] = [];
@@ -316,40 +315,23 @@ describe("audit findings", () => {
     expect(opened.detail).toContain("It opened");
   });
 
-  it("F-14 checks squad pools that were never written to T3 Code", async () => {
+  it("F-14 checks tools from people in a squad that were never written to T3 Code", async () => {
     const dir = tempDir();
     const port = await freePort();
-    const member: MemberRecord = {
-      name: "Maya",
-      relayUrl: null,
-      directAddrs: [],
-      shares: [
-        {
-          grantId: "g-pool",
-          secret: "pool-secret-1234567890",
-          tool: "Claude Code",
-          planShare: null,
-          maxCostUsd: 5,
-          expiresAt: null,
-          usedPercent: 10,
-          ownerUsedPercent: 0,
-          stopped: null,
-          users: [],
-          resetsAt: null,
-        },
-      ],
-      left: false,
-      updatedAt: new Date(NOW).toISOString(),
-      sig: "",
+    const entry = "ts-from-maya";
+    const borrowed = borrowedGrant();
+    const direct = {
+      ...borrowed,
+      ticket: { ...borrowed.ticket, providerInstanceId: entry },
+      direct: { tool: "Claude Code", squadId: "squad-1" },
     };
-    const squad = { id: "squad-1", name: "Night Shift", secret: "squad-secret-1234567890", members: { "peer-maya": member }, t3Tools: [], lastUsed: {} };
-    const state = baseState({ daemonPort: port, squads: [squad] });
-    const pool = poolId(squad, "Claude Code");
+    const state = baseState({ daemonPort: port, borrowedGrants: [direct] });
     const report = await examine(
-      makeExam(dir, { state: { ok: true, state }, goal: "borrow", deep: true, grant: pool }),
+      makeExam(dir, { state: { ok: true, state }, goal: "borrow", deep: true, grant: entry }),
     );
-    const found = report.checks.find((item) => item.id === `friend:${pool}`);
+    const found = report.checks.find((item) => item.id === `friend:${entry}`);
     expect(found?.status).toBe("unknown");
+    expect(found?.title).toContain(borrowed.ticket.lenderName);
     expect(found?.detail).not.toContain("no borrowed tool");
   });
 

@@ -57,8 +57,10 @@ export interface Grant {
   createdAt: string;
   /** Grants made together share one code, one per tool. Dollar and token caps are counted across them. */
   codeId?: string | null;
-  /** Set when this grant feeds a squad's pool. It is not shown as a friend. */
+  /** Only on what was in a squad's pool before 0.5.0. All of it has ended. */
   squadId?: string | null;
+  /** Set when it was sent straight to people in a squad, instead of through a code. */
+  direct?: { squadId: string; everyone: boolean; startSecs?: number | null; to: Recipient[] } | null;
 }
 
 export interface BorrowedGrantQuotaState {
@@ -93,6 +95,8 @@ export interface BorrowedGrant {
   quota: BorrowedGrantQuotaState;
   t3Configured: boolean;
   addedAt: string;
+  /** Set when someone in a squad sent it, instead of a code. */
+  direct?: { tool: string; squadId: string } | null;
 }
 
 export interface ActiveSessionInfo {
@@ -177,53 +181,40 @@ export type CodePreview =
   | { kind: "friend"; lenderName: string; tools: string[]; policy: GrantPolicy }
   | { kind: "squad"; squadName: string; invitedBy: string; members: number };
 
-export interface PoolUser {
-  peerId: string;
-  name: string;
-  since: string;
-}
-
-/** Something one member put in the pool. */
-export interface PoolShare {
-  grantId: string;
-  /** The tool's name, like "Claude Code". */
-  tool: string;
-  planShare?: PlanShare | null;
-  maxCostUsd?: number | null;
-  expiresAt?: string | null;
-  /** Percent of this share already used, 0 to 100. */
-  usedPercent: number;
-  /** The part of `usedPercent` that went on the owner's own use, not the squad's. */
-  ownerUsedPercent: number;
-  /** Why it can't be used now. "planEmpty" is the owner's plan running out, whoever used it. */
-  stopped?: "paused" | "used" | "planEmpty" | "unreadable" | "other" | null;
-  /** Who is running on it now. */
-  users: PoolUser[];
-  resetsAt?: string | null;
-}
-
 export interface SquadMember {
   peerId: string;
   name: string;
   /** Whether we could reach them the last time we tried. Always true for you. */
   online: boolean;
-  shares: PoolShare[];
 }
 
-/** One tool the whole squad can use as a single provider. */
-export interface PoolTool {
-  tool: string;
-  t3Configured: boolean;
-  /** The share your next session runs on, as far as we know. */
-  nextGrantId?: string | null;
-}
-
+/** People who can send each other shares. Two of them are a duo. */
 export interface Squad {
   id: string;
+  /** Empty when nobody named it. */
   name: string;
   /** Includes you, and nobody who has left. */
   members: SquadMember[];
-  tools: PoolTool[];
+}
+
+/** Someone a share was sent to. "waiting" hasn't reached them; "outdated" means they need to update. */
+export interface Recipient {
+  peerId: string;
+  name: string;
+  answer: "waiting" | "asked" | "accepted" | "declined" | "outdated";
+}
+
+/** A share someone sent you that waits for a yes or no. */
+export interface Offer {
+  id: string;
+  squadId: string;
+  lenderPeerId: string;
+  lenderName: string;
+  tools: string[];
+  policy: GrantPolicy;
+  /** How long it lasts once you say yes. Null when it has an end time, or none. */
+  startSecs?: number | null;
+  receivedAt: string;
 }
 
 export interface QuotaWindow {
@@ -267,4 +258,5 @@ export interface DashboardSnapshot {
   usingGrants: string[];
   leaderboard: MemberScore[];
   squads: Squad[];
+  offers: Offer[];
 }

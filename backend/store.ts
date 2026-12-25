@@ -7,10 +7,11 @@ import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { silentLog, type Log } from "./log";
 import { registerSecret } from "./redact";
-import { persistedState, type ActiveSession, type PersistedState, type QuotaReading, type SharedSlice } from "./types";
+import { persistedState, type ActiveSession, type PersistedState, type QuotaReading } from "./types";
 import { errorText, serial, shortName, writeAtomic } from "./util";
 
-export const SCHEMA = 2;
+/** 1 is the Rust app, 2 is 0.4, and 3 ended squad pools. */
+export const SCHEMA = 3;
 
 /** `TOKENSHARE_HOME` moves it, for trying things without touching the real one. */
 export const defaultDataDir = (env = process.env) => env.TOKENSHARE_HOME || join(homedir(), ".tokenshare");
@@ -43,8 +44,6 @@ export class Store {
   readonly quotaReadings = new Map<string, QuotaReading>();
   /** Which squad members answered the last time we tried, by peer id. */
   readonly reached = new Map<string, boolean>();
-  /** Live numbers for other members' squad shares. Their signed records are never edited. */
-  readonly liveShares = new Map<string, { asOf: string; share: SharedSlice }>();
   /** Friends' shares that T3 Code on this computer has open, once per session. */
   #using: string[] = [];
   #queue = serial();
@@ -88,11 +87,13 @@ export class Store {
 
   async #upgrade(raw: string): Promise<void> {
     // The old app can still use this copy if this version doesn't work out.
-    await fs.writeFile(join(this.dataDir, "state.v030.json"), raw, { flag: "wx", mode: 0o600 }).catch((error) => {
+    await fs.writeFile(join(this.dataDir, this.state.schema < 2 ? "state.v030.json" : "state.v041.json"), raw, { flag: "wx", mode: 0o600 }).catch((error) => {
       if (error.code !== "EEXIST") throw error;
     });
     // Version 1 assumed the whole plan was left until told otherwise, which let a safety floor do nothing.
-    if (this.state.lenderRemainingPct === 100) this.state.lenderRemainingPct = null;
+    if (this.state.schema < 2 && this.state.lenderRemainingPct === 100) this.state.lenderRemainingPct = null;
+    // Pools are gone. What was in them has to be sent to people again.
+    for (const grant of this.state.issuedGrants) if (grant.squadId !== null) grant.revoked = true;
     this.state.schema = SCHEMA;
     await this.save();
   }
@@ -100,6 +101,7 @@ export class Store {
   #hideSecrets(): void {
     for (const grant of this.state.issuedGrants) registerSecret(grant.secret);
     for (const borrowed of this.state.borrowedGrants) registerSecret(borrowed.ticket.secret);
+    for (const offer of this.state.offers) for (const { ticket } of offer.items) registerSecret(ticket.secret);
     for (const squad of this.state.squads) {
       registerSecret(squad.secret);
       for (const member of Object.values(squad.members)) for (const share of member.shares) registerSecret(share.secret);

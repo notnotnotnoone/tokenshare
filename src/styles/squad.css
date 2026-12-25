@@ -1,10 +1,13 @@
-@layer components {
-  /* Squad pool */
+/* The people you share with */
 
-  /* A choice inside a sentence. */
+@layer components {
+  /* Picks which squad to look at, in place of the title. */
   .pick {
-    max-width: 100%;
-    height: 26px;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 60%;
+    height: 28px;
+    margin: -4px 0 -4px -6px;
     padding: 0 4px;
     border-radius: 8px;
     background: var(--up);
@@ -21,312 +24,245 @@
     color: var(--fg);
   }
 
-  .squad-pick {
-    max-width: 60%;
+  /* Its menu has to be able to hang over the edge. */
+  .people {
+    overflow: visible;
   }
 
-  .squad-people {
-    display: flex;
+  .people > .head {
+    justify-content: flex-start;
+    gap: 10px;
+  }
+
+  .people > .head h2 {
+    flex: 0 1 auto;
+  }
+
+  .menu {
+    position: relative;
+    z-index: 5;
     flex: none;
-    align-items: center;
-    margin: -5px -8px -5px 0;
-    padding: 4px 8px;
-    border-radius: 12px;
-    font-weight: 500;
+    margin: -6px -6px -6px auto;
   }
 
-  .squad-people:hover {
+  .menu-items {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    display: grid;
+    width: max-content;
+    max-width: 280px;
+    padding: 5px;
+    border-radius: 14px;
+    background: var(--card);
+    box-shadow:
+      0 12px 28px -8px #0005,
+      0 0 0 1px var(--dim);
+    transform-origin: top right;
+    animation: menu 0.14s var(--ease);
+  }
+
+  @keyframes menu {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+
+  .menu-items button {
+    overflow: hidden;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 10px;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .menu-items button:hover {
     background: var(--up);
   }
 
-  .squad-people .avatar + .avatar {
-    margin-left: -7px;
-  }
-
-  .squad-people > span:last-child {
-    margin-left: 8px;
-  }
-
-  .pool-now {
-    margin-top: 6px;
-    overflow: hidden;
-    font-size: 18px;
-    font-weight: 600;
-    letter-spacing: -0.018em;
-    line-height: 1.25;
-    display: -webkit-box;
-    flex: none;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-  }
-
-  .pool {
+  .people-list {
+    display: flex;
     flex: 1;
+    flex-direction: column;
     min-height: 0;
-    margin: 6px -8px 0;
+    margin: 12px -8px -6px;
     overflow-y: auto;
     scrollbar-width: thin;
   }
 
   /* Rows fade out at the bottom edge only when the list actually scrolls. */
-  .pool.has-more {
+  .people-list.has-more {
     padding-bottom: 14px;
     -webkit-mask-image: linear-gradient(#000 calc(100% - 22px), transparent);
     mask-image: linear-gradient(#000 calc(100% - 22px), transparent);
   }
 
-  .pool > li {
-    display: grid;
-    grid-template-columns: 26px minmax(0, 1fr) minmax(40px, 20%) 94px;
-    gap: 2px 10px;
-    align-items: center;
-    padding: 4px 8px;
-    border-radius: 10px;
-  }
-
-  .pool .two {
-    display: grid;
-    min-width: 0;
-    line-height: 1.3;
-  }
-
-  .pool-name-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  .next-tag {
+  .people-list > * {
     flex: none;
-    padding: 1px 6px;
-    border-radius: 6px;
-    background: var(--up);
-    color: var(--fg);
-    font-size: 10.5px;
-    font-weight: 600;
-    line-height: 1.4;
   }
 
-  .pool-confirm {
-    display: flex;
-    flex-wrap: wrap;
-    grid-column: 2 / -1;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-top: 4px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--fg) 7%, transparent);
-  }
-
-  .pool-confirm p {
-    flex: 1 1 200px;
-  }
-
-  .pool > .off :is(.avatar, .ticks) {
-    opacity: 0.45;
-  }
-
-  .pool-left {
-    display: grid;
-    line-height: 1.3;
-    text-align: right;
-    white-space: nowrap;
-  }
-
-  .pool-end {
-    display: flex;
-    grid-column: 2 / -1;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 20px;
-  }
-
-  .pool-end .btn {
-    height: 28px;
-    padding: 0 10px;
-    color: var(--fg);
-  }
-
-  .sheet .pool {
-    flex: none;
-    padding-bottom: 0;
-    overflow: visible;
-    -webkit-mask-image: none;
-    mask-image: none;
-  }
-
-  .pool-idle {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 6px;
-  }
-
-  .pool-none {
-    flex: 1;
-    max-width: 48ch;
-    margin-top: 4px;
-  }
-
-  .squad-give {
-    margin-top: 9px;
-  }
-
-  .squad-say {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px 6px;
-    min-height: 27px;
+  .people-list h3 {
+    margin: 16px 8px 4px;
+    color: var(--mu);
     font-weight: 500;
   }
 
-  .squad-say .link {
-    margin: 0;
-    color: var(--fg);
-    font-weight: 600;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-
-  .chips {
-    display: flex;
-    gap: 6px;
-    margin-top: 6px;
-  }
-
-  .chips .btn {
-    flex: 1;
-    min-width: 0;
-    height: 36px;
-    padding: 0 6px;
-    font-size: 12.5px;
-    font-weight: 600;
-  }
-
-  @media (max-width: 899px) {
-    .squad-say {
-      gap: 3px 5px;
-      font-size: 12.5px;
-    }
-
-    .chips {
-      gap: 4px;
-    }
-
-    .chips .btn {
-      padding: 0 4px;
-      font-size: 12px;
-    }
-  }
-
-  .chips-none {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-top: 6px;
-  }
-
-  .squad-pitch {
-    max-width: 34ch;
-    margin-top: 10px;
-    font-size: 22px;
-    font-weight: 600;
-    letter-spacing: -0.018em;
-    line-height: 1.2;
-    text-wrap: balance;
-  }
-
-  .squad-start {
+  .people-list li {
+    position: relative;
     display: grid;
-    gap: 8px;
-    margin-top: auto;
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    gap: 2px 10px;
+    align-items: center;
+    padding: 10px 8px;
+    border-radius: 12px;
   }
 
-  .start-squad {
+  .people-list li:hover {
+    background: color-mix(in srgb, var(--up) 60%, transparent);
+  }
+
+  .people-list li .cover::after {
+    border-radius: 12px;
+  }
+
+  .people-list li > .btn {
+    z-index: 2;
+    height: 30px;
+  }
+
+  .who-name {
     display: flex;
+    align-items: baseline;
     gap: 8px;
+    min-width: 0;
+    min-height: 30px;
+    line-height: 30px;
   }
 
-  .start-squad .field {
-    flex: 1;
+  .who-name .cover {
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .lanes {
+    grid-column: 2 / -1;
     min-width: 0;
   }
 
-  .start-squad .btn {
-    height: 40px;
+  .lane {
+    display: grid;
+    grid-template-columns: 60px minmax(0, 1fr) minmax(48px, 24%) 66px;
+    gap: 10px;
+    align-items: center;
+    min-height: 24px;
   }
 
-  /* Squad sheet */
-
-  .squad-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
+  .lane .ticks {
+    height: 13px;
   }
 
-  .squad-head h2 {
-    min-width: 0;
+  .lane .fig {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .lane-note {
+    grid-column: 3 / -1;
     overflow: hidden;
+    text-align: right;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .squad-head .seg {
-    flex: 0 1 auto;
-    min-width: 0;
+  /* "Waiting for Bartholomew to accept" needs more room than a bar does. */
+  .lane:has(.lane-note) {
+    grid-template-columns: 60px minmax(0, 1fr) auto;
   }
 
-  .squad-head .seg button {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .now-tag {
+    margin-left: 7px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--a);
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 600;
   }
 
-  .squad-invite {
+  .offer {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    justify-content: space-between;
+    gap: 10px 14px;
+    margin: 0 8px 8px;
+    padding: 13px 14px;
+    border-radius: 14px;
+    background: linear-gradient(150deg, var(--a) 25%, var(--b));
+    color: var(--ink);
   }
 
-  .squad-invite p {
-    flex: 1;
+  .offer > :first-child {
+    flex: 1 1 220px;
+    min-width: 0;
   }
 
-  .squad-invite .btn {
-    height: 36px;
+  .offer strong {
+    font-size: 15px;
+    font-weight: 600;
   }
 
-  .give-form {
+  .offer .btn {
+    background: #ffffff59;
+    color: var(--ink);
+  }
+
+  .offer .btn:hover {
+    background: #ffffff8c;
+  }
+
+  .offer .btn.solid,
+  .offer .btn.solid:hover {
+    background: var(--ink);
+    color: #fff;
+  }
+
+  .offer :focus-visible {
+    outline-color: var(--ink);
+  }
+
+  .people-none {
     display: grid;
-    gap: 9px;
+    gap: 10px;
+    max-width: 46ch;
+    margin: 0 8px;
+    padding: 6px 0 16px;
   }
 
-  .give-form > .btn {
-    height: 40px;
+  .people-none .pitch {
+    max-width: 26ch;
+    font-size: 26px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    text-wrap: balance;
   }
 
-  .slide {
-    display: flex;
-    align-items: center;
-    gap: 14px;
+  .people-none .flex {
+    margin-top: 6px;
   }
 
-  .slide input {
-    flex: 1;
-    height: 32px;
-    accent-color: var(--you-2);
-    cursor: ew-resize;
-  }
+  @media (max-width: 899px) {
+    .lane {
+      grid-template-columns: 58px minmax(0, 1fr) 62px;
+    }
 
-  .slide output {
-    width: 76px;
-    font-size: 28px;
-    text-align: right;
+    .lane .ticks {
+      display: none;
+    }
   }
 }

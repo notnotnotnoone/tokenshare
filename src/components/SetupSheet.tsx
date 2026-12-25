@@ -9,13 +9,13 @@ import { AgentPrompt, Problem, Sheet } from "./ui";
 export function SetupSheet({
   tools,
   setup: s,
-  onShare,
+  onInvite,
   onDone,
   onClose,
 }: {
   tools: LocalProvider[];
   setup: SetupTools;
-  onShare: () => void;
+  onInvite: () => void;
   onDone: () => void;
   onClose: () => void;
 }) {
@@ -176,15 +176,15 @@ export function SetupSheet({
           {working ? "Hide" : done ? "Done" : "Not now"}
         </button>
         {done && ready.length ? (
-          <button type="button" className="btn solid" data-first onClick={onShare}>
-            Share with a friend
+          <button type="button" className="btn solid" data-first onClick={onInvite}>
+            Invite a friend
           </button>
         ) : finished && !working && ready.length > 0 && waiting.length > 0 ? (
           <>
             <button type="button" className="btn" disabled={working || !s.setup} onClick={() => void start()}>
               Try again
             </button>
-            <button type="button" className="btn solid" data-first onClick={onShare}>
+            <button type="button" className="btn solid" data-first onClick={onInvite}>
               Continue with {ready.length === 1 ? ready[0].displayName : joinNames(ready.map((t) => t.displayName))}
             </button>
           </>

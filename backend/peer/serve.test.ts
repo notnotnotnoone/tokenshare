@@ -118,9 +118,9 @@ describe("quota pings", () => {
     expect(refused.message).toContain("Too many wrong codes");
   });
 
-  it("lets only present members use a squad share, secret or not (CRIT-02)", async () => {
+  it("lets only the people it was sent to use a share, secret or not (CRIT-02)", async () => {
     const { ana, bo, squad } = await pair();
-    const ticket = ticketFor(ana, lend(ana, { maxCostUsd: 5 }, squad.id));
+    const ticket = ticketFor(ana, lend(ana, { maxCostUsd: 5 }, { squad, peers: [bo] }));
     const { eve } = await outsider(squad);
     await expect(pingQuota(bo.network, ticket)).resolves.toBeTruthy();
     expect((await failure(pingQuota(eve.network, ticket))).code).toBe("unknownGrant");
@@ -192,7 +192,7 @@ describe("ledger gossip (CRIT-01)", () => {
     const { ana, bo, squad } = await pair();
     const { eve } = await outsider(squad);
     const auth = { kind: "squad", squadId: squad.id, secret: squad.secret } as const;
-    record(ana, bo, lend(ana, { maxCostUsd: 5 }, squad.id).id);
+    record(ana, bo, lend(ana, { maxCostUsd: 5 }, { squad, peers: [bo] }).id);
     await expect(gossipSync(bo.network, addrOf(ana), auth, [])).resolves.toHaveLength(1);
     expect((await failure(gossipSync(eve.network, addrOf(ana), auth, []))).code).toBe("notMember");
   });

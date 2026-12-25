@@ -1,30 +1,39 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, RefreshCw, Settings } from "lucide-react";
-import { BorrowedSheet, BorrowedTiles } from "./components/BorrowedTiles";
-import { FriendsSheet, FriendsTile } from "./components/FriendsTile";
+import { BorrowedSheet } from "./components/BorrowedSheet";
+import { InviteSheet, LeaveSheet } from "./components/InviteSheet";
 import { LedgerTile } from "./components/LedgerTile";
 import { LiveTile } from "./components/LiveTile";
+import { everyoneKey, PeopleTile } from "./components/PeopleTile";
+import { PersonSheet } from "./components/PersonSheet";
 import { QuotaTile } from "./components/QuotaTile";
 import { RedeemSheet } from "./components/RedeemSheet";
 import { SettingsSheet } from "./components/SettingsSheet";
 import { SetupSheet } from "./components/SetupSheet";
 import { ShareSheet } from "./components/ShareSheet";
-import { SquadSheet } from "./components/SquadSheet";
-import { SquadTile, type Contribute } from "./components/SquadTile";
 import { LentTile, ResetsTile } from "./components/SpendTiles";
 import { UpdateSheet } from "./components/UpdateSheet";
 import { AgentPrompt, Problem, SheetNoticeContext } from "./components/ui";
 import { Welcome, type WelcomeNext } from "./components/Welcome";
 import { agentCanHelp, api, explain, inDesktopApp } from "./lib/api";
 import { hasCode } from "./lib/codes";
-import { friendsFrom, poolSessions, toBorrowed } from "./lib/model";
-import { ownShares } from "./lib/pool";
+import { friendColor, friendsFrom, joinNames, running as runningNow, toBorrowed } from "./lib/model";
+import { forEveryone, outsiders, peopleIn, sentText, type Person } from "./lib/people";
 import { useDashboard } from "./lib/useDashboard";
 import { useSetup } from "./lib/useSetup";
 import { useUpdate } from "./lib/useUpdate";
-import type { PoolShare } from "./types";
+import type { Offer } from "./types";
 
-type Open = { sheet: "setup" | "share" | "settings" | "friends" | "squad" | "update" } | { sheet: "redeem"; code?: string } | { sheet: "borrowed"; id: string } | null;
+type Open =
+  | { sheet: "setup" | "settings" | "update" }
+  | { sheet: "redeem"; code?: string }
+  /** Without a peer id it goes to everyone. Without anyone it makes a code. */
+  | { sheet: "share"; to: { squadId: string; peerId: string | null; name: string } | null }
+  | { sheet: "invite"; squadId: string | null }
+  | { sheet: "leave"; squadId: string }
+  | { sheet: "person"; key: string }
+  | { sheet: "borrowed"; id: string }
+  | null;
 
 /** A new name shows setup once more to everyone, as 0.3.0 does for its new setup. */
 const SETUP_KEY = "tokenshare.setup-done.0.3";
@@ -43,7 +52,6 @@ export default function App() {
   const update = useUpdate();
   const [open, setOpen] = useState<Open>(null);
   const [squadId, setSquadId] = useState<string | null>(null);
-  const [front, setFront] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -84,8 +92,12 @@ export default function App() {
     () => (data ? [...friendsFrom(data, now)].sort((a, b) => a.createdAt - b.createdAt) : []),
     [data, now],
   );
-  const running = useMemo(() => (data ? [...friends, ...poolSessions(data, now)] : []), [data, friends, now]);
-  const borrowed = useMemo(() => (data ? data.borrowedGrants.map((b) => toBorrowed(b, now, data.usingGrants)) : []), [data, now]);
+  const running = useMemo(() => (data ? runningNow(data, friends) : []), [data, friends]);
+  const borrowed = useMemo(() =>
+      (data ? data.borrowedGrants : [])
+        .map((b) => toBorrowed(b, now, data!.usingGrants))
+        // A share someone sent just goes away once it ends. A code stays until it is removed.
+        .filter((b) => !b.source.direct || !(b.source.quota.revoked || (b.expiresAt !== null && b.expiresAt <= now))), [data, now]);
 
   // Sample data goes straight to the board it is there to show.
   const empty = !!data && !data.issuedGrants.length && !data.borrowedGrants.length && !data.squads.length;
@@ -154,6 +166,8 @@ export default function App() {
   }
 
   const close = () => openSheet(null);
+  const squad = data.squads.find((s) => s.id === squadId) ?? data.squads[0];
+  const invite = () => openSheet({ sheet: "invite", squadId: squad?.id ?? null });
 
   function showNotice(text: string) {
     setNotice(text);
@@ -188,65 +202,11 @@ export default function App() {
     }
   }
 
-  const contribute: Contribute = async (input) => {
-    const provider = data.localProviders.find((p) => p.id === input.localProviderId);
-    if (!provider) throw new Error("That tool isn't set up on this computer any more.");
-    const find = (from: typeof data) =>
-      ownShares(from.squads.find((s) => s.id === input.squadId), from.nodeId, provider.displayName, input.planShare?.window ?? null, Date.now());
-
-    if (!setup.state(provider).ready) {
-      // The add-on is a big download, so it is never started by a quick tap.
-      if (setup.needsDownload(provider.id) || !(await setup.prepare(provider.id))) {
-        throw new Error(`${provider.displayName} isn't ready to share yet. Open Settings and press Test.`);
-      }
-    }
-    // Always fetch a fresh snapshot after prepare() so `before` is never stale.
-    const baseline = (await api.dashboard().catch(() => null)) ?? data;
-    const before = find(baseline);
-    await api.contribute(input);
-    const fresh = await refresh();
-    // It either made a new share or grew one that ends at the same time.
-    const size = (s: PoolShare) => s.planShare?.percent ?? s.maxCostUsd ?? 0;
-    const after = fresh && find(fresh).find((s) => !before.some((b) => b.grantId === s.grantId && size(b) === size(s)));
-    const grown = before.find((b) => b.grantId === after?.grantId);
-    // Taking back a share that is already in use would forget what was used; dollar merges can't be shrunk by percent.
-    if (!after || (grown && (grown.usedPercent > 0 || !grown.planShare))) return null;
-    const previousPercent = grown ? (grown.planShare?.percent ?? null) : null;
-
-    return async () => {
-      // Re-verify fresh state before undoing so we never interrupt an active squadmate or wipe new usage.
-      const latest = await api.dashboard();
-      const current = find(latest).find((s) => s.grantId === after.grantId);
-      if (!current) {
-        await refresh();
-        return;
-      }
-      if (current.usedPercent > 0 || current.users.length > 0) {
-        await refresh();
-        throw new Error("Someone has already started using that share, so it can't be undone.");
-      }
-      try {
-        await api.undoContribution(input.squadId, after.grantId, previousPercent);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const unsupported = /unknown command|not found|not implemented|No sample answer/i.test(msg);
-        if (!unsupported) throw err;
-        // Safe fallback only for brand-new shares (never delete-and-recreate an existing share).
-        if (!grown) {
-          await api.takeBack(input.squadId, after.grantId);
-        } else {
-          throw new Error("Open the squad sheet to adjust your existing share.");
-        }
-      }
-      await refresh();
-    };
-  };
-
-  async function createSquad(name: string) {
-    const made = await api.createSquad(name);
-    await refresh();
-    setSquadId(made.id);
-    openSheet({ sheet: "squad" });
+  async function answer(offer: Offer, accept: boolean) {
+    if (!(await attempt(() => api.answerOffer(offer.id, accept))) || !accept) return;
+    const added = (await refresh())?.borrowedGrants.filter((b) => b.ticket.lenderNodeId === offer.lenderPeerId && offer.tools.includes(b.direct?.tool ?? "")) ?? [];
+    const names = [...new Set(added.filter((b) => b.t3Configured).map((b) => `"${b.ticket.displayName}"`))];
+    showNotice(names.length ? `Added. Pick ${joinNames(names)} in T3 Code.` : "Added, but it isn't in T3 Code yet. Open it on the board for help.");
   }
 
   async function revoke(id: string) {
@@ -267,7 +227,8 @@ export default function App() {
     }
     if (next === "setup") return openSheet({ sheet: "setup" });
     finishSetup();
-    if (next !== "home") openSheet({ sheet: next });
+    if (next === "invite") invite();
+    else if (next === "redeem") openSheet({ sheet: "redeem" });
   }
 
   function finishSetup() {
@@ -285,7 +246,15 @@ export default function App() {
     await refresh();
   }
 
-  const squad = data.squads.find((s) => s.id === squadId) ?? data.squads[0];
+  const squadPeople = squad ? peopleIn(data, squad, friends, borrowed) : [];
+  let person: Person | undefined;
+  if (open?.sheet === "person") {
+    if (squad && open.key === everyoneKey(squad)) {
+      person = { key: open.key, peerId: null, name: "Everyone", online: null, color: friendColor("Everyone"), gives: [], gets: forEveryone(squad, friends) };
+    } else person = [...squadPeople, ...outsiders(data, friends, borrowed)].find((p) => p.key === open.key);
+  }
+  const canShare = !!squad && !!person && (person.peerId !== null || (person.key === everyoneKey(squad) && squadPeople.length > 1));
+  const leaving = open?.sheet === "leave" ? data.squads.find((s) => s.id === open.squadId) : undefined;
   const shown = open?.sheet === "borrowed" ? borrowed.find((b) => b.id === open.id) : undefined;
   const portProblem = data.portProblem && !portBannerDismissed ? `${data.portProblem} Tools from friends won't work in T3 Code until it's free.` : null;
   const recoveryWarning = data.stateLoadError && !recoveryDismissed ? data.stateLoadError : null;
@@ -314,7 +283,7 @@ export default function App() {
               aria-checked={lending}
               aria-label="Sharing"
               disabled={lendingBusy}
-              title="Pausing stops everyone from using your plans. Current turns can finish and codes keep."
+              title="Pausing stops everyone from using your plans. Current turns can finish."
               onClick={() => void setLending(!lending)}
             >
               <span>{lendingBusy ? (lending ? "Resuming..." : "Pausing...") : lending ? "Sharing on" : "Sharing paused"}</span>
@@ -326,8 +295,8 @@ export default function App() {
             <button type="button" className="btn" onClick={() => openSheet({ sheet: "redeem" })}>
               Enter a code
             </button>
-            <button type="button" className="btn solid" onClick={() => openSheet({ sheet: "share" })}>
-              Share with a friend
+            <button type="button" className="btn solid" onClick={invite}>
+              Invite a friend
             </button>
           </>
         )}
@@ -380,30 +349,22 @@ export default function App() {
 
           <div className="board">
             <QuotaTile data={data} now={now} onSave={(value) => attempt(() => api.setProfile(data.displayName, value)).then(() => {})} />
-            <SquadTile
+            <PeopleTile
               data={data}
               squad={squad}
-              now={now}
-              onPick={setSquadId}
-              onContribute={contribute}
-              onCreate={createSquad}
-              onJoin={() => openSheet({ sheet: "redeem" })}
-              onOpen={() => openSheet({ sheet: "squad" })}
-              onError={setError}
-            />
-            <FriendsTile
               friends={friends}
-              front={front}
-              now={now}
-              onFront={setFront}
-              onRevoke={(friend) => attempt(() => api.revokeGrant(friend.id)).then(() => {})}
-              onShare={() => openSheet({ sheet: "share" })}
-              onSeeAll={() => openSheet({ sheet: "friends" })}
-              onError={setError}
+              borrowed={borrowed}
+              onPick={setSquadId}
+              onShare={(from, to) => openSheet({ sheet: "share", to: { squadId: from.id, peerId: to?.peerId ?? null, name: to?.name ?? "Everyone" } })}
+              onOpen={(key) => openSheet({ sheet: "person", key })}
+              onAnswer={answer}
+              onInvite={(to) => openSheet({ sheet: "invite", squadId: to?.id ?? null })}
+              onOneTime={() => openSheet({ sheet: "share", to: null })}
+              onLeave={(from) => openSheet({ sheet: "leave", squadId: from.id })}
+              onEnterCode={() => openSheet({ sheet: "redeem" })}
             />
             <LiveTile friends={running} history={history} lending={lending} lendingBusy={lendingBusy} now={now} onLending={(enabled) => void setLending(enabled)} />
-            <BorrowedTiles borrowed={borrowed} now={now} onOpen={(id) => openSheet({ sheet: "borrowed", id })} onRedeem={() => openSheet({ sheet: "redeem" })} />
-            <LentTile data={data} friends={friends} now={now} />
+            <LentTile friends={friends} />
             <ResetsTile data={data} friends={friends} borrowed={borrowed} now={now} />
             <LedgerTile members={data.leaderboard} nodeId={data.nodeId} />
           </div>
@@ -420,9 +381,9 @@ export default function App() {
               finishSetup();
               close();
             }}
-            onShare={() => {
+            onInvite={() => {
               finishSetup();
-              openSheet({ sheet: "share" });
+              invite();
             }}
           />
         )}
@@ -431,49 +392,69 @@ export default function App() {
             data={data}
             setup={setup}
             onClose={close}
-            onCreate={async (input) => {
-              const { grants, ticketCode } = await api.createGrant(input);
-              setFront(grants[0]?.id ?? null);
+            to={open.to && { name: open.to.name, everyone: !open.to.peerId }}
+            onSend={async (limits, name) => {
+              if (!open.to) {
+                const { ticketCode } = await api.createGrant({ ...limits, borrowerName: name });
+                await refresh();
+                return ticketCode;
+              }
+              const { grants } = await api.shareWith({ ...limits, squadId: open.to.squadId, to: open.to.peerId });
               await refresh();
-              return ticketCode;
+              close();
+              showNotice(sentText(grants));
+              return null;
             }}
           />
         )}
         {open?.sheet === "redeem" && (
           <RedeemSheet
             quotasUrl={data.quotasUrl}
+            nodeId={data.nodeId}
             initialCode={open.code}
             onClose={close}
-            onOpenSquad={(id) => {
-              setSquadId(id);
-              openSheet({ sheet: "squad" });
-            }}
             onRedeem={async (code, addToT3) => {
               const added = await api.redeem(code, addToT3);
               await refresh();
+              if (added.kind === "squad") setSquadId(added.squad.id);
               return added;
             }}
           />
         )}
-        {open?.sheet === "squad" && (
-          <SquadSheet
-            data={data}
-            setup={setup}
-            squad={squad}
-            now={now}
-            onPick={setSquadId}
-            onContribute={contribute}
-            onTakeBack={async (id, grantId) => {
-              await api.takeBack(id, grantId);
+        {open?.sheet === "invite" && (
+          <InviteSheet
+            key={open.squadId ?? "new"}
+            squad={data.squads.find((s) => s.id === open.squadId) ?? null}
+            nodeId={data.nodeId}
+            onCreate={async (name) => {
+              const made = await api.createSquad(name);
               await refresh();
+              setSquadId(made.id);
+              openSheet({ sheet: "invite", squadId: made.id });
             }}
-            onCreate={createSquad}
-            onLeave={async (id) => {
-              await api.leaveSquad(id);
+            onClose={close}
+          />
+        )}
+        {leaving && (
+          <LeaveSheet
+            squad={leaving}
+            nodeId={data.nodeId}
+            onLeave={async () => {
+              await api.leaveSquad(leaving.id);
               close();
               await refresh();
             }}
-            onJoin={() => openSheet({ sheet: "redeem" })}
+            onClose={close}
+          />
+        )}
+        {person && (
+          <PersonSheet
+            person={person}
+            everyone={person.key.startsWith("everyone:")}
+            now={now}
+            onShare={canShare ? () => openSheet({ sheet: "share", to: { squadId: squad.id, peerId: person.peerId, name: person.name } }) : undefined}
+            onStop={revoke}
+            onOpenBorrowed={(id) => openSheet({ sheet: "borrowed", id })}
             onClose={close}
           />
         )}
@@ -502,7 +483,6 @@ export default function App() {
         {open?.sheet === "update" && update.offer && (
           <UpdateSheet update={update} offer={update.offer} working={new Set(data.activeSessions.map((s) => s.borrowerPeerId ?? s.grantId)).size} onClose={close} />
         )}
-        {open?.sheet === "friends" && <FriendsSheet friends={friends} now={now} onRevoke={revoke} onClose={close} />}
         {shown && (
           <BorrowedSheet
             borrowed={shown}

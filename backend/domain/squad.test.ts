@@ -2,21 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { Network } from "../net/channel";
 import { memoryHub } from "../net/memory";
 import { sharedSlice, type MemberRecord, type SharedSlice } from "../types";
-import { sanitizeT3Id } from "../util";
 import {
   cleanRecord,
-  isExpired,
   isSignedBy,
   leaveSquad,
   mergeSquad,
   newSquad,
-  nextShare,
-  offeredTools,
-  pickShare,
-  poolId,
   presentMembers,
-  shareLeft,
-  sharesFor,
   signRecord,
   updateOwn,
 } from "./squad";
@@ -76,7 +68,7 @@ describe("squads", () => {
     expect(squad.t3Tools).toEqual([]);
     expect(squad.lastUsed).toEqual({});
     expect(newSquad("x".repeat(100)).name.length).toBe(40);
-    expect(() => newSquad(" \x01 ")).toThrow("Give the squad a name.");
+    expect(newSquad("   ").name).toBe("");
   });
 
   it("only you can change your own record, and only with a valid signature", () => {
@@ -161,9 +153,6 @@ describe("squads", () => {
     expect(stored.shares).toEqual([share("grant-1", "Claude Code", 40)]);
     expect(stored.relayUrl).toBeNull();
     expect(stored.directAddrs).toEqual(["192.168.1.2:4433", "[2001:db8::1]:4433"]);
-    expect(offeredTools(squad, alice.id, NOW)).toEqual(["Claude Code"]);
-    expect(offeredTools(squad, bo.id, NOW)).toEqual([]);
-    expect(shareLeft(stored.shares[0])).toBe(30.0);
   });
 
   it("signs canonical sorted JSON over fixed fields and every field is tamper evident", () => {
@@ -260,132 +249,6 @@ describe("squads", () => {
     const weird = record("Bo", NOW);
     weird.shares = [share("grant-2", "\x01", 5)];
     expect(cleanRecord(weird).shares).toEqual([]);
-  });
-
-  it("builds pools from other members' live shares", () => {
-    const { alice, bo, carol } = peers();
-    const squad = newSquad("Friends");
-    const own = record("Alice", NOW);
-    own.shares = [share("g-alice", "OpenCode", 10)];
-    updateOwn(squad, alice.id, own, NOW, alice.sign);
-    const boRec = record("Bo", NOW);
-    boRec.shares = [
-      share("g-bo", "Claude Code", 40),
-      share("g-old", "Claude Code", 10, { expiresAt: iso(NOW - 1) }),
-      share("g-bo-oc", "OpenCode", 20),
-    ];
-    const carolRec = record("Carol", NOW);
-    carolRec.shares = [share("g-carol", "Claude Code", 50)];
-    expect(mergeSquad(squad, alice.id, { [bo.id]: signed(bo, squad.id, boRec) }, NOW)).toBe(true);
-    expect(mergeSquad(squad, alice.id, { [carol.id]: signed(carol, squad.id, carolRec) }, NOW)).toBe(true);
-
-    const claude = poolId(squad, "Claude Code");
-    expect(claude).toBe(sanitizeT3Id(`${squad.id}-Claude Code`));
-    const refs = sharesFor(squad, alice.id, claude, NOW);
-    expect(refs.map((ref) => ref.share.grantId).sort()).toEqual(["g-bo", "g-carol"]);
-    expect(isExpired(boRec.shares[1], NOW)).toBe(true);
-    expect(isExpired(boRec.shares[0], NOW)).toBe(false);
-    expect(offeredTools(squad, alice.id, NOW)).toEqual(["Claude Code", "OpenCode"]);
-    expect(offeredTools(squad, bo.id, NOW)).toEqual(["Claude Code", "OpenCode"]);
-  });
-
-  it("predicts the next share and skips stopped or empty ones", () => {
-    const { alice, bo, carol } = peers();
-    const squad = newSquad("Friends");
-    const boRec = record("Bo", NOW);
-    boRec.shares = [share("g-bo", "Claude Code", 20, { usedPercent: 0 })];
-    const carolRec = record("Carol", NOW);
-    carolRec.shares = [share("g-carol", "Claude Code", 50, { usedPercent: 0 })];
-    mergeSquad(squad, alice.id, { [bo.id]: signed(bo, squad.id, boRec) }, NOW);
-    mergeSquad(squad, alice.id, { [carol.id]: signed(carol, squad.id, carolRec) }, NOW);
-    const pool = poolId(squad, "Claude Code");
-
-    expect(nextShare(squad, alice.id, pool, NOW)?.share.grantId).toBe("g-carol");
-    squad.lastUsed[pool] = "g-bo";
-    expect(nextShare(squad, alice.id, pool, NOW)?.share.grantId).toBe("g-bo");
-    squad.lastUsed[pool] = "missing";
-    expect(nextShare(squad, alice.id, pool, NOW)?.share.grantId).toBe("g-carol");
-    expect(nextShare(squad, alice.id, pool, NOW, (peer) => peer === bo.id)?.share.grantId).toBe("g-bo");
-    expect(nextShare(squad, alice.id, pool, NOW, () => false)).toBeNull();
-
-    squad.members[carol.id].shares[0].stopped = "paused";
-    expect(nextShare(squad, alice.id, pool, NOW)?.share.grantId).toBe("g-bo");
-    squad.members[carol.id].shares[0].stopped = null;
-    squad.members[carol.id].shares[0].usedPercent = 100;
-    expect(nextShare(squad, alice.id, pool, NOW)?.share.grantId).toBe("g-bo");
-  });
-
-  it("prefers a plan share over a larger dollar number", () => {
-    const { alice, bo, carol } = peers();
-    const squad = newSquad("Friends");
-    const boRec = record("Bo", NOW);
-    boRec.shares = [share("g-plan", "Claude Code", 15, { usedPercent: 0 })];
-    const carolRec = record("Carol", NOW);
-    carolRec.shares = [
-      share("g-usd", "Claude Code", 0, { planShare: null, maxCostUsd: 20, usedPercent: 0 }),
-    ];
-    mergeSquad(squad, alice.id, { [bo.id]: signed(bo, squad.id, boRec) }, NOW);
-    mergeSquad(squad, alice.id, { [carol.id]: signed(carol, squad.id, carolRec) }, NOW);
-    const pool = poolId(squad, "Claude Code");
-    expect(nextShare(squad, alice.id, pool, NOW)?.share.grantId).toBe("g-plan");
-  });
-
-  it("asks members and picks the share with the most left, falling back from last used", async () => {
-    const { alice, bo, carol } = peers();
-    const squad = newSquad("Friends");
-    const boRec = record("Bo", NOW);
-    boRec.shares = [share("g-bo", "Claude Code", 20, { usedPercent: 10 })];
-    const carolRec = record("Carol", NOW);
-    carolRec.shares = [share("g-carol", "Claude Code", 50, { usedPercent: 10 })];
-    mergeSquad(squad, alice.id, { [bo.id]: signed(bo, squad.id, boRec) }, NOW);
-    mergeSquad(squad, alice.id, { [carol.id]: signed(carol, squad.id, carolRec) }, NOW);
-    const pool = poolId(squad, "Claude Code");
-
-    const pinged: string[] = [];
-    const first = await pickShare(squad, alice.id, pool, NOW, async (choice) => {
-      pinged.push(choice.share.grantId);
-      return choice.share.grantId === "g-bo" ? 50 : 5;
-    });
-    expect(first).toMatchObject({ ok: true, changed: true });
-    if (first.ok) expect(first.choice.share.grantId).toBe("g-carol");
-    expect(squad.lastUsed[pool]).toBe("g-carol");
-
-    pinged.length = 0;
-    const sticky = await pickShare(squad, alice.id, pool, NOW, async (choice) => {
-      pinged.push(choice.share.grantId);
-      return choice.share.grantId === "g-carol" ? 40 : 0;
-    });
-    expect(sticky).toMatchObject({ ok: true, changed: false });
-    if (sticky.ok) expect(sticky.choice.share.grantId).toBe("g-carol");
-    expect(pinged).toEqual(["g-carol"]);
-
-    pinged.length = 0;
-    const failover = await pickShare(squad, alice.id, pool, NOW, async (choice) => {
-      pinged.push(choice.share.grantId);
-      return choice.share.grantId === "g-carol" ? null : 20;
-    });
-    expect(failover).toMatchObject({ ok: true, changed: true });
-    if (failover.ok) expect(failover.choice.share.grantId).toBe("g-bo");
-    expect(pinged).toEqual(["g-carol", "g-bo"]);
-    expect(squad.lastUsed[pool]).toBe("g-bo");
-
-    const offline = await pickShare(squad, alice.id, pool, NOW, async () => null);
-    expect(offline).toEqual({
-      ok: false,
-      message: "Nobody in Friends is online with anything left to share. Try again later.",
-    });
-    const empty = await pickShare(squad, alice.id, poolId(squad, "Nothing"), NOW, async () => 0);
-    expect(empty).toEqual({
-      ok: false,
-      message: "Nobody else in Friends has put this in the pool right now.",
-    });
-    squad.members[bo.id].shares[0].stopped = "paused";
-    squad.members[carol.id].shares[0].stopped = "paused";
-    const stopped = await pickShare(squad, alice.id, pool, NOW, async () => 0);
-    expect(stopped).toEqual({
-      ok: false,
-      message: "Nobody in Friends is online with anything left to share. Try again later.",
-    });
   });
 
   it("leaving writes a signed tombstone that old copies cannot undo", () => {

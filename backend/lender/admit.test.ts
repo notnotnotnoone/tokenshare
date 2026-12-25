@@ -10,7 +10,7 @@ import { Turns } from "../quota/turns";
 import { Store } from "../store";
 import { grantPolicy, memberRecord, type MemberRecord, type Squad } from "../types";
 import { nowIso } from "../util";
-import { admit, judgeNow, squadAllows } from "./admit";
+import { admit, judgeNow } from "./admit";
 
 const NOW = 1_800_000_000_000;
 const folders: string[] = [];
@@ -50,15 +50,15 @@ const hello = (grantId: string, secret: string, extra: Record<string, unknown> =
 describe("admit", () => {
   it("checks the grant secret without leaking which half was wrong", async () => {
     const w = await world();
-    const wrong = admit({ store: w.store, turns: w.turns, me: w.lender.id }, w.borrower.id, hello(w.grant.id, "wrong"), NOW);
+    const wrong = admit({ store: w.store, turns: w.turns }, w.borrower.id, hello(w.grant.id, "wrong"), NOW);
     expect(wrong).toEqual({ refuse: { type: "error", message: "Unauthorized grant or secret" } });
-    const good = admit({ store: w.store, turns: w.turns, me: w.lender.id }, w.borrower.id, hello(w.grant.id, w.grant.secret), NOW);
+    const good = admit({ store: w.store, turns: w.turns }, w.borrower.id, hello(w.grant.id, w.grant.secret), NOW);
     expect(good).toMatchObject({ grant: { id: w.grant.id }, provider: { id: "fake" } });
   });
 
   it("refuses a duplicate open session id, a denied grant and a disabled provider", async () => {
     const w = await world();
-    const ctx = { store: w.store, turns: w.turns, me: w.lender.id };
+    const ctx = { store: w.store, turns: w.turns };
     w.store.activeSessions.push({
       sessionId: "sess-1",
       grantId: w.grant.id,
@@ -117,7 +117,6 @@ describe("squad grants", () => {
       t3Tools: [],
       lastUsed: {},
     };
-    w.grant.squadId = squad.id;
     w.store.state.squads.push(squad);
     const raw: MemberRecord = memberRecord.parse({
       name: "Friend",
@@ -133,25 +132,34 @@ describe("squad grants", () => {
     return { ...w, squad, raw, signed };
   }
 
-  it("needs the squad secret and a record signed by the connecting peer that hasn't left", async () => {
-    const w = await squadWorld();
-    const { store, grant, borrower, lender, squad, signed } = w;
+  it("only lets in people it was sent to who are still in a squad with you", async () => {
+    const { store, turns, grant, borrower, squad, signed, hub } = await squadWorld();
+    const outcome = (peerId = borrower.id) => admit({ store, turns }, peerId, hello(grant.id, grant.secret), NOW);
+    grant.direct = {
+      squadId: squad.id,
+      everyone: false,
+      startSecs: 3600,
+      to: [{ peerId: borrower.id, name: "Friend", answer: "asked" }],
+    };
+    expect(outcome(hub.peer().id)).toHaveProperty("refuse");
+    expect(grant.direct.startSecs).toBe(3600);
+
+    // Using it counts as a yes that didn't get through, so the clock starts.
+    expect(outcome()).toHaveProperty("grant");
+    expect(grant.direct.to[0].answer).toBe("accepted");
+    expect(grant.policy.expiresAt).toBe(nowIso(NOW + 3600_000));
+
+    squad.members[borrower.id] = { ...signed, left: true };
+    expect(outcome()).toHaveProperty("refuse");
+    squad.members[borrower.id] = signed;
+    grant.direct.to[0].answer = "declined";
+    expect(outcome()).toHaveProperty("refuse");
+  });
+
+  it("no longer opens a squad pool", async () => {
+    const { store, turns, grant, borrower, squad, signed } = await squadWorld();
+    grant.squadId = squad.id;
     const proof = { squadId: squad.id, secret: squad.secret, record: signed };
-    expect(squadAllows(store.state, grant, borrower.id, lender.id, proof)).toBe(true);
-    expect(squadAllows(store.state, grant, borrower.id, lender.id, { ...proof, secret: "wrong" })).toBe(false);
-    expect(squadAllows(store.state, grant, borrower.id, lender.id, { ...proof, squadId: "squad-other" })).toBe(false);
-    expect(squadAllows(store.state, grant, borrower.id, lender.id, null)).toBe(false);
-
-    // Unsigned or somebody else's signature is refused.
-    expect(squadAllows(store.state, grant, borrower.id, lender.id, { ...proof, record: w.raw })).toBe(false);
-    const other = w.hub.peer();
-    const wrongSigner = signRecord(squad.id, borrower.id, w.raw, other.sign);
-    expect(squadAllows(store.state, grant, borrower.id, lender.id, { ...proof, record: wrongSigner })).toBe(false);
-
-    // A record that says they left, and an older signed record after their known goodbye.
-    const left = signRecord(squad.id, borrower.id, { ...w.raw, left: true }, borrower.sign);
-    expect(squadAllows(store.state, grant, borrower.id, lender.id, { ...proof, record: left })).toBe(false);
-    squad.members[borrower.id] = signRecord(squad.id, borrower.id, { ...w.raw, left: true, updatedAt: nowIso(NOW + 60_000) }, borrower.sign);
-    expect(squadAllows(store.state, grant, borrower.id, lender.id, proof)).toBe(false);
+    expect(admit({ store, turns }, borrower.id, hello(grant.id, grant.secret, { squad: proof }), NOW)).toHaveProperty("refuse");
   });
 });

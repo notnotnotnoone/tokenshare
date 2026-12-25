@@ -5,14 +5,18 @@ import type { PeerAddr } from "../net/channel";
 import type { BorrowedQuota, GrantTicket, MemberRecord, Squad } from "../types";
 import type { GossipAuth } from "../wire";
 import { gossipSync, memberAddr, PeerError, pingQuota, squadSync, ticketAddr } from "./client";
-import { clock, connectPools, trySave, type PeerContext } from "./context";
+import { clock, connectT3, trySave, type PeerContext } from "./context";
 import { recordsFor, takeRecords } from "./ledger";
+import { deliverOffers, endOrphans, tidyReceived } from "./direct";
 import { memberOf, refreshOwn } from "./shares";
 
 export const SYNC_EVERY_MS = 20_000;
 
 export async function syncAll(context: PeerContext): Promise<void> {
   await Promise.all([syncBorrowed(context), syncSquads(context)]);
+  // After the groups, so shares go to where people are now.
+  await Promise.all([deliverOffers(context), tidyReceived(context)]);
+  await connectT3(context);
 }
 
 /** Runs `syncAll` now and then every 20 seconds. Returns what stops it. */
@@ -66,7 +70,8 @@ async function refreshQuota(context: PeerContext, ticket: GrantTicket): Promise<
   const borrowed = find();
   // A coding session may have brought newer numbers while this was on its way.
   if (!borrowed || JSON.stringify(borrowed.quota) !== before) return false;
-  const next = { ...borrowed.quota, ...change };
+  // What it is called here isn't theirs to change.
+  const next = { ...borrowed.quota, ...change, displayName: borrowed.quota.displayName };
   if (JSON.stringify(next) === before) return false;
   if (next.revoked) borrowed.unknownToLender = unknown || undefined;
   else delete borrowed.unknownToLender;
@@ -179,12 +184,12 @@ async function syncThese(context: PeerContext, ids: string[]): Promise<void> {
   if (squads.length === 0) return;
   const refreshed = refreshOwn(context, clock(context), squads);
   const results = await Promise.all(squads.map((s) => exchangeAll(context, s.id)));
-  await connectPools(context);
-  if (refreshed || results.includes(true)) await trySave(context);
+  const ended = endOrphans(context.store.state);
+  if (refreshed || ended || results.includes(true)) await trySave(context);
 }
 
 export const syncSquads = (context: PeerContext) =>
   syncThese(context, context.store.state.squads.map((s) => s.id));
 
-/** For right after something changed: joining, sharing, taking back, or a friend's session. */
+/** For right after something changed, like joining. */
 export const syncSquad = (context: PeerContext, squadId: string) => syncThese(context, [squadId]);

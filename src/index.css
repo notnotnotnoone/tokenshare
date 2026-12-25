@@ -143,25 +143,24 @@
     gap: 10px;
     min-height: 938px;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    grid-template-rows: minmax(306px, auto) minmax(216px, 1fr) minmax(188px, 1fr) minmax(200px, auto);
+    grid-template-rows: minmax(306px, auto) minmax(200px, 1fr) minmax(200px, 1fr) minmax(200px, auto);
     grid-template-areas:
-      "quota quota squad squad"
-      "cards live borrowed borrowed"
-      "cards live lent resets"
+      "people people quota quota"
+      "people people live lent"
+      "people people live resets"
       "ledger ledger ledger ledger";
   }
 
   @media (max-width: 899px) {
     .board {
-      min-height: 1150px;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
-      grid-template-rows: minmax(312px, auto) minmax(214px, auto) minmax(208px, 1fr) minmax(196px, 1fr) minmax(196px, auto);
+      min-height: 1090px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: minmax(312px, auto) minmax(350px, 1fr) minmax(196px, auto) minmax(196px, auto);
       grid-template-areas:
-        "quota quota quota squad squad squad"
-        "borrowed borrowed borrowed borrowed borrowed borrowed"
-        "cards cards live live lent lent"
-        "cards cards live live resets resets"
-        "ledger ledger ledger ledger ledger ledger";
+        "people quota"
+        "people live"
+        "lent resets"
+        "ledger ledger";
     }
   }
 
@@ -636,43 +635,7 @@
     white-space: nowrap;
   }
 
-  /* Friends using yours: the card stack */
-
-  .cards {
-    padding: 14px 0 0;
-  }
-
-  .cards .head {
-    padding: 0 16px;
-  }
-
-  .link {
-    margin: -4px -8px;
-    padding: 4px 8px;
-    border-radius: 8px;
-    color: var(--mu);
-    white-space: nowrap;
-  }
-
-  .link:hover {
-    background: var(--up);
-    color: var(--fg);
-  }
-
-  .stack {
-    position: absolute;
-    inset: 44px 14px 0;
-  }
-
-  /* Carries the front card's color seamlessly behind the frosted glass panel while keeping card hit areas above it. */
-  .panel-backing {
-    position: absolute;
-    inset: auto 0 0;
-    height: 132px;
-    border-radius: 14px 14px 0 0;
-    background: linear-gradient(150deg, var(--a) 25%, var(--b));
-    pointer-events: none;
-  }
+  /* A plan card, as the share form previews it */
 
   .card {
     display: flex;
@@ -699,27 +662,6 @@
     background: linear-gradient(112deg, #fff0 34%, #ffffff70 46%, #ffffff1f 52%, #fff0 62%) var(--gx, 30%) 0 / 260% 100%;
     mix-blend-mode: soft-light;
     pointer-events: none;
-  }
-
-  .stack .card {
-    position: absolute;
-    inset: 0 0 auto;
-    height: max(136px, calc(100% - 114px - var(--y)));
-    transform: translateY(var(--y)) scale(var(--s));
-    transform-origin: top;
-    transition: transform 0.5s var(--ease);
-    animation: rise 0.6s var(--ease) backwards;
-  }
-
-  .stack .card:focus-visible {
-    outline-color: var(--ink);
-    outline-offset: -4px;
-  }
-
-  @keyframes rise {
-    from {
-      transform: translateY(200px) scale(var(--s));
-    }
   }
 
   .card-top {
@@ -1315,25 +1257,7 @@
     background: color-mix(in oklch, var(--a) 34%, var(--card));
   }
 
-  /* Yours to use */
-
-  .borrowed {
-    display: grid;
-    grid-area: borrowed;
-    grid-auto-columns: minmax(0, 1fr);
-    grid-auto-flow: column;
-    gap: 10px;
-    min-width: 0;
-    min-height: 0;
-  }
-
-  .gauge-tile {
-    transition: background-color 0.15s;
-  }
-
-  .gauge-tile.ready {
-    background: linear-gradient(180deg, color-mix(in oklch, var(--a) 24%, var(--card)), var(--card) 78%);
-  }
+  /* A button that covers the row it is in */
 
   .cover {
     max-width: 100%;
@@ -1358,16 +1282,6 @@
     outline-offset: -3px;
   }
 
-  .gauge-tile .chevron {
-    flex: none;
-    transition: transform 0.2s var(--ease);
-  }
-
-  .gauge-tile:hover .chevron {
-    color: var(--fg);
-    transform: translateX(2px);
-  }
-
   .gauge {
     position: relative;
     flex: 0 1 auto;
@@ -1390,46 +1304,6 @@
     text-align: center;
   }
 
-
-  .facts {
-    display: grid;
-    gap: 1px;
-    margin-top: auto;
-  }
-
-  .shelf {
-    flex: 1;
-    min-height: 0;
-    margin: 6px -9px -8px;
-    overflow-y: auto;
-  }
-
-  .shelf button {
-    display: grid;
-    grid-template-columns: 26px minmax(0, 1fr) minmax(40px, 24%) 38px;
-    gap: 10px;
-    align-items: center;
-    width: 100%;
-    height: 40px;
-    padding: 0 9px;
-    border-radius: 10px;
-    text-align: left;
-  }
-
-  .shelf button:hover {
-    background: var(--up);
-  }
-
-  .shelf .two {
-    display: grid;
-    line-height: 1.2;
-  }
-
-  .shelf .two > * {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 
   .ticks {
     display: flex;

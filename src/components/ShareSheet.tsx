@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Check, ChevronRight } from "lucide-react";
-import { explain, type CreateGrantInput, FRIEND_SETUP_PROMPT } from "../lib/api";
+import { explain, type ShareLimits, FRIEND_SETUP_PROMPT } from "../lib/api";
 import {
   compactTokens,
   DEFAULT_FLOOR,
@@ -42,13 +42,16 @@ const usable = (value: number | null): value is number => value !== null && !Num
 export function ShareSheet({
   data,
   setup,
-  onCreate,
+  to,
+  onSend,
   onClose,
 }: {
   data: DashboardSnapshot;
   setup: SetupTools;
-  /** Makes the code and returns it. */
-  onCreate: (input: CreateGrantInput) => Promise<string>;
+  /** Who it goes to. Null makes a one-time code instead. */
+  to: { name: string; everyone: boolean } | null;
+  /** Sends it and closes this, or makes a code for the typed name and returns that. */
+  onSend: (limits: ShareLimits, name: string) => Promise<string | null>;
   onClose: () => void;
 }) {
   const providers = data.localProviders.filter((p) => p.enabled);
@@ -56,7 +59,7 @@ export function ShareSheet({
   const fallback = providers.find((p) => setup.found(p.id)) ?? providers[0];
   const defaults = ready.length ? ready : fallback ? [fallback] : [];
 
-  const [name, setName] = useState("");
+  const [name, setName] = useState(to?.name ?? "");
   /** Null until the choice is touched, so tools that turn out ready are still picked. */
   const [chosen, setChosen] = useState<string[] | null>(null);
   // Default to the first readable plan window, falling back to dollars on manual/unmeasured plans.
@@ -134,6 +137,12 @@ export function ShareSheet({
   if (validTokens !== null) activeMore.push(`${compactTokens(validTokens)} tokens`);
 
   const clear = () => setProblem(null);
+  const title = !to ? "Make a one-time code" : `Share with ${to.everyone ? "everyone" : to.name}`;
+  const howLong = to ? "How long can they use it?" : "How long does the code work?";
+  let submitText = downloads ? "Download and create code" : "Create code";
+  if (to) submitText = downloads ? "Download and share" : "Share";
+  if (busy) submitText = to ? "Sending" : "Creating code";
+  if (preparing) submitText = "Getting it ready";
 
   function toggle(id: string) {
     const ids = picked.map((p) => p.id);
@@ -144,13 +153,13 @@ export function ShareSheet({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    if (!name.trim()) return setProblem({ field: "name", text: "Add a name so you know whose code this is." });
+    if (!to && !name.trim()) return setProblem({ field: "name", text: "Add a name so you know whose code this is." });
     if (!picked.length) return setProblem({ field: "tools", text: "Pick at least one tool." });
     if (inPlan && percent === null) return setProblem({ field: "amount", text: "Enter a percent from 1 to 100." });
     if (!inPlan && dollars === null) return setProblem({ field: "amount", text: "Enter a dollar amount between $0.01 and $100,000." });
     if (unreadable.length) return setProblem({ field: "amount", text: `Switch to dollars, or leave out ${joinNames(unreadable.map((p) => p.displayName))}.` });
     const durationErr = endsError(lasts);
-    if (durationErr || !ends) return setProblem({ field: "lasts", text: durationErr ?? "Enter how long the code should last." });
+    if (durationErr || !ends) return setProblem({ field: "lasts", text: durationErr ?? "Enter how long it should last." });
     if (tokens !== null && validTokens === null) {
       setMore(true);
       return setProblem({ field: "tokens", text: "Enter a whole number of tokens up to 10,000,000,000, or leave it blank." });
@@ -158,7 +167,7 @@ export function ShareSheet({
     clear();
     setBusy(true);
     try {
-      // A code for a tool that doesn't start would only fail later, on the friend's side.
+      // A share of a tool that doesn't start would only fail later, on the friend's side.
       for (const tool of picked) {
         if (!setup.state(tool).ready && !(await setup.prepare(tool.id))) {
           setProblem({ field: "tools", text: `${tool.displayName} isn't ready yet — see the note above.` });
@@ -166,13 +175,9 @@ export function ShareSheet({
           return;
         }
       }
-      const code = await onCreate({
-        borrowerName: name.trim(),
-        localProviderIds: picked.map((p) => p.id),
-        ...policy,
-        lenderMinRemainingPct: floor || null,
-        ends,
-      });
+      const limits = { localProviderIds: picked.map((p) => p.id), ...policy, lenderMinRemainingPct: floor || null, ends };
+      const code = await onSend(limits, name.trim());
+      if (code === null) return;
       // Kept as picked, so the message still matches the code if a tool changes state meanwhile.
       setChosen(picked.map((p) => p.id));
       setMade({ code, name: name.trim() });
@@ -193,7 +198,7 @@ export function ShareSheet({
   const message = made && `Hey ${made.name}, you can use my ${toolNames}: ${summary}. Paste this into TokenShare:\n\n${made.code}`;
 
   return (
-    <Sheet title="Share with a friend" split locked={busy || preparing} onClose={onClose}>
+    <Sheet title={title} split locked={busy || preparing} onClose={onClose}>
       <div className="card preview" style={color} aria-hidden="true">
         <span className="card-top">
           <span className="truncate">{(made?.name ?? name.trim()) || "Your friend"}</span>
@@ -249,25 +254,30 @@ export function ShareSheet({
         </div>
       ) : (
         <form className="share-form" onSubmit={(event) => void submit(event)} noValidate>
-          <h2>Share with a friend</h2>
-          <label className="label" htmlFor="friend-name">
-            Who is it for?
-          </label>
-          <input
-            id="friend-name"
-            className="field"
-            placeholder="Friend's name"
-            maxLength={40}
-            autoComplete="off"
-            spellCheck={false}
-            data-first
-            aria-invalid={problem?.field === "name"}
-            value={name}
-            onChange={(event) => {
-              setName(event.target.value);
-              clear();
-            }}
-          />
+          <h2>{title}</h2>
+          {!to && <p>For someone you don't want to invite. Whoever has the code can use it.</p>}
+          {!to && (
+            <>
+              <label className="label" htmlFor="friend-name">
+                Who is it for?
+              </label>
+              <input
+                id="friend-name"
+                className="field"
+                placeholder="Friend's name"
+                maxLength={40}
+                autoComplete="off"
+                spellCheck={false}
+                data-first
+                aria-invalid={problem?.field === "name"}
+                value={name}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  clear();
+                }}
+              />
+            </>
+          )}
 
           <span className="label">What can they use?</span>
           <div className="toggles" role="group" aria-label="What can they use?">
@@ -278,7 +288,7 @@ export function ShareSheet({
               </button>
             ))}
           </div>
-          {providers.length > 1 && <p className="muted mt-2 text-[13px]">One code works for everything you pick.</p>}
+          {!to && providers.length > 1 && <p className="muted mt-2 text-[13px]">One code works for everything you pick.</p>}
           {picked.map((p) => {
             const at = setup.state(p);
             if (at.fix) {
@@ -422,9 +432,9 @@ export function ShareSheet({
             </>
           )}
 
-          <span className="label">How long does the code work?</span>
+          <span className="label">{howLong}</span>
           <LastsPicker
-            label="How long does the code work?"
+            label={howLong}
             value={lasts}
             resets={resets}
             invalid={problem?.field === "lasts"}
@@ -433,6 +443,9 @@ export function ShareSheet({
               clear();
             }}
           />
+          {to && ends?.kind === "after" && (
+            <p className="muted mt-2 text-[13px]">{to.everyone ? "Starts when the first of them accepts." : "Starts when they accept."}</p>
+          )}
           {ends?.kind === "reset" && picked.length > 1 && <p className="muted mt-2 text-[13px]">Each tool stops at its own reset.</p>}
 
           <button type="button" className="more" aria-expanded={more} onClick={() => setMore(!more)}>
@@ -492,7 +505,7 @@ export function ShareSheet({
               Cancel
             </button>
             <button type="submit" className="btn solid" disabled={busy || preparing}>
-              {preparing ? "Getting it ready" : busy ? "Creating code" : downloads ? "Download and create code" : "Create code"}
+              {submitText}
             </button>
           </div>
         </form>

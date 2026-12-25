@@ -75,7 +75,7 @@ On macOS: `~/.tokenshare/bin/tokenshare doctor --json`.
 | `tokenshare setup --goal <goal> [--json]` | Tests the user's tools and corrects T3 Code | Test results, and TokenShare's own entries in T3 Code |
 | `tokenshare setup --goal share --install-claude-addon` | Also downloads the Claude Code add-on | `~/.tokenshare/tools/claude/<version>` |
 | `tokenshare setup --goal share --keep-running on --start-with-computer on` | Also sets how it runs in the background (needs TokenShare open) | TokenShare's settings and the startup entry |
-| `tokenshare repair-t3 [--grant <id>] [--json]` | Adds or corrects borrowed tools and squad pools in T3 Code | TokenShare's own entries, after a backup |
+| `tokenshare repair-t3 [--grant <id>] [--json]` | Adds or corrects borrowed tools in T3 Code | TokenShare's own entries, after a backup |
 | `tokenshare guide` | Prints this guidance from inside the app | Nothing |
 | `tokenshare --help` / `--version` | Print help or version | Nothing |
 
@@ -104,7 +104,7 @@ T3 Code ── starts ──> tokenshare-connector ── 127.0.0.1:4242 ──>
                                          friend's tool (ACP) <── starts ── friend's TokenShare app
 ```
 
-- **In T3 Code**, a borrowed tool is an entry under `providerInstances` in `settings.json`, with the driver `acpRegistry`. Its command is the full path of `~/.tokenshare/bin/tokenshare-connector` (`.cmd` on Windows) with `--grant <id>`, plus `--daemon-url http://127.0.0.1:<port>` when TokenShare isn't on port 4242. Squad pools use the same connector with their own `ts-...` pool id. T3 Code picks up changes without a restart. What's left on borrowed plans comes from an `http` entry under `usageLimitSources`, pointing at `http://127.0.0.1:<port>/quotas`.
+- **In T3 Code**, a borrowed tool is an entry under `providerInstances` in `settings.json`, with the driver `acpRegistry`. Its command is the full path of `~/.tokenshare/bin/tokenshare-connector` (`.cmd` on Windows) with `--grant <id>`, plus `--daemon-url http://127.0.0.1:<port>` when TokenShare isn't on port 4242. A tool shared by someone in a squad uses one `ts-from-...` id per person and tool. T3 Code picks up changes without a restart. What's left on borrowed plans comes from an `http` entry under `usageLimitSources`, pointing at `http://127.0.0.1:<port>/quotas`.
 - **The connector** is a launcher script the app writes. It runs the installed app binary with `ELECTRON_RUN_AS_NODE=1` on the app's own `dist-app/shim.cjs`, reads `local.key`, opens a WebSocket to the local daemon, and carries ACP JSON-RPC and git sync between T3 Code and the running app. The app must be installed and open.
 - **The settings file** is `~/.t3/userdata/settings.json`, or under `$T3CODE_HOME` if that is set. `repair-t3` keeps the first pre-TokenShare backup next to it as `settings.json.tokenshare.bak` and only edits entries whose ids start with `ts-`.
 - **The app has to be open on both computers.** Its local port `4242` also has to be free. If another program holds it, TokenShare keeps trying every five seconds and takes it once it's free; the board and `doctor` say when it can't. Change `daemonPort` in `state.json` (with the app closed), reopen, then run `repair-t3` to move it.
@@ -117,8 +117,8 @@ TokenShare's own files are in `~/.tokenshare` (or the `TOKENSHARE_HOME` folder):
 | File | What it is |
 | --- | --- |
 | `logs/tokenshare.log` | What the app did and what failed. Codes and API keys are redacted. |
-| `state.json` | Saved codes, squads, settings and ledger, schema 2. **It contains secrets.** The app overwrites it while open, so never edit it then. |
-| `state.v030.json` | Untouched copy of the pre-0.4.0 `state.json`, made on first upgrade. Keep it. |
+| `state.json` | Saved codes, squads, settings and ledger, schema 3. **It contains secrets.** The app overwrites it while open, so never edit it then. |
+| `state.v030.json`, `state.v041.json` | Untouched copies of `state.json` from before 0.4.0 and 0.5.0, made on first upgrade. Keep them. |
 | `state.unreadable-<timestamp>.json` | A saved state that couldn't be parsed, kept aside instead of being wiped. |
 | `identity.key` | This computer's network identity. Codes already sent stop working if it is lost. Never delete, print or copy it. |
 | `local.key` | Lets the connector and command talk to the running app (`x-tokenshare-key` header). Don't print it. |
@@ -146,4 +146,4 @@ On Windows the app/folder lock is a named pipe; on macOS it is `app.sock` in the
 - **To share:** `doctor --test --goal share` passes, with at least one tool that opened a session.
 - **After upgrading from 0.3.0:** both computers are on 0.4.0 and the user has replaced old codes with new ones.
 
-Then tell the user what you changed and what is left for them. That is usually entering a friend's code, replacing old codes after an upgrade, or pressing **Share with a friend**.
+Then tell the user what you changed and what is left for them. That is usually entering a friend's invite or code, replacing old codes after an upgrade, or pressing **Invite a friend**.

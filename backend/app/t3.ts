@@ -1,12 +1,24 @@
-// Keeping TokenShare's entries in T3 Code's settings.json in step with squads and borrowed tools.
+// Keeping TokenShare's entries in T3 Code's settings.json in step with what friends share.
 import { existsSync } from "node:fs";
-import { offeredTools, poolId } from "../domain/squad";
-import { isT3SetUp, repairT3, removeT3AcpProvider } from "../t3/config";
-import type { Squad } from "../types";
+import { directEntries, entryNames, hasEnded } from "../domain/direct";
+import { poolId } from "../domain/squad";
 import {
+  isT3SetUp,
+  removeT3AcpProvider,
+  repairT3,
+  upsertT3AcpProvider,
+  upsertT3UsageSource,
+} from "../t3/config";
+import type { BorrowedGrant, Squad } from "../types";
+import type { Store } from "../store";
+import { errorText, serial } from "../util";
+import {
+  clock,
   daemonPort,
+  quotasUrl,
   shimPathFor,
   t3SettingsPathFor,
+  warnOnce,
   type AppContext,
 } from "./context";
 
@@ -31,21 +43,9 @@ export function shimExists(path: string | null): path is string {
   }
 }
 
-function liveBorrowed(context: AppContext, now: number): boolean {
-  return context.store.state.borrowedGrants.some((borrowed) => {
-    if (borrowed.quota.revoked) return false;
-    const ends = borrowed.quota.expiresAt ?? borrowed.ticket.policy.expiresAt;
-    return ends === null || Date.parse(ends) > now;
-  });
-}
-
-/** Whether T3 Code should still have TokenShare's usage source and any pool providers. */
+/** Whether T3 Code should still have TokenShare's usage source. */
 export function hasT3Entries(context: AppContext, now: number): boolean {
-  if (liveBorrowed(context, now)) return true;
-  const me = context.network.id;
-  return context.store.state.squads.some(
-    (squad) => squad.t3Tools.length > 0 || offeredTools(squad, me, now).length > 0,
-  );
+  return context.store.state.borrowedGrants.some((borrowed) => !hasEnded(borrowed, now));
 }
 
 /** Removes the usage source once there is nothing left to show there. */
@@ -61,15 +61,75 @@ export async function cleanupUsageSourceIfIdle(context: AppContext, now: number)
   }
 }
 
-/** Takes a squad's pools out of T3 Code, logging each failure without stopping the rest. */
-export async function removeSquadProviders(context: AppContext, squad: Squad): Promise<void> {
+/** One at a time: two runs would rewrite T3 Code's settings over each other. */
+const queues = new WeakMap<Store, ReturnType<typeof serial>>();
+
+/**
+ * Gives each person's shared tool one entry in T3 Code while any of their shares of it works, and
+ * takes it out after that. Also takes out squad pools from before 0.5.0. `gone` are squads that
+ * were just left, whose pools this computer would otherwise forget about.
+ */
+export function connectDirectT3(context: AppContext, gone: readonly Squad[] = []): Promise<void> {
+  let queue = queues.get(context.store);
+  if (!queue) queues.set(context.store, (queue = serial()));
+  return queue(() => connectNow(context, gone));
+}
+
+async function connectNow(context: AppContext, gone: readonly Squad[]): Promise<void> {
+  const { store, log } = context;
+  const { state } = store;
+  const now = clock(context);
+  const entries = directEntries(state, now);
+  const names = entryNames(state, entries);
+  const before = JSON.stringify([state.borrowedGrants, state.t3Direct, state.squads]);
+  for (const [id, shares] of entries) {
+    for (const { ticket, quota } of shares) ticket.displayName = quota.displayName = names.get(id)!;
+  }
+  const allowed = (shares: BorrowedGrant[]) =>
+    shares.some(({ direct }) => !state.squads.find((squad) => squad.id === direct!.squadId)?.t3OptOut);
+  const pools = [...state.squads, ...gone].flatMap((squad) => squad.t3Tools.map((tool) => ({ squad, tool })));
+  const extra = Object.keys(state.t3Direct).filter((id) => !entries.has(id));
+  const wanted = [...entries].filter(([id, shares]) => allowed(shares) && state.t3Direct[id] !== names.get(id));
   const target = t3Target(context);
-  if (!target) return;
-  for (const tool of squad.t3Tools) {
-    try {
-      await removeT3AcpProvider(target.settingsPath, poolId(squad, tool));
-    } catch (error) {
-      context.log.warn(`Couldn't take ${tool} (${squad.name}) out of T3 Code`, error);
+  if (target && (pools.length > 0 || extra.length > 0 || wanted.length > 0)) {
+    const ready = await isT3SetUp(target.settingsPath).catch(() => false);
+    if (ready) {
+      const failed = (what: string, error: unknown) => warnOnce(context, `${what}:${errorText(error)}`, what, error);
+      for (const { squad, tool } of pools) {
+        try {
+          await removeT3AcpProvider(target.settingsPath, poolId(squad, tool));
+          squad.t3Tools = squad.t3Tools.filter((one) => one !== tool);
+        } catch (error) {
+          failed(`Couldn't take ${tool} (${squad.name}) out of T3 Code`, error);
+        }
+      }
+      for (const id of extra) {
+        try {
+          await removeT3AcpProvider(target.settingsPath, id);
+          delete state.t3Direct[id];
+        } catch (error) {
+          failed(`Couldn't take ${state.t3Direct[id]} out of T3 Code`, error);
+        }
+      }
+      if (wanted.length > 0 && !shimExists(target.shimPath)) {
+        failed("TokenShare's connector is missing, so tools can't be added to T3 Code", new Error(String(target.shimPath)));
+      } else {
+        for (const [id] of wanted) {
+          const name = names.get(id)!;
+          try {
+            await upsertT3AcpProvider(target.settingsPath, id, name, target.shimPath!, id, daemonPort(context));
+            state.t3Direct[id] = name;
+            await upsertT3UsageSource(target.settingsPath, quotasUrl(context));
+          } catch (error) {
+            failed(`Couldn't finish adding ${name} to T3 Code`, error);
+          }
+        }
+      }
     }
   }
+  for (const borrowed of state.borrowedGrants) {
+    if (borrowed.direct) borrowed.t3Configured = Object.hasOwn(state.t3Direct, borrowed.ticket.providerInstanceId);
+  }
+  if (JSON.stringify([state.borrowedGrants, state.t3Direct, state.squads]) === before) return;
+  await store.save().catch((error) => log.warn("Couldn't save what is in T3 Code", error));
 }

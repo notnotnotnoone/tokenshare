@@ -1,5 +1,5 @@
 // Parts of what the `tokenshare` command asks for that don't need the network or the tools.
-import { offeredTools, poolId } from "../domain/squad";
+import { directEntries, entryNames, hasEnded } from "../domain/direct";
 import type { Host } from "../host";
 import type { Network } from "../net/channel";
 import { PEER_TIMEOUT_MS, pingQuota } from "../peer/client";
@@ -19,27 +19,28 @@ import type { BorrowedQuota, GrantTicket, PersistedState, ToolCheck } from "../t
 import { errorText, sanitizeT3Id } from "../util";
 
 /** Everything this computer borrows that belongs in T3 Code. */
-export function t3Entries(state: PersistedState, me: string, now: number): T3Entry[] {
+export function t3Entries(state: PersistedState, now: number): T3Entry[] {
   const friends = state.borrowedGrants
-    .filter(({ quota, ticket }) => {
-      const ends = quota.expiresAt ?? ticket.policy.expiresAt;
-      return !quota.revoked && (ends === null || Date.parse(ends) > now);
-    })
+    .filter((borrowed) => !borrowed.direct && !hasEnded(borrowed, now))
     .map(({ ticket }) => ({
       providerId: ticket.providerInstanceId,
       displayName: ticket.displayName,
       grantId: ticket.grantId,
     }));
-  const pools = state.squads.flatMap((squad) => {
-    // Including pools T3 Code couldn't be given yet, so that they can still be repaired.
-    const tools = new Map<string, string>();
-    for (const tool of [...squad.t3Tools, ...offeredTools(squad, me, now)]) {
-      const id = poolId(squad, tool);
-      if (!tools.has(id)) tools.set(id, tool);
-    }
-    return [...tools].map(([id, tool]) => ({ providerId: id, displayName: `${tool} (${squad.name})`, grantId: id }));
-  });
-  return [...friends, ...pools];
+  const names = entryNames(state, directEntries(state, now));
+  const people = [...names].map(([id, displayName]) => ({ providerId: id, displayName, grantId: id }));
+  return [...friends, ...people];
+}
+
+/** Remembers which entries T3 Code has now, after they were put there. */
+export function noteInT3(state: PersistedState, entries: readonly T3Entry[]): void {
+  const here = new Map(entries.map((entry) => [entry.providerId, entry]));
+  for (const borrowed of state.borrowedGrants) {
+    const entry = here.get(borrowed.ticket.providerInstanceId);
+    if (!entry) continue;
+    borrowed.t3Configured = true;
+    if (borrowed.direct) state.t3Direct[entry.providerId] = entry.displayName;
+  }
 }
 
 export async function setBackground(
@@ -110,43 +111,18 @@ export interface RepairOptions {
   settingsPath: string;
   shimPath: string;
   port: number;
-  me: string;
   now: number;
-  /** Only this borrowed tool or squad pool. */
+  /** Only this code's tool, or this entry for someone in a squad. */
   grant?: string | null;
-}
-
-async function markConfigured(
-  store: Store,
-  me: string,
-  now: number,
-  only?: ReadonlySet<string>,
-): Promise<void> {
-  await store.update((state) => {
-    const entries = t3Entries(state, me, now);
-    const wanted = (id: string) => !only || only.has(id) || only.has(sanitizeT3Id(id));
-    for (const borrowed of state.borrowedGrants) {
-      const id = borrowed.ticket.providerInstanceId;
-      if (entries.some((entry) => entry.grantId === borrowed.ticket.grantId) && wanted(id)) {
-        borrowed.t3Configured = true;
-      }
-    }
-    for (const squad of state.squads) {
-      for (const tool of offeredTools(squad, me, now)) {
-        const id = poolId(squad, tool);
-        if (wanted(id) && !squad.t3Tools.includes(tool)) squad.t3Tools.push(tool);
-      }
-    }
-  });
 }
 
 /** Adds or corrects TokenShare's entries in T3 Code. All of them when `grant` is absent. */
 export async function repairT3(store: Store, options: RepairOptions): Promise<string[]> {
   const { state } = store;
-  const entries = t3Entries(state, options.me, options.now);
+  const entries = t3Entries(state, options.now);
   if (!options.grant) {
     const changed = await repairT3Config(options.settingsPath, entries, options.shimPath, options.port);
-    await markConfigured(store, options.me, options.now);
+    await store.update((saved) => noteInT3(saved, entries));
     return changed;
   }
   const one = entries.find((entry) => entry.grantId === options.grant);
@@ -167,7 +143,7 @@ export async function repairT3(store: Store, options: RepairOptions): Promise<st
   if (usageNeeded) {
     await upsertT3UsageSource(options.settingsPath, `http://127.0.0.1:${options.port}/quotas`);
   }
-  await markConfigured(store, options.me, options.now, new Set([one.providerId]));
+  await store.update((saved) => noteInT3(saved, [one]));
   const changed: string[] = [];
   if (providerNeeded) changed.push(sanitizeT3Id(one.providerId));
   if (usageNeeded) changed.push("usageLimitSources");

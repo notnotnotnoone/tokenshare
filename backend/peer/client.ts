@@ -2,7 +2,7 @@
 import { isIP } from "node:net";
 import type { z } from "zod";
 import { receiveAs, type Channel, type Network, type PeerAddr } from "../net/channel";
-import type { BorrowedQuota, GrantTicket, MemberRecord, Squad, UsageRecord } from "../types";
+import type { BorrowedQuota, GrantTicket, MemberRecord, Offer, Squad, UsageRecord } from "../types";
 import { withTimeout } from "../util";
 import {
   ALPN_CONTROL,
@@ -114,6 +114,23 @@ export async function gossipSync(
 ): Promise<UsageRecord[]> {
   const request = { type: "gossipSync", auth, records: records.slice(0, MAX_RECORDS) } as const;
   return (await ask(network, addr, request, "gossipAck", timeoutMs)).records;
+}
+
+/** Sends shares to someone in a group and returns what they have said to them so far. */
+export async function offerShare(
+  network: Network,
+  addr: PeerAddr,
+  squad: Squad,
+  offer: Pick<Offer, "id" | "startSecs" | "items">,
+): Promise<"asked" | "accepted" | "declined"> {
+  const { id: offerId, startSecs, items } = offer;
+  const request = { type: "offerShare", squadId: squad.id, secret: squad.secret, offerId, startSecs, items } as const;
+  return (await ask(network, addr, request, "offerAnswer", PEER_TIMEOUT_MS)).answer;
+}
+
+/** Tells the person who offered shares yes or no. */
+export async function answerShare(network: Network, addr: PeerAddr, offerId: string, accept: boolean): Promise<void> {
+  await ask(network, addr, { type: "answerShare", offerId, accept }, "offerAnswer", PEER_TIMEOUT_MS);
 }
 
 /**

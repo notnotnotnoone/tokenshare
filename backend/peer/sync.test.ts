@@ -171,10 +171,10 @@ describe("squads", () => {
     expect(cy.store.reached.get(bo.network.id)).toBe(true);
   });
 
-  it("carries what was lent from the pool, and nothing about outside friends", async () => {
+  it("carries what was lent in the squad, and nothing about outside friends", async () => {
     const { ana, bo, cy, squad } = await crew();
     const outsider = await computers.computer("Zed");
-    const pooled = record(ana, cy, lend(ana, { maxCostUsd: 5 }, squad.id).id);
+    const pooled = record(ana, cy, lend(ana, { maxCostUsd: 5 }, { squad, peers: [cy] }).id);
     const private_ = record(ana, outsider, lend(ana).id);
 
     await syncSquad(bo, squad.id);
@@ -193,9 +193,9 @@ describe("squads", () => {
 
   it("asks T3 Code to be updated, and carries on when that fails", async () => {
     const { bo } = await crew();
-    bo.connectPools = vi.fn().mockRejectedValue(new Error("settings are locked"));
-    await expect(syncSquads(bo)).resolves.toBeUndefined();
-    expect(bo.connectPools).toHaveBeenCalled();
+    bo.connectT3 = vi.fn().mockRejectedValue(new Error("settings are locked"));
+    await expect(syncAll(bo)).resolves.toBeUndefined();
+    expect(bo.connectT3).toHaveBeenCalled();
   });
 
   it("drops someone whose own computer says they left, in that squad only (HIGH-05, MED-06)", async () => {
@@ -278,28 +278,6 @@ describe("own records", () => {
       relayUrl: "https://relay.example/",
       directAddrs: ["10.0.0.2:5000"],
     });
-  });
-
-  it("says a paused share is paused, and who is on it", async () => {
-    const ana = await computers.computer("Ana");
-    const bo = await computers.computer("Bo");
-    const squad = found(ana);
-    const grant = lend(ana, { maxCostUsd: 5 }, squad.id);
-    ana.store.activeSessions.push({
-      sessionId: "s1",
-      grantId: grant.id,
-      borrowerName: "Bo",
-      borrowerPeerId: bo.network.id,
-      providerLabel: "Claude Code",
-      startedAt: nowIso(NOW),
-    });
-    ana.store.state.lendingEnabled = false;
-
-    refreshOwn(ana, NOW);
-
-    const [share] = memberOf(squad, ana.network.id)!.shares;
-    expect(share).toMatchObject({ grantId: grant.id, stopped: "paused", tool: "Claude Code" });
-    expect(share.users.map((user) => user.name)).toEqual(["Bo"]);
   });
 });
 

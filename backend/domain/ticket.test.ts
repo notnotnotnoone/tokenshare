@@ -201,9 +201,7 @@ describe("SQ- invites", () => {
     expect(() => decodeSquadInvite(rawCode(SQUAD_PREFIX, { ...invite, squadId: "not-a-squad" }))).toThrow(
       "ticket is missing required fields",
     );
-    expect(() => decodeSquadInvite(rawCode(SQUAD_PREFIX, { ...invite, name: "\u0001 " }))).toThrow(
-      "ticket is missing required fields",
-    );
+    expect(decodeSquadInvite(rawCode(SQUAD_PREFIX, { ...invite, name: "\u0001 " })).name).toBe("");
     expect(() => decodeSquadInvite(`TS-${"a".repeat(20)}`)).toThrow("ticket must start with 'SQ-'");
     expect(() => decodeSquadInvite("SQ-abc")).toThrow("invalid ticket JSON");
   });

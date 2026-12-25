@@ -38,7 +38,7 @@ export function LiveTile({
     let note = "This lights up when a friend starts a prompt.";
     if (!lending) {
       title = "Sharing is paused";
-      note = "Friends keep their codes. They can start again when you resume.";
+      note = "Friends keep what you gave them. They can start again when you resume.";
     } else if (atFloor) {
       title = "Friends are stopped to save your plan";
       note = "You're down to the amount you kept back. They can start again when your limit resets.";
@@ -111,7 +111,7 @@ export function LiveTile({
       </div>
       <p style={{ fontWeight: 500 }}>
         {unit} {caption}
-        {friend.squad && `, through ${friend.squad}`}
+        {friend.everyone && `, shared with everyone`}
       </p>
       {sizes.length ? (
         <div className="turns" role="img" aria-label={`Size of the last ${sizes.length} turns since you opened TokenShare`}>
@@ -130,7 +130,7 @@ export function LiveTile({
           <i style={{ width: `${gone * 100}%` }} />
         </div>
       </div>
-      {friend.squad && <p className="mt-1.5 text-[12px]">Everyone in {friend.squad}, this window</p>}
+      {friend.everyone && <p className="mt-1.5 text-[12px]">Everyone together, this window</p>}
       <div className="stats">
         <span>
           Turns<b>{friend.turns.toLocaleString("en-US")}</b>

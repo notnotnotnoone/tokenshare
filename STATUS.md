@@ -3,6 +3,12 @@
 Branch `rewrite/typescript`, from `master` (= v0.3.0). `master` is left alone. The published copy of
 this branch is `release/v0.4.1`: the same commits without the internal audit notes.
 
+## Next release (0.5.0, on `feat/direct-squad-shares`)
+
+Squads become the people you share with, instead of a pool: `docs/squads-redesign.md`. Built and
+tested on Windows with sample data and two local copies. Not tried between two real computers or in
+a real T3 Code. The version number isn't bumped yet, and everyone in a squad has to update together.
+
 ## Next
 
 1. Try 0.4.1 between two real computers, ideally one Windows and one Mac.
@@ -32,7 +38,7 @@ v0.4.1 is the latest release on GitHub. v0.3.0 has no auto-updater, so nothing i
 
 ## Checked on Windows
 
-Typecheck, unit tests, two-copy end-to-end tests (friend codes, limits, sync, restart, squad pool),
+Typecheck, unit tests, two-copy end-to-end tests (friend codes, limits, sync, restart, squad shares),
 the packaged app twice side by side (share, redeem, T3 setup, connector prompt, squad, reopen,
 revoke), sessions opening in real Claude Code and OpenCode, and a copy of a real v0.3.0 state
 loading unchanged.

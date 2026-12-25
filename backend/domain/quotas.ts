@@ -1,4 +1,4 @@
-// T3 Code's HTTP quota source payload (`version: 1`), built from borrowed grants and squad pools.
+// T3 Code's HTTP quota source payload (`version: 1`), built from borrowed grants.
 import { sanitizeT3Id } from "../util";
 import type { BorrowedQuota } from "../types";
 
@@ -22,20 +22,6 @@ export interface T3QuotaAccount {
 export interface T3QuotasPayload {
   version: number;
   accounts: T3QuotaAccount[];
-}
-
-/** One squad pool, shown to T3 Code as a single account. */
-export interface PoolAccount {
-  id: string;
-  label: string;
-  usedPercent: number;
-  anyoneOnline: boolean;
-  /** Whose share the next session runs on. */
-  next: string | null;
-  /** True when every online share in the pool is paused. */
-  paused?: boolean;
-  /** True when online members are present but nobody is sharing this pool. */
-  empty?: boolean;
 }
 
 function clampPercent(value: number): number {
@@ -70,12 +56,17 @@ function grantWindow(
 
 export function buildT3QuotasPayload(
   grants: readonly BorrowedQuota[],
-  pools: readonly PoolAccount[],
   now = Date.now(),
 ): T3QuotasPayload {
-  const accounts: T3QuotaAccount[] = [];
+  const accounts = new Map<string, T3QuotaAccount>();
 
-  for (const grant of grants) {
+  const works = (g: BorrowedQuota) =>
+    g.online && !g.revoked && !g.paused && g.usedPercent < 100 && !(g.expiresAt && Date.parse(g.expiresAt) <= now);
+  // One person's tool can have several shares behind it. Finished ones would make it look used up.
+  const shown = grants.filter(
+    (g) => works(g) || !grants.some((other) => other.providerInstanceId === g.providerInstanceId && works(other)),
+  );
+  for (const grant of shown) {
     const expiresAt = grant.expiresAt == null ? null : Date.parse(grant.expiresAt);
     const expired = expiresAt !== null && Number.isFinite(expiresAt) && expiresAt <= now;
     const paused = grant.paused === true;
@@ -121,41 +112,20 @@ export function buildT3QuotasPayload(
       }
     }
 
-    accounts.push({
-      id: sanitizeT3Id(grant.grantId),
-      label: grant.displayName,
-      providerInstanceId: sanitizeT3Id(grant.providerInstanceId),
-      windows,
-    });
-  }
-
-  for (const pool of pools) {
-    let label: string;
-    if (pool.next) {
-      label = `Squad pool, now on ${pool.next}'s`;
-    } else if (pool.paused) {
-      label = "Squad pool, paused";
-    } else if (pool.empty) {
-      label = "No shares in pool";
-    } else if (pool.anyoneOnline) {
-      label = "Squad pool, used up";
+    // Several shares of one person's tool are one entry in T3 Code, with a line for each.
+    const providerInstanceId = sanitizeT3Id(grant.providerInstanceId);
+    const known = accounts.get(providerInstanceId);
+    if (!known) {
+      accounts.set(providerInstanceId, {
+        id: sanitizeT3Id(grant.grantId),
+        label: grant.displayName,
+        providerInstanceId,
+        windows,
+      });
     } else {
-      label = "Nobody online";
+      known.windows.push(...windows.map((window) => ({ ...window, id: `${window.id}-${sanitizeT3Id(grant.grantId)}` })));
     }
-    accounts.push({
-      id: sanitizeT3Id(pool.id),
-      label: pool.label,
-      providerInstanceId: sanitizeT3Id(pool.id),
-      windows: [
-        {
-          id: "pool",
-          kind: "other",
-          label,
-          usedPercent: round1(pool.usedPercent),
-        },
-      ],
-    });
   }
 
-  return { version: 1, accounts };
+  return { version: 1, accounts: [...accounts.values()] };
 }

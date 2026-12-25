@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { buildT3QuotasPayload } from "./quotas";
-import type { PoolAccount } from "./quotas";
 import type { BorrowedQuota } from "../types";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
@@ -24,20 +23,9 @@ function borrowed(overrides: Partial<BorrowedQuota> = {}): BorrowedQuota {
   };
 }
 
-function pool(overrides: Partial<PoolAccount> = {}): PoolAccount {
-  return {
-    id: "squad-abc123-claude-code",
-    label: "Claude Code (Night Owls)",
-    usedPercent: 42.46,
-    anyoneOnline: true,
-    next: null,
-    ...overrides,
-  };
-}
-
 describe("buildT3QuotasPayload", () => {
   it("builds a valid T3 v1 quotas payload", () => {
-    const payload = buildT3QuotasPayload([borrowed()], [], NOW);
+    const payload = buildT3QuotasPayload([borrowed()], NOW);
     expect(payload.version).toBe(1);
     expect(payload.accounts).toHaveLength(1);
     const account = payload.accounts[0];
@@ -63,7 +51,6 @@ describe("buildT3QuotasPayload", () => {
   it("keeps the exact JSON field names T3 Code reads", () => {
     const payload = buildT3QuotasPayload(
       [borrowed({ resetsAt: "2026-12-25T13:00:00Z", planShare: null, policyMode: "perFriendBudget" })],
-      [pool({ next: "Bo" })],
       NOW,
     );
     expect(JSON.parse(JSON.stringify(payload))).toEqual({
@@ -83,19 +70,6 @@ describe("buildT3QuotasPayload", () => {
             },
           ],
         },
-        {
-          id: "squad-abc123-claude-code",
-          label: "Claude Code (Night Owls)",
-          providerInstanceId: "squad-abc123-claude-code",
-          windows: [
-            {
-              id: "pool",
-              kind: "other",
-              label: "Squad pool, now on Bo's",
-              usedPercent: 42.5,
-            },
-          ],
-        },
       ],
     });
   });
@@ -110,9 +84,8 @@ describe("buildT3QuotasPayload", () => {
           resetsAt: "2026-12-25T13:00:00Z",
           policyMode: "combined",
         }),
-        borrowed({ grantId: "grant-2", online: true, paused: true }),
+        borrowed({ grantId: "grant-2", providerInstanceId: "ts-grant-2", online: true, paused: true }),
       ],
-      [],
       NOW,
     );
     for (const account of payload.accounts) {
@@ -126,11 +99,10 @@ describe("buildT3QuotasPayload", () => {
   it("shows revoked, expired and offline grants distinctly at 100%", () => {
     const payload = buildT3QuotasPayload(
       [
-        borrowed({ grantId: "grant-revoked", revoked: true, resetsAt: "2026-12-25T13:00:00Z" }),
-        borrowed({ grantId: "grant-expired", expiresAt: "2026-12-25T12:00:00Z" }),
-        borrowed({ grantId: "grant-offline", online: false, paused: false }),
+        borrowed({ grantId: "grant-revoked", providerInstanceId: "ts-grant-revoked", revoked: true, resetsAt: "2026-12-25T13:00:00Z" }),
+        borrowed({ grantId: "grant-expired", providerInstanceId: "ts-grant-expired", expiresAt: "2026-12-25T12:00:00Z" }),
+        borrowed({ grantId: "grant-offline", providerInstanceId: "ts-grant-offline", online: false, paused: false }),
       ],
-      [],
       NOW,
     );
     expect(payload.accounts.map((a) => a.windows[0].label)).toEqual([
@@ -149,23 +121,22 @@ describe("buildT3QuotasPayload", () => {
     const payload = buildT3QuotasPayload(
       [
         borrowed({
-          grantId: "grant-past",
+          grantId: "grant-past", providerInstanceId: "ts-grant-past",
           resetsAt: "2026-12-25T11:00:00Z",
           planShare: { window: "session", percent: 33.333333333333336 },
         }),
         borrowed({
-          grantId: "grant-equal",
+          grantId: "grant-equal", providerInstanceId: "ts-grant-equal",
           resetsAt: "2026-12-25T12:00:00Z",
           planShare: { window: "session", percent: 33.333333333333336 },
         }),
         borrowed({
-          grantId: "grant-future",
+          grantId: "grant-future", providerInstanceId: "ts-grant-future",
           expiresAt: "2026-12-25T12:00:01Z",
           resetsAt: "2026-12-25T12:00:01Z",
           planShare: { window: "session", percent: 12.5 },
         }),
       ],
-      [],
       NOW,
     );
     expect(payload.accounts[0].windows[0].label).toBe("Your 33.3% of their 5-hour limit");
@@ -179,54 +150,48 @@ describe("buildT3QuotasPayload", () => {
   it("clamps non-finite or out-of-range usage instead of emitting null", () => {
     const payload = buildT3QuotasPayload(
       [
-        borrowed({ grantId: "grant-nan", usedPercent: Number.NaN }),
-        borrowed({ grantId: "grant-inf", usedPercent: Number.POSITIVE_INFINITY }),
-        borrowed({ grantId: "grant-neg", usedPercent: -50 }),
+        borrowed({ grantId: "grant-nan", providerInstanceId: "ts-grant-nan", usedPercent: Number.NaN }),
+        borrowed({ grantId: "grant-inf", providerInstanceId: "ts-grant-inf", usedPercent: Number.POSITIVE_INFINITY }),
+        borrowed({ grantId: "grant-neg", providerInstanceId: "ts-grant-neg", usedPercent: -50 }),
         borrowed({
-          grantId: "grant-rem-nan",
+          grantId: "grant-rem-nan", providerInstanceId: "ts-grant-rem-nan",
           usedPercent: 50,
           lenderRemainingPct: Number.NaN,
           lenderFloorPct: 30,
           planShare: null,
         }),
       ],
-      [pool({ usedPercent: Number.NaN })],
       NOW,
     );
     expect(payload.accounts[0].windows[0].usedPercent).toBe(100);
     expect(payload.accounts[1].windows[0].usedPercent).toBe(100);
     expect(payload.accounts[2].windows[0].usedPercent).toBe(0);
     expect(payload.accounts[3].windows[1].usedPercent).toBe(100);
-    expect(payload.accounts[4].windows[0].usedPercent).toBe(100);
     expect(JSON.stringify(payload)).not.toContain("null");
   });
 });
 
-describe("squad pool accounts", () => {
-  it("labels paused, empty, used-up and offline pools distinctly", () => {
-    const payload = buildT3QuotasPayload(
-      [],
+describe("someone's shares", () => {
+  it("is one account per T3 Code entry, with a line for each share that works", () => {
+    const { accounts } = buildT3QuotasPayload(
       [
-        pool({ id: "p-next", next: "Cy" }),
-        pool({ id: "p-paused", paused: true }),
-        pool({ id: "p-empty", empty: true }),
-        pool({ id: "p-used", anyoneOnline: true }),
-        pool({ id: "p-offline", anyoneOnline: false }),
+        borrowed({ grantId: "g-1", policyMode: "perFriendBudget" }),
+        borrowed({ grantId: "g-2", policyMode: "perFriendBudget", planShare: { window: "session", percent: 10 } }),
+        borrowed({ grantId: "g-done", usedPercent: 100 }),
+        borrowed({ grantId: "g-gone", revoked: true }),
       ],
       NOW,
     );
-    expect(payload.accounts.map((a) => a.windows[0].label)).toEqual([
-      "Squad pool, now on Cy's",
-      "Squad pool, paused",
-      "No shares in pool",
-      "Squad pool, used up",
-      "Nobody online",
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0].windows.map((window) => window.label)).toEqual([
+      "Your 30% of their weekly limit",
+      "Your 10% of their 5-hour limit",
     ]);
-    for (const account of payload.accounts) {
-      expect(account.id).toBe(account.providerInstanceId);
-      expect(account.windows[0].id).toBe("pool");
-      expect(account.windows[0].kind).toBe("other");
-      expect("resetsAt" in account.windows[0]).toBe(false);
-    }
+    expect(new Set(accounts[0].windows.map((window) => window.id)).size).toBe(2);
+  });
+
+  it("still says why when none of them work", () => {
+    const { accounts } = buildT3QuotasPayload([borrowed({ online: false })], NOW);
+    expect(accounts[0].windows[0].label).toBe("Peer offline");
   });
 });
