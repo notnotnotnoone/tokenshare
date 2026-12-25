@@ -134,9 +134,9 @@ npm run quickstart          # picks quickstart.ps1 on Windows, quickstart.sh els
 | `crates/tokenshare-p2p` | Iroh node, lender sessions and worktree tool runner, quota reader, local HTTP/WebSocket daemon on `127.0.0.1:4242` |
 | `crates/tokenshare-shim` | Small CLI that T3 Code starts for a borrowed provider; bridges ACP over stdio to the local daemon |
 | `src-tauri` | Tauri v2 desktop app: tray, startup, commands, saved state in `~/.tokenshare/` |
-| `src` | React + TypeScript UI: the board, sheets, glass rendering |
+| `src` | React + TypeScript UI: the board and its sheets |
 | `docs/SPEC.md` | Design specification |
-| `DESIGN.md` | Colors, type, layout rules and the glass system |
+| `DESIGN.md` | Colors, type and layout rules |
 
 ## Status
 
@@ -144,7 +144,7 @@ TokenShare is **0.1.1** and early. What has been checked and what hasn't:
 
 - **Tested on Windows 11, x64.** The installer is built and tested there, including setup, tray and startup, creating and revoking a code, and reading live quota from T3 Code.
 - **macOS has not been tried by hand on a Mac.** A GitHub Actions job runs the tests and builds the `.dmg` for Apple Silicon and Intel.
-- **Linux builds from source but is untested by us.** On macOS and Linux, tiles should bend light; the rest of the glass falls back to frosted blur.
+- **Linux builds from source but is untested by us.**
 - **Sharing is covered by automated two-computer tests**, including a lender restart while a code is already in use. It has not yet been tried by hand between two separate computers, and redeeming a code into T3 Code on another person's machine has not been tested end to end.
 - **No sandbox**, no code signing, and no installer for Linux.
 
