@@ -287,8 +287,12 @@ class LenderSession {
     await this.#readBorrower();
   }
 
-  /** Revoking a code or taking a share back also stops a turn that is already running. */
+  /**
+   * Revoking a code or taking a share back also stops a turn that is already running. An idle
+   * connection stays up, so its next prompt is answered with the reason.
+   */
   #stopIfRevoked(): void {
+    if (this.#promptByThread.size === 0) return;
     if (!shareEnded(this.#store.state, this.#liveGrant(), this.#peerId, this.#me)) return;
     clearInterval(this.#revokeCheck);
     const message = "Your friend has stopped sharing this with you.";

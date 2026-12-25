@@ -704,6 +704,16 @@ process.stdin.on("end", () => process.exit(0));
     expect(first.grant.usage.turns).toBe(1);
   });
 
+  it("keeps an idle connection up after a revoke, and refuses its next prompt", async () => {
+    const w = await world();
+    const idle = await hanging(w, "sess-idle-revoke");
+    idle.grant.revoked = true;
+    await sleep(1_200);
+    expect(w.store.activeSessions).toHaveLength(1);
+    await idle.prompt(2);
+    expect(await refusal(idle.channel)).toBeTruthy();
+  });
+
   it("stops a running turn when the code is revoked", async () => {
     const w = await world();
     const running = await hanging(w, "sess-revoke");
