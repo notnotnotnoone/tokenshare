@@ -26,7 +26,8 @@ type Open = { sheet: "setup" | "share" | "settings" | "friends" | "squad" } | { 
 /** Whether pasted text holds a friend's or squad's code. The redeem sheet picks it out. */
 const holdsCode = (text: string) => /(?:TS|SQ)-[\w-]{8,}/.test(text);
 
-const SETUP_KEY = "tokenshare.setup-done";
+/** A new name shows setup once more to everyone, as 0.3.0 does for its new setup. */
+const SETUP_KEY = "tokenshare.setup-done.0.3";
 
 function setupWasDone() {
   try {
@@ -177,12 +178,14 @@ export default function App() {
     try {
       localStorage.setItem(SETUP_KEY, "1");
     } catch {
-      /* Setup shows again next time if nothing has been shared by then. */
+      /* Setup shows again next time. */
     }
     setSetupDone(true);
   }
 
-  const firstRun = !setupDone && !data.issuedGrants.length && !data.borrowedGrants.length && !data.squads.length;
+  // Sample data goes straight to the board it is there to show.
+  const empty = !data.issuedGrants.length && !data.borrowedGrants.length && !data.squads.length;
+  const firstRun = !setupDone && (inDesktopApp || empty);
   const squad = data.squads.find((s) => s.id === squadId) ?? data.squads[0];
   const shown = open?.sheet === "borrowed" ? borrowed.find((b) => b.id === open.id) : undefined;
   const portProblem = data.portProblem ? `${data.portProblem} Tools from friends won't work in T3 Code until it's free.` : null;
