@@ -70,21 +70,32 @@ const MINUTE_MS = 60_000;
 /** Liquid contributions whose ends are within this long of each other can become one share. */
 const SAME_END_MS = 10 * MINUTE_MS;
 
-// Squads whose pool the user chose not to add to T3 Code when they joined.
-const poolOptOut = new WeakMap<Store, Set<string>>();
-
 export function setSquadPoolsAllowed(store: Store, squadId: string, allowed: boolean): void {
-  let set = poolOptOut.get(store);
-  if (!allowed) {
-    if (!set) poolOptOut.set(store, (set = new Set()));
-    set.add(squadId);
-  } else {
-    set?.delete(squadId);
-  }
+  const squad = store.state.squads.find((candidate) => candidate.id === squadId);
+  if (!squad) return;
+  if (allowed) delete squad.t3OptOut;
+  else squad.t3OptOut = true;
+}
+
+const liveKey = (squadId: string, peerId: string, grantId: string) => JSON.stringify([squadId, peerId, grantId]);
+
+/** The squad with what live sessions have said since each member last signed their record. */
+export function liveSquad(store: Store, squad: Squad): Squad {
+  if (store.liveShares.size === 0) return squad;
+  const members = Object.fromEntries(
+    Object.entries(squad.members).map(([peer, member]) => {
+      const shares = member.shares.map((share) => {
+        const live = store.liveShares.get(liveKey(squad.id, peer, share.grantId));
+        return live && live.asOf === member.updatedAt ? live.share : share;
+      });
+      return [peer, { ...member, shares }];
+    }),
+  );
+  return { ...squad, members };
 }
 
 function poolsAllowed(store: Store, squadId: string): boolean {
-  return !poolOptOut.get(store)?.has(squadId);
+  return !store.state.squads.find((candidate) => candidate.id === squadId)?.t3OptOut;
 }
 
 /** What this computer's app actions use to talk to other computers. */
@@ -301,7 +312,6 @@ export async function joinSquad(
     const others = current ? presentMembers(current).filter(([peer]) => peer !== me) : [];
     if (current && inviter?.left === true && others.length === 0) {
       state.squads = state.squads.filter((squad) => squad.id !== invite.squadId);
-      poolOptOut.get(store)?.delete(invite.squadId);
       await store.save();
       throw new Error(
         "That squad's invite code is from someone who has left it. Ask a current member for a new one.",
@@ -325,7 +335,6 @@ export async function leaveSquad(context: AppContext, squadId: string): Promise<
   }
   markLeft(squad, me, now, network.sign);
   state.squads.splice(at, 1);
-  poolOptOut.get(store)?.delete(squadId);
   await store.save();
   await removeSquadProviders(context, squad);
   if (others.length > 0) {
@@ -382,10 +391,9 @@ export async function contributeToSquad(context: AppContext, input: ContributeIn
 
   const ownWindow = policy.planShare?.window ?? null;
   if (policy.planShare != null) {
-    // A plan share promised to another squad still uses the same plan limit.
     let given = 0;
     for (const grant of state.issuedGrants) {
-      if (!isLive(grant, now)) continue;
+      if (!isLive(grant, now) || grant.squadId !== input.squadId) continue;
       if (grant.localProviderId !== input.localProviderId) continue;
       const share = grant.policy.planShare;
       if (!share || share.window !== ownWindow) continue;
@@ -610,7 +618,7 @@ export async function pickSquadShare(
       return null;
     }
   };
-  const result = await pickFromRefs(squad, me, pool, now, ask);
+  const result = await pickFromRefs(liveSquad(store, squad), me, pool, now, ask);
   if (!result.ok) return { error: result.message };
   const chosen = result.choice;
   if (result.changed) {
@@ -641,11 +649,13 @@ export async function updateSquadShareUsage(
   quota: BorrowedQuota,
 ): Promise<void> {
   const { store } = context;
-  const squad = squadForPool(store.state.squads, at.poolId);
-  if (!squad) return;
+  const stored = squadForPool(store.state.squads, at.poolId);
+  if (!stored) return;
+  const squad = liveSquad(store, stored);
   const member = Object.hasOwn(squad.members, at.peerId) ? squad.members[at.peerId] : undefined;
-  const slice = member?.shares.find((share) => share.grantId === at.grantId);
-  if (!slice) return;
+  const before = member?.shares.find((share) => share.grantId === at.grantId);
+  if (!member || !before) return;
+  const slice = { ...before };
   slice.usedPercent = Math.min(
     100,
     Math.max(0, Number.isFinite(quota.usedPercent) ? quota.usedPercent : 100),
@@ -662,8 +672,8 @@ export async function updateSquadShareUsage(
           ? slice.stopped
           : "used"
         : null;
+  store.liveShares.set(liveKey(squad.id, at.peerId, at.grantId), { asOf: member.updatedAt, share: slice });
   store.reached.set(at.peerId, true);
-  await store.save().catch((error) => context.log.warn("Couldn't save a squad's usage", error));
 }
 
 /** What `/quotas` shows for squads: one capacity-weighted account per pool T3 Code knows. */
@@ -673,7 +683,8 @@ export function poolAccounts(context: AppContext): PoolAccount[] {
   const me = network.id;
   const reached = (peer: string) => store.reached.get(peer) === true;
   const accounts: PoolAccount[] = [];
-  for (const squad of store.state.squads) {
+  for (const stored of store.state.squads) {
+    const squad = liveSquad(store, stored);
     const tools = new Map<string, string>();
     for (const tool of squad.t3Tools) {
       const id = poolId(squad, tool);

@@ -109,6 +109,8 @@ export const borrowedGrant = z.object({
   quota: borrowedQuota,
   t3Configured: z.boolean(),
   addedAt: isoTime,
+  /** Their TokenShare said it didn't know the code, which a reset or restored state also does. */
+  unknownToLender: z.boolean().optional(),
 });
 
 export const activeSession = z.object({
@@ -178,6 +180,8 @@ export const squad = z.object({
   members: z.record(z.string(), memberRecord),
   /** Pools already added to T3 Code, by tool name. */
   t3Tools: z.array(z.string()).default(() => []),
+  /** Joined with "add it to T3 Code for me" unticked. */
+  t3OptOut: z.boolean().optional(),
   /** The share last used from each pool, so its threads can be opened again. */
   lastUsed: z.record(z.string(), z.string()).default(() => ({})),
 });

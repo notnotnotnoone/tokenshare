@@ -69,10 +69,12 @@ export interface AgentPromptInput {
   grantId?: string;
 }
 
+import { version } from "../../package.json";
+
 const REPOSITORY = "https://github.com/notnotnotnoone/tokenshare";
 
 /** For someone who has nothing installed yet. The README has the same text. */
-export const FRIEND_SETUP_PROMPT = `Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read ${REPOSITORY}/blob/master/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
+export const FRIEND_SETUP_PROMPT = `Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read ${REPOSITORY}/blob/v${version}/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
 
 Ask me before you install anything. When everything is ready, tell me to open TokenShare and enter my friend's code there. Never ask me to paste the code here.`;
 

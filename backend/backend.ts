@@ -1,12 +1,14 @@
 // The whole backend behind the window: saved state, the peer network, the local daemon and the
 // checks and limits that run in the background.
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { whoAnswers } from "./daemon/client";
 import { createLog, type Log } from "./log";
 import { runCommand, runLocalCommand } from "./commands";
 import type { Runtime } from "./commands/context";
 import { gossipWithTicket } from "./commands/pools";
-import { repairT3Now } from "./commands/local";
+import { refreshT3 } from "./commands/local";
 import { toolOptions } from "./commands/setup";
 import {
   peerContextFor,
@@ -65,6 +67,23 @@ async function holdWithRetry(dataDir: string): Promise<() => Promise<void>> {
   throw lastError instanceof Error ? lastError : new Error("Another TokenShare is using this folder");
 }
 
+// 0.3.0 doesn't know about our folder lock, so running beside it would overwrite state.json.
+async function refuseBesideOldApp(dataDir: string): Promise<void> {
+  let saved: { daemonPort?: unknown };
+  try {
+    saved = JSON.parse(await readFile(join(dataDir, "state.json"), "utf8"));
+  } catch {
+    return;
+  }
+  const port = typeof saved?.daemonPort === "number" ? saved.daemonPort : 4242;
+  const answers = await whoAnswers(port, 1500);
+  if (answers.kind === "tokenshare" && /^0\.[0-3]\./.test(answers.version ?? "")) {
+    throw new Error(
+      `TokenShare ${answers.version} is still running. Quit it from its tray or menu bar icon, uninstall it, then open TokenShare again.`,
+    );
+  }
+}
+
 export async function startBackend(options: BackendStartOptions): Promise<Backend> {
   const env = options.env ?? process.env;
   const dataDir = options.dataDir ?? defaultDataDir(env);
@@ -80,6 +99,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
 
   try {
     releaseLock = await holdWithRetry(dataDir);
+    await refuseBesideOldApp(dataDir);
     store = await Store.open(dataDir, log);
     const identity = await store.identity();
     const toolHome = env.HOME ?? env.USERPROFILE;
@@ -206,12 +226,9 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       },
     });
 
-    // Bring T3 Code's settings up to date with where our launchers and port are now.
-    const settings = defaultT3SettingsPath(env);
-    if (await isT3SetUp(settings)) {
-      await repairT3Now(runtime, null).catch((error) =>
-        log.warn("Couldn't update T3 Code's settings at startup", error),
-      );
+    // Point T3 Code's existing entries at where our launchers and port are now.
+    if (await isT3SetUp(defaultT3SettingsPath(env))) {
+      await refreshT3(runtime).catch((error) => log.warn("Couldn't update T3 Code's settings at startup", error));
     }
 
     if (background) {

@@ -3,7 +3,6 @@ import type { ContributeInput } from "../../src/lib/api";
 import { decodeSquadInvite } from "../domain/ticket";
 import { isSignedBy, poolId, presentMembers } from "../domain/squad";
 import { syncSquad } from "../peer/sync";
-import { Store } from "../store";
 import type { BorrowedQuota, MemberRecord, SharedSlice, Squad } from "../types";
 import { nowIso } from "../util";
 import { previewCode, redeemCode } from "./codes";
@@ -20,6 +19,7 @@ import {
   squadViews,
   takeBackFromSquad,
   undoSquadContribution,
+  liveSquad,
   updateSquadShareUsage,
 } from "./squads";
 import { claudeReading, world } from "./testing";
@@ -218,16 +218,17 @@ describe("the pool", () => {
     expect(ana.store.state.issuedGrants[0].policy.expiresAt).toBe(longEnd);
   });
 
-  it("never promises more than 100 percent across squads and clamps float drift", async () => {
+  it("never promises a squad more than 100 percent, and clamps float drift", async () => {
     const ana = await computers.computer("Ana");
     claudeReading(ana);
     const a = await createSquad(ana, "A");
     const b = await createSquad(ana, "B");
     await contributeToSquad(ana, weekly(a.id, 80, { kind: "never" }));
     await contributeToSquad(ana, weekly(b.id, 80, { kind: "never" }));
-    expect(ana.store.state.issuedGrants.find((g) => g.squadId === b.id)?.policy.planShare?.percent).toBe(
-      20,
-    );
+    // Each squad has its own count, as in 0.3.0.
+    expect(ana.store.state.issuedGrants.find((g) => g.squadId === b.id)?.policy.planShare?.percent).toBe(80);
+    await contributeToSquad(ana, weekly(b.id, 80, { kind: "never" }));
+    expect(ana.store.state.issuedGrants.find((g) => g.squadId === b.id)?.policy.planShare?.percent).toBe(100);
     await expect(contributeToSquad(ana, weekly(b.id, 1, { kind: "never" }))).rejects.toThrow(
       "All of that limit is in the pool already.",
     );
@@ -519,12 +520,12 @@ describe("what a squad shows", () => {
       expiresAt: null,
     };
     await updateSquadShareUsage(ana, { poolId: pool, peerId: "bo-peer", grantId: "g-bo" }, quota);
-    const updated = stored.members["bo-peer"].shares[0];
+    const updated = liveSquad(ana.store, stored).members["bo-peer"].shares[0];
     expect(updated).toMatchObject({ usedPercent: 42, stopped: null, resetsAt: quota.resetsAt });
     expect(updated.ownerUsedPercent).toBeLessThanOrEqual(42);
     expect(ana.store.reached.get("bo-peer")).toBe(true);
-    const reopened = await Store.open(ana.store.dataDir);
-    expect(reopened.state.squads[0].members["bo-peer"].shares[0].usedPercent).toBe(42);
+    // Bo signed their record, so it is left exactly as they sent it.
+    expect(stored.members["bo-peer"].shares[0].usedPercent).not.toBe(42);
   });
 });
 

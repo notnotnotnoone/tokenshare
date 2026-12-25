@@ -472,7 +472,7 @@ async function t3SettingsCheck(
     return askFirst(
       withFix(
         result("fail", "TokenShare's connector is missing, so T3 Code can't start borrowed tools."),
-        `Reinstall TokenShare from ${REPOSITORY}/releases/latest.`,
+        `Reinstall TokenShare from ${REPOSITORY}/releases/tag/v${VERSION}.`,
       ),
     );
   }

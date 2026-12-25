@@ -148,7 +148,8 @@ describe("T3 Code provider repair", () => {
         theme: "dark",
         providerInstances: {
           codex: { driver: "codex" },
-          "ts-revoked": { driver: "acpRegistry", displayName: "Old" },
+          "ts-revoked": { driver: "acpRegistry", displayName: "Old", config: { commandPath: SHIM } },
+          "ts-node-tool": { driver: "acpRegistry", config: { commandPath: "my-tool" } },
         },
         usageLimitSources: {
           tokenshare: { kind: "http", label: "TokenShare", url: "http://127.0.0.1:4242/quotas", enabled: true },
@@ -159,7 +160,7 @@ describe("T3 Code provider repair", () => {
     expect(await repairT3(settingsPath, [], SHIM, 4242)).toEqual(["ts-revoked", "usageLimitSources"]);
     const settings = readJson();
     expect(settings.theme).toBe("dark");
-    expect(settings.providerInstances).toEqual({ codex: { driver: "codex" } });
+    expect(Object.keys(settings.providerInstances)).toEqual(["codex", "ts-node-tool"]);
     expect(settings.usageLimitSources.tokenshare).toBeUndefined();
     expect(settings.usageLimitSources.mine.url).toBe("http://127.0.0.1:9999/quotas");
   });
@@ -196,15 +197,13 @@ describe("T3 Code provider repair", () => {
     expect(settings.providerInstances["ts-stale"].displayName).toBe("My Custom Name");
   });
 
-  it("accepts equivalent Windows-ish path spellings without rewriting", async () => {
+  it.runIf(process.platform === "win32")("accepts equivalent Windows path spellings without rewriting", async () => {
     await upsertT3AcpProvider(settingsPath, "ts-case", "Case", "C:\\Bin\\TokenShare-Shim.cmd", "ts-case-grant", 4242);
     const entries = [entry("ts-case")];
     const found = await inspectT3(settingsPath, entries, "C:/bin/tokenshare-shim.cmd", 4242);
     expect(found.outdated).toEqual([]);
-    if (process.platform === "win32") {
-      const lower = await inspectT3(settingsPath, entries, "c:\\bin\\tokenshare-shim.cmd", 4242);
-      expect(lower.outdated).toEqual([]);
-    }
+    const lower = await inspectT3(settingsPath, entries, "c:\\bin\\tokenshare-shim.cmd", 4242);
+    expect(lower.outdated).toEqual([]);
   });
 
   it("writes the daemon URL only when the port is not 4242", async () => {

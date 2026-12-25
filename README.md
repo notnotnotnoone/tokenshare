@@ -16,7 +16,7 @@ Version 0.4.0 is the TypeScript + Electron rewrite. It replaces the Rust + Tauri
 
 ## Download
 
-**[Download the latest release](https://github.com/notnotnotnoone/tokenshare/releases/latest)**
+**[Download 0.4.0](https://github.com/notnotnotnoone/tokenshare/releases/tag/v0.4.0)**
 
 Each release has two installers:
 
@@ -43,6 +43,7 @@ Closing the window leaves TokenShare running in the tray when **Keep running whe
 
 v0.4.0 is a new app under the same name, but it keeps your saved data. Before you upgrade, read this:
 
+- **Quit 0.3.0 and uninstall it first.** The two can't share a data folder: on Windows, quit it from its tray icon and remove it in Settings, Apps. On a Mac, quit it from the menu bar and replace it in Applications. 0.4.0 refuses to start while 0.3.0 is running.
 - **Both friends must upgrade to 0.4.0.** v0.4.0 speaks a new protocol (`tokenshare/*/2`). Codes made by v0.3.0 stop working with v0.4.0, and v0.4.0 codes don't work with v0.3.0. After both of you have opened v0.4.0, make new codes and enter them again. Old borrowed tools left in T3 Code can be removed from TokenShare or replaced by entering a new code.
 - **Saved data carries over.** On first launch v0.4.0 reads the existing `~/.tokenshare/state.json` and upgrades it in place: your name, settings, tools, codes, squads, borrowed tools and ledger stay. The untouched pre-upgrade file is kept next to it as `~/.tokenshare/state.v030.json`, so you can recover old data or copy it back (with TokenShare closed) if you need to return to v0.3.0.
 - **Safety floors need a known plan reading.** v0.3.0 treated a typed-in "100% left" as the whole plan. v0.4.0 treats that old value as unknown, and a safety floor refuses to lend while the lender's remaining plan is unknown. Share a real reading from T3 Code or the `claude` CLI, or enter the percentage again.
@@ -74,7 +75,7 @@ Only tools that pass the test can be shared. You can rerun tests, add or remove 
 Any agent that can use a terminal can install TokenShare and T3 Code, set them up and find out why something stopped working. If you have nothing installed yet, paste this:
 
 ```text
-Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read https://github.com/notnotnotnoone/tokenshare/blob/master/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
+Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read https://github.com/notnotnotnoone/tokenshare/blob/v0.4.0/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
 
 Ask me before you install anything. When everything is ready, tell me to open TokenShare and enter my friend's code there. Never ask me to paste the code here.
 ```
