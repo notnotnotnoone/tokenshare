@@ -334,7 +334,14 @@ mod tests {
         let root = TempDir::new().unwrap();
         for (url, id) in [("https://x/y", "../../home"), ("https://x/y", ""), ("--upload-pack=x", "ok")] {
             assert!(download_project(root.path(), url, &shadow_ref_name(id)).is_err());
-            assert!(prepare_lender_worktree(root.path(), root.path(), id, &shadow_ref_name(id)).is_err());
+        }
+        for (id, shadow_ref) in [
+            ("../../home", shadow_ref_name("ok")),
+            ("", shadow_ref_name("ok")),
+            ("ok", shadow_ref_name("../../home")),
+            ("ok", "HEAD:refs/heads/main".into()),
+        ] {
+            assert!(prepare_lender_worktree(root.path(), root.path(), id, &shadow_ref).is_err());
         }
         assert!(download_project(root.path(), "https://x/y", "HEAD:refs/heads/main").is_err());
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
