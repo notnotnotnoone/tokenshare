@@ -37,7 +37,7 @@ export function SetupSheet({
   const found = tools.filter((t) => s.found(t.id));
   const chosen = found.filter((t) => !skipped.includes(t.id));
   const waiting = chosen.filter((t) => !s.state(t).ready);
-  const ready = found.filter((t) => s.state(t).ready);
+  const ready = chosen.filter((t) => s.state(t).ready);
   const downloads = waiting.some((t) => s.needsDownload(t.id));
   const canStart = s.setup?.startWithComputer != null;
   const bgChanged = !!s.setup && (keepRunning !== s.setup.keepRunning || (canStart && startWithComputer !== !!s.setup.startWithComputer));

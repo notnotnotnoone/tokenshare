@@ -954,6 +954,19 @@
     font-weight: 500;
   }
 
+  /* With the who switcher above, leave room so the pause button never clips. */
+  .live .who ~ .turns {
+    min-height: 36px;
+  }
+
+  .live .who ~ .turns.empty {
+    padding-bottom: 24px;
+  }
+
+  .live .who ~ .stats {
+    margin-top: 10px;
+  }
+
   .stats b {
     display: block;
     font-size: 16px;
@@ -1741,7 +1754,8 @@
     border-top: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
   }
 
-  .rows .muted {
+  .rows .muted,
+  .rows label .grow span {
     user-select: text;
     -webkit-user-select: text;
     cursor: text;
