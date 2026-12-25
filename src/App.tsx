@@ -12,6 +12,7 @@ import { ShareSheet } from "./components/ShareSheet";
 import { SquadSheet } from "./components/SquadSheet";
 import { SquadTile, type Contribute } from "./components/SquadTile";
 import { LentTile, ResetsTile } from "./components/SpendTiles";
+import { UpdateSheet } from "./components/UpdateSheet";
 import { AgentPrompt, Problem, SheetNoticeContext } from "./components/ui";
 import { Welcome, type WelcomeNext } from "./components/Welcome";
 import { agentCanHelp, api, explain, inDesktopApp } from "./lib/api";
@@ -20,9 +21,10 @@ import { friendsFrom, poolSessions, toBorrowed } from "./lib/model";
 import { ownShares } from "./lib/pool";
 import { useDashboard } from "./lib/useDashboard";
 import { useSetup } from "./lib/useSetup";
+import { useUpdate } from "./lib/useUpdate";
 import type { PoolShare } from "./types";
 
-type Open = { sheet: "setup" | "share" | "settings" | "friends" | "squad" } | { sheet: "redeem"; code?: string } | { sheet: "borrowed"; id: string } | null;
+type Open = { sheet: "setup" | "share" | "settings" | "friends" | "squad" | "update" } | { sheet: "redeem"; code?: string } | { sheet: "borrowed"; id: string } | null;
 
 /** A new name shows setup once more to everyone, as 0.3.0 does for its new setup. */
 const SETUP_KEY = "tokenshare.setup-done.0.3";
@@ -38,6 +40,7 @@ function setupWasDone() {
 export default function App() {
   const { data, now, history, offline, refresh } = useDashboard();
   const setup = useSetup();
+  const update = useUpdate();
   const [open, setOpen] = useState<Open>(null);
   const [squadId, setSquadId] = useState<string | null>(null);
   const [front, setFront] = useState<string | null>(null);
@@ -294,6 +297,11 @@ export default function App() {
       <header className="bar">
         <h1>TokenShare</h1>
         <span className="bar-note">{inDesktopApp ? "" : "Sample data"}</span>
+        {update.offer && (
+          <button type="button" className="btn" onClick={() => openSheet({ sheet: "update" })}>
+            Update to {update.offer.version}
+          </button>
+        )}
         {!firstRun && (
           <>
             <button type="button" className="btn icon" aria-label="Refresh everything now" title="Refresh everything now" disabled={checking} onClick={() => void checkNow()}>
@@ -473,6 +481,8 @@ export default function App() {
           <SettingsSheet
             data={data}
             setup={setup}
+            update={update}
+            onUpdate={() => openSheet({ sheet: "update" })}
             onClose={close}
             onSaveName={async (name) => {
               await api.setProfile(name, data.lenderRemainingPct ?? null);
@@ -488,6 +498,9 @@ export default function App() {
               await Promise.all([refresh(), setup.load()]);
             }}
           />
+        )}
+        {open?.sheet === "update" && update.offer && (
+          <UpdateSheet update={update} offer={update.offer} working={new Set(data.activeSessions.map((s) => s.borrowerPeerId ?? s.grantId)).size} onClose={close} />
         )}
         {open?.sheet === "friends" && <FriendsSheet friends={friends} now={now} onRevoke={revoke} onClose={close} />}
         {shown && (

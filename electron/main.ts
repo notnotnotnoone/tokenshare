@@ -14,6 +14,7 @@ import {
   type MenuItemConstructorOptions,
   type WebContents,
 } from "electron";
+import { autoUpdater } from "electron-updater";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +23,7 @@ import type { Backend, Host, Launcher } from "../backend/host";
 import { createLog } from "../backend/log";
 import { defaultDataDir } from "../backend/store";
 import { errorText } from "../backend/util";
+import { createUpdates } from "./updates";
 
 const APP_ID = "dev.tokenshare.app";
 const HIDDEN = "--hidden";
@@ -352,6 +354,20 @@ function createWindow(preloadPath: string, indexHtml: string, startHidden: boole
   });
 }
 
+/** Does what quitting does, ahead of the installer closing the app. */
+async function stopForUpdate(): Promise<void> {
+  quitting = true;
+  try {
+    await backend?.shutdown();
+  } catch (error) {
+    log.warn("TokenShare didn't shut down cleanly", error);
+  }
+  backend = null;
+  stopped = true;
+  tray?.destroy();
+  tray = null;
+}
+
 async function startApp(): Promise<void> {
   const appPath = app.getAppPath();
   const launcher: Launcher = {
@@ -363,7 +379,22 @@ async function startApp(): Promise<void> {
     shimScript: join(appPath, "dist-app", "shim.cjs"),
     cliScript: join(appPath, "dist-app", "cli.cjs"),
   };
-  const host: Host = { launcher, autostart: app.isPackaged ? createAutostart() : null };
+  const updates = app.isPackaged
+    ? createUpdates({
+        platform: process.platform,
+        currentVersion: app.getVersion(),
+        log,
+        updater: () => autoUpdater,
+        fetch,
+        openExternal: (url) => shell.openExternal(url),
+        stopApp: stopForUpdate,
+        relaunch: () => {
+          app.relaunch();
+          app.quit();
+        },
+      })
+    : null;
+  const host: Host = { launcher, autostart: app.isPackaged ? createAutostart() : null, updates };
   const indexHtml = join(appPath, "dist", "index.html");
   const preloadPath = join(appPath, "dist-app", "preload.cjs");
   if (!existsSync(indexHtml)) throw new Error(`TokenShare's window files are missing at ${indexHtml}. Run "npm run build" first.`);

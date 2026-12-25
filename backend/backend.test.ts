@@ -13,6 +13,7 @@ import type {
 import { TestWorld, daemonRequest } from "./commands/test-support";
 import { readLocalKey } from "./daemon/key";
 import { VERSION } from "./doctor";
+import type { Updates } from "./host";
 import { ALPN_ACP, MAX_ACP_LINE } from "./wire";
 
 const world = new TestWorld();
@@ -124,6 +125,28 @@ describe("backend startup and daemon", () => {
     const again = await world.restart(win);
     const dashboard = await again.invoke<DashboardSnapshot>("get_dashboard");
     expect(dashboard.nodeId).toBe(win.runtime.network.id);
+  });
+});
+
+describe("updates", () => {
+  it("asks whatever runs the backend, and does nothing where that can't update", async () => {
+    const dev = await world.computer("Dev");
+    expect((await dev.invoke<Setup>("get_setup")).version).toBe(VERSION);
+    expect(await dev.invoke("check_update")).toBeNull();
+    await expect(dev.invoke("install_update")).rejects.toThrow(/can't update itself/);
+
+    let installs = 0;
+    const updates: Updates = {
+      check: async () => ({ version: "9.9.9", install: "app" }),
+      install: async () => void installs++,
+    };
+    const app = await world.computer("App", { updates });
+    expect(await app.invoke("check_update")).toEqual({ version: "9.9.9", install: "app" });
+    // The window can't say what gets installed or opened.
+    await expect(app.invoke("install_update", { url: "https://evil.example" })).rejects.toThrow(/isn't valid/);
+    expect(installs).toBe(0);
+    await app.invoke("install_update");
+    expect(installs).toBe(1);
   });
 });
 

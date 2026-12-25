@@ -91,6 +91,13 @@ export async function runCommand(
       return getAgentPrompt(runtime, argsFor("get_agent_prompt", rawArgs));
     case "set_background":
       return setBackgroundCommand(runtime, argsFor("set_background", rawArgs));
+    case "check_update":
+      argsFor("check_update", rawArgs);
+      return (await runtime.host.updates?.check()) ?? null;
+    case "install_update":
+      argsFor("install_update", rawArgs);
+      if (!runtime.host.updates) throw new Error("This copy of TokenShare can't update itself.");
+      return runtime.host.updates.install();
     case "acknowledge_state_recovery":
       argsFor("acknowledge_state_recovery", rawArgs);
       return acknowledgeStateRecovery(runtime);

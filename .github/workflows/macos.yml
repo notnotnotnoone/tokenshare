@@ -22,7 +22,11 @@ jobs:
             files: release/*.dmg
           - runner: windows-2022
             name: windows
-            files: release/*-setup.exe
+            files: |
+              release/*-setup.exe
+              release/*-setup.exe.blockmap
+            # Tells installed copies about the release, so it goes up after the installer.
+            feed: release/latest.yml
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -39,14 +43,22 @@ jobs:
       - run: npm run build
       - run: npm run test:e2e
       # electron-builder.yml picks the platform's target: dmg arm64 on macOS, nsis x64 on Windows.
-      - run: npm run dist -- --publish never
+      # Never publishes: the release job step below uploads what was built.
+      - run: npm run dist
       - uses: actions/upload-artifact@v4
         with:
           name: TokenShare-${{ matrix.name }}
-          path: ${{ matrix.files }}
+          path: |
+            ${{ matrix.files }}
+            ${{ matrix.feed }}
           if-no-files-found: error
       - if: github.event_name == 'release'
-        run: gh release upload "$TAG" ${{ matrix.files }} --clobber
+        # $FILES is left unquoted so the shell expands each pattern.
+        run: |
+          gh release upload "$TAG" $FILES --clobber
+          if [ -n "$FEED" ]; then gh release upload "$TAG" $FEED --clobber; fi
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
+          FILES: ${{ matrix.files }}
+          FEED: ${{ matrix.feed }}

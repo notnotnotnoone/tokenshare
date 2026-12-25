@@ -16,6 +16,7 @@ export interface ComputerOptions {
   background?: boolean;
   port?: number;
   autostart?: Host["autostart"];
+  updates?: Host["updates"];
   log?: Log;
   clock?: { value: number };
   onStart?: (runtime: Runtime) => void;
@@ -70,6 +71,7 @@ export class TestWorld {
         cliScript: join(dir, "scripts", "cli.js"),
       },
       autostart: options.autostart ?? null,
+      updates: options.updates ?? null,
     };
     const clock = options.clock ?? { value: NOW };
     let runtime: Runtime | undefined;

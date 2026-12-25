@@ -1,6 +1,7 @@
 /**
  * Stand-in backend for `npm run dev` in a normal browser tab. Never loaded by the desktop app or a production build.
- * Pick a situation with ?sample=empty, manual, one, many, paused, drained, spent, onmaya, signedout, bare, nosquad, port or offline.
+ * Pick a situation with ?sample=empty, manual, one, many, paused, drained, spent, onmaya, signedout, bare, nosquad, port, offline,
+ * update or update-mac.
  */
 import type { BorrowedGrant, Check, CodePreview, DashboardSnapshot, Ends, Goal, Grant, GrantPolicy, MemberScore, PlanWindow, PoolShare, Redeemed, Report, Setup, Squad, SquadMember, ToolCheck } from "../types";
 import type { ContributeInput, CreateGrantInput } from "./api";
@@ -198,6 +199,7 @@ const state: DashboardSnapshot = {
 const fresh = ["empty", "signedout", "bare"].includes(scenario);
 const ready = (): ToolCheck => ({ status: "ready", checkedAt: new Date().toISOString() });
 const setup: Setup = {
+  version: "0.4.1",
   tools: state.localProviders.map((p) => ({ id: p.id, found: scenario !== "bare", needsDownload: fresh && p.id === "claude-code", check: fresh ? null : ready() })),
   t3Installed: scenario !== "bare",
   keepRunning: !fresh,
@@ -491,6 +493,13 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
       return;
     case "get_setup":
       return structuredClone(setup);
+    case "check_update":
+      await wait(600);
+      return scenario.startsWith("update") ? { version: "0.4.2", install: scenario === "update-mac" ? "page" : "app" } : null;
+    case "install_update":
+      await wait(2500);
+      if (scenario === "update-mac") return;
+      throw new Error("The update didn't install, so you still have the old version. This is sample data.");
     case "get_checks":
       if (args.grantId) await wait(900);
       return checks(args.goal as Goal, args.grantId as string | null);

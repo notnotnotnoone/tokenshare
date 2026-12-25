@@ -1,5 +1,6 @@
 // Setup checks, downloads, tool tests and the background/autostart switches.
 import { setBackground } from "../daemon/local";
+import { VERSION } from "../doctor/version";
 import {
   defaultT3SettingsPath,
   isT3SetUp,
@@ -56,6 +57,7 @@ export async function getSetup(runtime: Runtime): Promise<Setup> {
     runtime.log.warn("Couldn't check whether T3 Code is set up", error);
   }
   return {
+    version: VERSION,
     tools,
     t3Installed,
     keepRunning: state.keepRunning,

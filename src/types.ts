@@ -130,7 +130,14 @@ export interface ToolSetup {
   check?: ToolCheck | null;
 }
 
+/** A newer release, and whether TokenShare can install it itself or only open its page. */
+export interface UpdateOffer {
+  version: string;
+  install: "app" | "page";
+}
+
 export interface Setup {
+  version: string;
   tools: ToolSetup[];
   t3Installed: boolean;
   keepRunning: boolean;

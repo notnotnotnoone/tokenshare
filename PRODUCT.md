@@ -6,7 +6,7 @@
 
 desktop
 
-(TypeScript + Electron desktop app on Windows x64 and Apple Silicon macOS only. React UI in one native window: default 980x680, minimum 780x540. System tray, single instance, close-to-tray when enabled, optional start with the computer. Not on Linux or Intel Macs. Version 0.4.0 replaces the v0.3.0 Rust + Tauri app.)
+(TypeScript + Electron desktop app on Windows x64 and Apple Silicon macOS only. React UI in one native window: default 980x680, minimum 780x540. System tray, single instance, close-to-tray when enabled, optional start with the computer. Not on Linux or Intel Macs. Version 0.4.0 replaced the v0.3.0 Rust + Tauri app.)
 
 ## Users
 
@@ -26,12 +26,13 @@ Turns run natively on the lender's own machine through the official CLI. Login t
 - Codes are passed between friends in chat, such as Discord. Squads have their own `SQ-...` invite.
 - Redeeming a code adds the plan and its usage to T3 Code. The usage URL can be pasted by hand if that fails.
 - Upgrading from v0.3.0 keeps saved data in place and copies the original file to `state.v030.json`. Protocol ids changed to `tokenshare/*/2`: v0.3.0 `TS-`/`SQ-` codes stop working, so both friends must upgrade to 0.4.0 and exchange new codes.
+- From 0.4.1 the installed app looks for a new release when it opens and every six hours, and Settings can check by hand. Nothing is downloaded or installed without a click, because updating stops friends' sessions. Windows installs it and reopens; macOS only opens the release page. A failed background check is silent.
 - Windows x64 and Apple Silicon macOS are the only targets. The macOS app is ad-hoc signed (it opens on Apple Silicon) but not notarized with an Apple Developer ID; Windows installers are unsigned.
 
 ## Capabilities and Constraints
 
 - Backend runs in Electron's main process and stays Electron-free under `backend/`. Renderer is sandboxed with context isolation, CSP, blocked navigation/downloads, and a narrow IPC commands bridge. Local daemon listens on `127.0.0.1:<daemonPort>` (default 4242), requires the `x-tokenshare-key` header from `local.key`, and rejects browser origins.
-- Commands: `get_dashboard`, `set_profile`, `set_lending_enabled`, `add_local_provider`, `remove_local_provider`, `create_grant`, `get_grant_ticket`, `revoke_grant`, `redeem_code`, `preview_code`, `create_squad`, `get_squad_code`, `contribute_to_squad`, `undo_squad_contribution`, `take_back_from_squad`, `leave_squad`, `remove_borrowed_grant`, `sync_all_peers`, `get_setup`, `install_claude_helper`, `test_tool`, `get_checks`, `get_agent_prompt`, `set_background`, `acknowledge_state_recovery`.
+- Commands: `get_dashboard`, `set_profile`, `set_lending_enabled`, `add_local_provider`, `remove_local_provider`, `create_grant`, `get_grant_ticket`, `revoke_grant`, `redeem_code`, `preview_code`, `create_squad`, `get_squad_code`, `contribute_to_squad`, `undo_squad_contribution`, `take_back_from_squad`, `leave_squad`, `remove_borrowed_grant`, `sync_all_peers`, `get_setup`, `install_claude_helper`, `test_tool`, `get_checks`, `get_agent_prompt`, `set_background`, `acknowledge_state_recovery`, `check_update`, `install_update`.
 - Limits per grant or code: percentage of the 5-hour or weekly plan limit, dollar cap (estimated at API prices), token cap, safety floor, refill window, and an end time (never, after a length, or at the next reset). A multi-tool code is one `TS-...` code and its dollar/token caps cover all its tools.
 - The safety floor compares against the lender's own remaining quota on the tool being lent. TokenShare reads it from T3 Code's provider snapshot in `~/.t3/caches/`, or asks the `claude` CLI the same `get_usage` question when T3 Code's copy is over five minutes old (30 seconds after Refresh). Tools neither can read fall back to a number the lender types in, and the UI must say which it is. A reading older than 15 minutes counts as unknown, and a safety floor refuses use while the lender's remaining plan is unknown and wasn't entered by the lender.
 - Claude Code and OpenCode are always listed as local providers; any command-line ACP agent can be added as a custom tool. Setup finds and tests them, and the Share sheet only creates a code after the tool passes a test. Claude Code needs Node.js 22+ and a 380 MB add-on (from npm, installed into `~/.tokenshare/tools/claude/<version>/`), downloaded only after the user agrees and kept up to date at startup and daily, so friends get new models. OpenCode needs neither Node nor the add-on.

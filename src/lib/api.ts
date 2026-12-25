@@ -1,4 +1,4 @@
-import type { CodePreview, DashboardSnapshot, Ends, Goal, Grant, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck } from "../types";
+import type { CodePreview, DashboardSnapshot, Ends, Goal, Grant, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck, UpdateOffer } from "../types";
 
 /** What the Electron preload script puts on the window. Errors come back as text, not thrown. */
 export interface DesktopBridge {
@@ -123,6 +123,10 @@ export const api = {
   setup: () => call<Setup>("get_setup"),
   installClaudeHelper: () => call<void>("install_claude_helper"),
   testTool: (providerId: string) => call<ToolCheck>("test_tool", { providerId }),
+  /** The newer release, if there is one. */
+  checkUpdate: () => call<UpdateOffer | null>("check_update"),
+  /** Restarts the app, or opens the download page where TokenShare can't install it. */
+  installUpdate: () => call<void>("install_update"),
   /** Contacts a friend only when given their grant, which can take a few seconds. */
   checks: (goal: Goal, grantId?: string) => call<Report>("get_checks", { goal, grantId: grantId ?? null }),
   agentPrompt: ({ goal, problem, grantId }: AgentPromptInput) =>

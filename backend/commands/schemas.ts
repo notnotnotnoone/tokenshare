@@ -90,6 +90,8 @@ export const schemas = {
   remove_borrowed_grant: z.object({ grantId: z.string().min(1).max(64) }).strict(),
   sync_all_peers: noArgs,
   get_setup: noArgs,
+  check_update: noArgs,
+  install_update: noArgs,
   install_claude_helper: noArgs,
   test_tool: z.object({ providerId: z.string().min(1).max(64) }).strict(),
   get_checks: z.object({ goal: z.enum(["borrow", "share", "both"]), grantId: z.string().min(1).max(64).nullable() }).strict(),

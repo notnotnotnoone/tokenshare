@@ -1,7 +1,7 @@
 {
   "name": "tokenshare",
   "productName": "TokenShare",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "license": "MIT",
   "description": "Share your AI coding plans with friends, peer to peer.",
@@ -16,11 +16,12 @@
     "build:app": "node scripts/build.mjs",
     "build": "npm run typecheck && npm run build:ui && npm run build:app",
     "start": "npm run build:ui && npm run build:app && electron .",
-    "dist": "npm run build && electron-builder"
+    "dist": "npm run build && electron-builder --publish never"
   },
   "dependencies": {
     "@number0/iroh": "2.0.0",
     "cross-spawn": "^7.0.6",
+    "electron-updater": "^6.8.11",
     "jsonc-parser": "^3.3.1",
     "ws": "^8.23.4",
     "zod": "^4.6.7"

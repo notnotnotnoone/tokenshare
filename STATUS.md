@@ -1,4 +1,4 @@
-# Status: TypeScript + Electron rewrite (0.4.0)
+# Status: TypeScript + Electron rewrite (0.4.1)
 
 Branch `rewrite/typescript`, from `master` (= v0.3.0). `master` is left alone. The published copy of
 this branch is `release/v0.4.0`: the same commits without the internal audit notes.
@@ -6,9 +6,8 @@ this branch is `release/v0.4.0`: the same commits without the internal audit not
 ## Next
 
 1. Try 0.4.0 between two real computers, ideally one Windows and one Mac.
-2. Decide on the in-app update button. It was written for 0.3.0 but never shipped or ported (commit
-   `c6a35cf` on `t3/t3-opus-5-6-visibility`, Tauri). Adding it before friends install 0.4.0 saves
-   them a second manual install.
+2. Release 0.4.1, which adds the in-app update button (not yet published). Friends on 0.4.0 install
+   it by hand once. Then publish a later release and check that a 0.4.1 copy updates to it.
 3. Bring `master` up to date: its front page still describes 0.3.0, though its download link now
    gives 0.4.0. Needs the owner's OK.
 4. The low-priority review findings left over are in the local audit notes.

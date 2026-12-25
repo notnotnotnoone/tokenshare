@@ -1,5 +1,6 @@
 // What the backend needs from whatever runs it: the desktop app, the command line or a test.
 // Nothing in backend/ may import Electron.
+import type { UpdateOffer } from "../src/types";
 
 /** How to run one of the bundled scripts without a separate Node install. */
 export interface Launcher {
@@ -12,10 +13,18 @@ export interface Launcher {
   cliScript: string;
 }
 
+export interface Updates {
+  check(): Promise<UpdateOffer | null>;
+  /** Installs and reopens TokenShare, or opens the download page where it can't. */
+  install(): Promise<void>;
+}
+
 export interface Host {
   launcher: Launcher;
   /** Null or absent where the app can't start itself with the computer. */
   autostart?: { get(): boolean; set(on: boolean): void } | null;
+  /** Null or absent in development and tests, which have nothing to replace. */
+  updates?: Updates | null;
 }
 
 export interface Backend {

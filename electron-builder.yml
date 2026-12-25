@@ -12,6 +12,12 @@ files:
   - package.json
 # The iroh binary ships prebuilt for each platform.
 npmRebuild: false
+# Where installed copies look for new versions. It writes latest.yml and the blockmap beside the
+# installer; nothing is uploaded here (npm run dist passes --publish never).
+publish:
+  provider: github
+  owner: notnotnotnoone
+  repo: tokenshare
 # The tray needs the icon at runtime; build/ itself is not copied into the app.
 extraResources:
   - from: build/icon.png

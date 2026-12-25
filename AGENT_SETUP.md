@@ -37,12 +37,16 @@ If that file exists, skip installing. If the folder is missing, the app hasn't b
 
 Otherwise:
 
-1. If TokenShare 0.3.0 or older is installed, have them quit it and uninstall it. Then read this release: `https://api.github.com/repos/notnotnotnoone/tokenshare/releases/tags/v0.4.0`.
+1. If TokenShare 0.3.0 or older is installed, have them quit it and uninstall it. Then read the latest release: `https://api.github.com/repos/notnotnotnoone/tokenshare/releases/latest`.
 2. Pick the file for this computer: `TokenShare-<version>-setup.exe` on Windows x64, or `TokenShare-<version>-arm64.dmg` on a Mac with Apple Silicon. On an Intel Mac or Linux, tell the user there is no supported build.
 3. Download it from the `browser_download_url` in that answer, and nowhere else.
 4. Compare its SHA-256 with the `digest` of the same file in that answer. If they differ or there is no digest, stop and tell the user.
 5. Tell the user what you are about to run and that the installer isn't code-signed. After they agree, run the installer on Windows, or have them drag the app into **Applications** on macOS and open it from there. On macOS they must click **Open Anyway** in **System Settings → Privacy & Security** the first time; it is ad-hoc signed, not notarized.
 6. Have them open TokenShare once.
+
+### Updating
+
+From 0.4.1 the window shows **Update to …** when a new release is out, and Settings has **Check for updates**. Ask the user to click it; updating closes TokenShare and stops friends' sessions, so it is theirs to decide. On Windows it installs and reopens. On macOS it only opens the release page, so follow the steps above with the new `.dmg`. 0.4.0 and older have no update button: install the new version over them with those steps, after the user quits TokenShare.
 
 ### Upgrading from 0.3.0
 

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ChevronRight } from "lucide-react";
 import { explain, type AddProviderInput } from "../lib/api";
 import { DOWNLOAD, type SetupTools } from "../lib/useSetup";
+import type { AppUpdate } from "../lib/useUpdate";
 import type { DashboardSnapshot, LocalProvider } from "../types";
 import { AgentPrompt, CopyButton, Problem, Sheet } from "./ui";
 
@@ -47,6 +48,8 @@ const joinArgs = (args: string[]) => args.map((a) => (/\s|["']/.test(a) || !a ? 
 export function SettingsSheet({
   data,
   setup,
+  update,
+  onUpdate,
   onSaveName,
   onSaveTool,
   onRemoveTool,
@@ -54,6 +57,8 @@ export function SettingsSheet({
 }: {
   data: DashboardSnapshot;
   setup: SetupTools;
+  update: AppUpdate;
+  onUpdate: () => void;
   onSaveName: (name: string) => Promise<void>;
   onSaveTool: (input: AddProviderInput) => Promise<LocalProvider>;
   onRemoveTool: (providerId: string) => Promise<void>;
@@ -261,6 +266,24 @@ export function SettingsSheet({
           Copy address
         </CopyButton>
       </div>
+
+      <h3>Updates</h3>
+      <div className="flex items-center gap-2">
+        <p className="grow" role="status">
+          {setup.setup && `You have version ${setup.setup.version}. `}
+          {update.offer ? `${update.offer.version} is out.` : update.checked && !update.checking ? "It's the newest." : ""}
+        </p>
+        {update.offer ? (
+          <button type="button" className="btn" onClick={onUpdate}>
+            Update
+          </button>
+        ) : (
+          <button type="button" className="btn" disabled={update.checking} onClick={() => void update.check()}>
+            {update.checking ? "Checking" : "Check for updates"}
+          </button>
+        )}
+      </div>
+      <Problem>{update.problem}</Problem>
 
       <h3>If something isn't working</h3>
       <div className="help">
