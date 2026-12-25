@@ -59,7 +59,7 @@ Ask me before you install anything. When everything is ready, tell me to open To
 
 To share your own plan, change the goal to "share".
 
-Once TokenShare is installed, errors an agent could fix have a **Copy prompt for agent** button, and there is one in **Settings** for everything else. If a friend's tool fails inside T3 Code, the error says which command to run, so you can hand that thread to your own agent. When the problem is on your friend's computer, TokenShare says so and gives you a message to send them.
+Once TokenShare is installed, errors an agent could fix have a **Copy prompt for agent** button, and there is one in **Settings** for everything else. If a friend's tool can't open in a T3 Code chat, the chat says why and, when it needs repair, which command to run, so you can hand that thread to your own agent. When the problem is on your friend's computer, TokenShare says so and gives you a message to send them.
 
 Agents use the `tokenshare` command that is installed next to the app. `tokenshare doctor` checks everything, `tokenshare setup` and `tokenshare repair-t3` fix what TokenShare owns, and `tokenshare guide` prints [AGENT_SETUP.md](AGENT_SETUP.md). It can't make codes, change limits or switch sharing on. Its output, the prompts and the log in `~/.tokenshare/logs` leave out codes and API keys.
 

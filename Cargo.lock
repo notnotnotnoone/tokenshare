@@ -5969,7 +5969,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokenshare-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5988,7 +5988,7 @@ dependencies = [
 
 [[package]]
 name = "tokenshare-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6000,7 +6000,7 @@ dependencies = [
 
 [[package]]
 name = "tokenshare-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6015,7 +6015,7 @@ dependencies = [
 
 [[package]]
 name = "tokenshare-p2p"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -6035,7 +6035,7 @@ dependencies = [
 
 [[package]]
 name = "tokenshare-shim"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
