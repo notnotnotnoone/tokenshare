@@ -10,6 +10,7 @@ import { clock, trySave, type PeerContext } from "./context";
 import { hearAnswer, takeOffer } from "./direct";
 import { countWrongGuess, isLockedOut, LOCKED_OUT } from "./guard";
 import { recordsFor, takeRecords } from "./ledger";
+import { notePlans, ownPlans } from "./plans";
 import { isMember, judgeForFriend, memberOf, refreshOwn } from "./shares";
 
 type Request<T extends ControlRequest["type"]> = Extract<ControlRequest, { type: T }>;
@@ -104,7 +105,7 @@ async function answerGossip(
 async function answerSquad(
   context: PeerContext,
   peerId: string,
-  { squadId, secret, members }: Request<"squadSync">,
+  { squadId, secret, members, plans }: Request<"squadSync">,
   now: number,
 ): Promise<ControlResponse> {
   const { store, network } = context;
@@ -136,10 +137,13 @@ async function answerSquad(
   if (!gone && !isMember(squad, peerId)) {
     return refusal("other", "That squad has no room for you, or your computer's clock is wrong.");
   }
-  if (!gone) store.reached.set(peerId, true);
+  if (!gone) {
+    store.reached.set(peerId, true);
+    notePlans(store, peerId, plans, now);
+  }
   if (changed) await trySave(context);
   // Someone saying goodbye needs nothing back.
-  return { type: "squad", members: gone ? {} : squad.members };
+  return gone ? { type: "squad", members: {}, plans: [] } : { type: "squad", members: squad.members, plans: ownPlans(store, now) };
 }
 
 /** Shares from someone in a group. Only people both computers know are in it can offer any. */

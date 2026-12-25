@@ -2,12 +2,13 @@
 // own, so a slow or offline one never holds up the others.
 import { mergeSquad, presentMembers } from "../domain/squad";
 import type { PeerAddr } from "../net/channel";
-import type { BorrowedQuota, GrantTicket, MemberRecord, Squad } from "../types";
+import type { BorrowedQuota, GrantTicket, MemberRecord, PlanLeft, Squad } from "../types";
 import type { GossipAuth } from "../wire";
-import { gossipSync, memberAddr, PeerError, pingQuota, squadSync, ticketAddr } from "./client";
+import { gossipSync, memberAddr, PeerError, pingQuota, squadSwap, ticketAddr } from "./client";
 import { clock, connectT3, trySave, type PeerContext } from "./context";
 import { recordsFor, takeRecords } from "./ledger";
 import { deliverOffers, endOrphans, tidyReceived } from "./direct";
+import { notePlans, ownPlans } from "./plans";
 import { memberOf, refreshOwn } from "./shares";
 
 export const SYNC_EVERY_MS = 20_000;
@@ -129,8 +130,9 @@ async function exchange(context: PeerContext, squadId: string, peerId: string): 
   if (!squad || !member) return false;
   const addr = memberAddr(peerId, member);
   let members: Record<string, MemberRecord>;
+  let plans: PlanLeft[];
   try {
-    members = await squadSync(network, addr, squad);
+    ({ members, plans } = await squadSwap(network, addr, squad, ownPlans(store, clock(context))));
   } catch (error) {
     // Only silence means offline. A refusal in one squad says nothing about the others.
     if (!(error instanceof PeerError)) {
@@ -147,6 +149,7 @@ async function exchange(context: PeerContext, squadId: string, peerId: string): 
   if (!current) return false;
   const changed = mergeSquad(current, network.id, members, clock(context));
   store.reached.set(peerId, true);
+  notePlans(store, peerId, plans, clock(context));
   const auth = { kind: "squad", squadId, secret: current.secret } as const;
   const added = await swapLedger(context, addr, auth, current).catch(() => false);
   return changed || added;

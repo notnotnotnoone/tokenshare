@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { api, explain } from "../lib/api";
-import { compactTokens, durationText, expiryText, headline, percentText, plural, type Friend } from "../lib/model";
+import { compactTokens, countdown, durationText, expiryText, headline, percentText, plural, windowName, type Friend } from "../lib/model";
 import { waitingText, type Person } from "../lib/people";
-import { Avatar, CopyButton, Problem, Sheet } from "./ui";
+import { Avatar, CopyButton, Line, Problem, Sheet } from "./ui";
 
 /** Everything between you and one person, or what a whole squad draws from. */
 export function PersonSheet({
@@ -26,6 +26,7 @@ export function PersonSheet({
   const [problem, setProblem] = useState("");
   const { name, gives, gets } = person;
   let where = person.online ? "Online" : "Offline";
+  if (person.online === false && person.plansAt) where = `Offline. Last seen ${countdown(now - person.plansAt)} ago`;
   if (everyone) where = "They all draw from the same amount, first come, first served.";
   else if (person.online === null) where = "Not in a squad with you";
 
@@ -38,6 +39,22 @@ export function PersonSheet({
           <p className="muted text-[13px]">{where}</p>
         </div>
       </div>
+
+      {person.plans.length > 0 && (
+        <>
+          <h3>Left on their plan</h3>
+          <div className="grid gap-1">
+            {person.plans.flatMap(({ tool, windows }) =>
+              windows.map(({ window, left, resetsAt }) => (
+                <Line key={`${tool} ${window}`} label={`${tool}, ${windowName(window)}`}>
+                  {percentText(left)}
+                  {resetsAt && <span className="muted font-normal"> · resets in {countdown(Date.parse(resetsAt) - now)}</span>}
+                </Line>
+              )),
+            )}
+          </div>
+        </>
+      )}
 
       {!everyone && (
         <>

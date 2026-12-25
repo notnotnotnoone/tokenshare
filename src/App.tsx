@@ -250,7 +250,7 @@ export default function App() {
   let person: Person | undefined;
   if (open?.sheet === "person") {
     if (squad && open.key === everyoneKey(squad)) {
-      person = { key: open.key, peerId: null, name: "Everyone", online: null, color: friendColor("Everyone"), gives: [], gets: forEveryone(squad, friends) };
+      person = { key: open.key, peerId: null, name: "Everyone", online: null, color: friendColor("Everyone"), gives: [], gets: forEveryone(squad, friends), plans: [], plansAt: null };
     } else person = [...squadPeople, ...outsiders(data, friends, borrowed)].find((p) => p.key === open.key);
   }
   const canShare = !!squad && !!person && (person.peerId !== null || (person.key === everyoneKey(squad) && squadPeople.length > 1));

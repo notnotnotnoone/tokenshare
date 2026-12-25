@@ -253,6 +253,12 @@ export const quotaReading = z.object({
   windows: z.array(quotaWindow),
 });
 
+/** What someone in a squad has left on one of their own tools. */
+export const planLeft = z.object({
+  tool: z.string().min(1).max(80),
+  windows: z.array(z.object({ window: z.enum(["session", "weekly"]), left: percent, resetsAt: orNull(isoTime) })).min(1).max(2),
+});
+
 export const persistedState = z.object({
   /** 1 for files written by the Rust app, which had no such field. */
   schema: z.number().int().default(1),
@@ -310,4 +316,5 @@ export type ToolCheck = z.infer<typeof toolCheck>;
 export type QuotaSource = z.infer<typeof quotaSource>;
 export type QuotaWindow = z.infer<typeof quotaWindow>;
 export type QuotaReading = z.infer<typeof quotaReading>;
+export type PlanLeft = z.infer<typeof planLeft>;
 export type PersistedState = z.infer<typeof persistedState>;

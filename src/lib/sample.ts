@@ -3,7 +3,7 @@
  * Pick a situation with ?sample=empty, manual, one, many, paused, drained, spent, onmaya, signedout, bare, nosquad, alone, duo,
  * offers, port, offline, update or update-mac.
  */
-import type { BorrowedGrant, Check, CodePreview, DashboardSnapshot, Ends, Goal, Grant, GrantPolicy, MemberScore, Offer, PlanWindow, Recipient, Redeemed, Report, Setup, Squad, SquadMember, ToolCheck } from "../types";
+import type { BorrowedGrant, Check, CodePreview, DashboardSnapshot, Ends, Goal, Grant, GrantPolicy, MemberScore, Offer, PlanLeft, PlanWindow, Recipient, Redeemed, Report, Setup, Squad, SquadMember, ToolCheck } from "../types";
 import type { CreateGrantInput, ShareLimits, ShareWithInput } from "./api";
 import { planWindow } from "./model";
 
@@ -101,10 +101,23 @@ const member = (peerId: string, displayName: string, donatedUsd: number, consume
   turnsConsumed: 0,
 });
 
-const mate = (peerId: string, name: string, online = true): SquadMember => ({ peerId, name, online });
+const mate = (peerId: string, name: string, online = true, plans: PlanLeft[] = []): SquadMember => ({
+  peerId,
+  name,
+  online,
+  plans,
+  plansAt: plans.length ? iso(online ? 0 : -190 * MIN) : null,
+});
+const left = (tool: string, session: number, weekly: number): PlanLeft => ({
+  tool,
+  windows: [
+    { window: "session", left: session, resetsAt: iso(110 * MIN) },
+    { window: "weekly", left: weekly, resetsAt: iso(4000 * MIN) },
+  ],
+});
 const me = () => mate("me", "Robin");
 
-const nightShift = (): Squad => ({ id: "squad-night", name: "Night Shift", members: [me(), mate("maya", "Maya"), mate("jonas", "Jonas"), mate("tom", "Tom", false)] });
+const nightShift = (): Squad => ({ id: "squad-night", name: "Night Shift", members: [me(), mate("maya", "Maya", true, [left("Claude Code", 41, 66), left("OpenCode", 100, 88)]), mate("jonas", "Jonas", true, [left("Claude Code", 71, 34)]), mate("tom", "Tom", false, [left("Claude Code", 8, 52)])] });
 
 /** Something of yours sent straight to people in a squad. */
 function sent(squadId: string, to: Recipient[], g: Grant, everyone = false, startSecs: number | null = null): Grant {

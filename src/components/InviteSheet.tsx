@@ -81,7 +81,7 @@ export function InviteSheet({
     <Sheet title="Your invite" small onClose={onClose}>
       <h2>{alone ? "Send this to your friend" : `Invite someone to ${squadTitle(squad, nodeId)}`}</h2>
       <p>They paste it into TokenShare once. After that you can share with each other without codes.</p>
-      <p className="muted mt-2 text-[13px]">Anyone who has the invite can join, but nobody can use your plan until you share it with them.</p>
+      <p className="muted mt-2 text-[13px]">Anyone who has the invite can join. You'll all see how much each other has left, but nobody can use your plan until you share it.</p>
       <div className="actions">
         <CopyButton text={code} onError={setProblem}>
           Copy invite only

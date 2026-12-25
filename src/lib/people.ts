@@ -1,6 +1,6 @@
 // Who you share with: the people in a squad, what goes each way, and anyone you only swap codes with.
 import type { CSSProperties } from "react";
-import type { DashboardSnapshot, Grant, Offer, Squad } from "../types";
+import type { DashboardSnapshot, Grant, Offer, PlanLeft, Squad } from "../types";
 import { durationText, friendColor, joinNames, shareText, WINDOW_SECS, type Borrowed, type Friend } from "./model";
 
 export interface Person {
@@ -16,6 +16,9 @@ export interface Person {
   gives: Borrowed[];
   /** What you share with them, without what everyone draws from. */
   gets: Friend[];
+  /** What they have left on their own plans, if they said. */
+  plans: PlanLeft[];
+  plansAt: number | null;
 }
 
 const others = (squad: Squad, nodeId: string) => squad.members.filter((member) => member.peerId !== nodeId);
@@ -50,6 +53,8 @@ export function peopleIn(data: DashboardSnapshot, squad: Squad, friends: Friend[
       name,
       online: member.online,
       color: friendColor(member.name),
+      plans: member.plans ?? [],
+      plansAt: member.plansAt ? Date.parse(member.plansAt) : null,
       gives: gives.get(member.peerId)!,
       gets: friends.filter((f) => f.to && !f.everyone && f.to[0]?.peerId === member.peerId && !f.revoked),
     };
@@ -65,7 +70,7 @@ export function outsiders(data: DashboardSnapshot, friends: Friend[], borrowed: 
   const people = new Map<string, Person>();
   const find = (name: string) => {
     const key = `code:${name.trim().toLowerCase()}`;
-    const person = people.get(key) ?? { key, peerId: null, name, online: null, color: friendColor(name), gives: [], gets: [] };
+    const person = people.get(key) ?? { key, peerId: null, name, online: null, color: friendColor(name), gives: [], gets: [], plans: [], plansAt: null };
     people.set(key, person);
     return person;
   };

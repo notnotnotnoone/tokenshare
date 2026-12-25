@@ -206,7 +206,7 @@ function Found({ preview }: { preview: CodePreview }) {
             ? `A squad with ${plural(preview.members, "person", "people")}. Invited by ${preview.invitedBy}.`
             : `${preview.invitedBy} invited you.`}
         </span>
-        <span>Joining doesn't share anything. Each of you decides that later.</span>
+        <span>You'll see how much each other has left. Nobody can use a plan until it's shared.</span>
       </div>
     );
   }

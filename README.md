@@ -121,7 +121,7 @@ While the app is open, commands that change things ask it to do the work, so the
 
 ## How sharing works
 
-1. **Invite.** Press **Invite a friend** and send them the `SQ-...` invite. They paste it into **Enter a code** (or press Ctrl+V / Cmd+V anywhere on the board). You do this once per friend, and it shares nothing by itself.
+1. **Invite.** Press **Invite a friend** and send them the `SQ-...` invite. They paste it into **Enter a code** (or press Ctrl+V / Cmd+V anywhere on the board). You do this once per friend, and nobody can use anything yet.
 2. **Share.** Press **Share** next to their name and pick the tools, how much and how long: say 20% of every 5-hour limit for 7 days, 10% of your weekly limit for 2 hours, or $15. They press **Accept**, and TokenShare adds each tool to their T3 Code (something like *"Sam's Claude Code"*) together with what's left on it. T3 Code picks up the change without a restart.
 3. **Work.** They open a project in T3 Code and pick your provider. Each turn runs on your computer, in its own copy of their project under `~/.tokenshare/worktrees/`, with its own tool process, so several friends can use your quota at once. A thread reopened later gets the same folder, because tools look threads up by folder.
 4. **Sync back.** Before and after each turn, changes travel through the project's git remote. Uncommitted edits are included. Nothing touches their current branch or staging area. Temporary `refs/tokenshare/<session>` refs on the remote are removed when the session ends. If a returning edit conflicts with something they changed, their files are left as they are, the friend's version is kept as a `.patch` file in the project's `.git` folder, and files as they were before the turn are kept under `refs/tokenshare-backup`.
@@ -132,7 +132,8 @@ Your T3 Code chats and history stay yours. A borrower can open only threads they
 
 A squad is the people you share with. Two of you are a duo, and it becomes a squad when a third person joins with the same invite. You can be in several, and naming them is optional.
 
-- **Joining shares nothing.** People in a squad can offer each other shares; nobody can use your plan until you share it.
+- **Joining lets nobody use your plan** until you share it.
+- **You see how much each other has left.** Everyone in the squad sees everyone's 5-hour and weekly limits, and the ledger shows who gave and took what. Anyone who joins with the invite sees them too.
 - **Share with one person or with Everyone.** Everyone draws from one amount, first come, first served, and it covers the people in the squad at that moment, not whoever joins later.
 - **The first share has to be accepted,** once per person and tool. More from the same person on the same tool goes straight in. A length of time starts when they accept.
 - **It waits if they're offline.** The board shows what hasn't arrived or been accepted yet, and you can cancel it.
@@ -153,7 +154,7 @@ For someone you don't want to invite, the **…** menu on the board has **Make a
 Everything about your quota in one place:
 
 - **Your plan** shows your 5-hour session limit and your weekly limit as separate bars, and the floor where friends get stopped. It warns you when your own use eats into what you promised.
-- **The people tile** lists everyone in your squad: what you get from them, what they get from you, how much is left each way, and anything waiting for an answer. Click someone for the details, or to stop sharing.
+- **The people tile** lists everyone in your squad: how much they have left on their own plan, what you get from them, what they get from you, and anything waiting for an answer. Click someone for the details, or to stop sharing.
 - **Live** shows who is running on your plan right now, with turns, tokens and estimated spend.
 - **Used by friends** and **Next resets** show your total and when each friend's limit resets.
 - **Squad ledger** ranks the group by what they lent and took. It is the one place the app lets its hair down.

@@ -179,8 +179,15 @@
   }
 
   /* "Waiting for Bartholomew to accept" needs more room than a bar does. */
-  .lane:has(.lane-note) {
+  .lane:has(.lane-note, .lane-plan) {
     grid-template-columns: 60px minmax(0, 1fr) auto;
+  }
+
+  .lane-plan {
+    display: flex;
+    gap: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .now-tag {
@@ -258,7 +265,16 @@
 
   @media (max-width: 899px) {
     .lane {
-      grid-template-columns: 58px minmax(0, 1fr) 62px;
+      gap: 8px;
+      grid-template-columns: 54px minmax(0, 1fr) 62px;
+    }
+
+    .lane:has(.lane-note, .lane-plan) {
+      grid-template-columns: 54px minmax(0, 1fr) auto;
+    }
+
+    .lane-plan {
+      gap: 8px;
     }
 
     .lane .ticks {

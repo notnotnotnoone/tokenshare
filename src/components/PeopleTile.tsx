@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Users } from "lucide-react";
-import { friendColor, joinNames, percentText, type Borrowed, type Friend } from "../lib/model";
+import { friendColor, joinNames, percentText, windowName, type Borrowed, type Friend } from "../lib/model";
 import { forEveryone, offerText, outsiders, peopleIn, squadKind, squadTitle, waitingText, type Person } from "../lib/people";
-import type { DashboardSnapshot, Offer, Squad } from "../types";
+import type { DashboardSnapshot, Offer, PlanLeft, Squad } from "../types";
 import { Avatar, Menu } from "./ui";
 
 const TICKS = 12;
@@ -206,16 +206,31 @@ function PersonRow({ person, onOpen, onShare }: { person: Person; onOpen: (key: 
           Share
         </button>
       )}
-      <Lanes gives={person.gives} gets={person.gets} none="Nothing shared yet" />
+      <Lanes plans={person.plans} gives={person.gives} gets={person.gets} none="Nothing shared yet" />
     </li>
   );
 }
 
-/** What goes each way, one line per tool. */
-function Lanes({ gives, gets, none }: { gives: Borrowed[]; gets: Friend[]; none: string }) {
-  if (!gives.length && !gets.length) return <p className="lanes muted">{none}</p>;
+/** What they have left themselves, then what goes each way, one line per tool. */
+function Lanes({ plans = [], gives, gets, none }: { plans?: PlanLeft[]; gives: Borrowed[]; gets: Friend[]; none: string }) {
+  if (!plans.length && !gives.length && !gets.length) return <p className="lanes muted">{none}</p>;
   return (
     <div className="lanes">
+      {plans.map(({ tool, windows }) => (
+        <div key={tool} className="lane">
+          <span className="muted">Has left</span>
+          <span className="truncate" title={tool}>
+            {tool}
+          </span>
+          <span className="lane-plan">
+            {windows.map(({ window, left }) => (
+              <span key={window} title={`${percentText(left)} of their ${windowName(window)} left`}>
+                <span className="muted">{window === "session" ? "5-hour" : "Weekly"}</span> {percentText(left)}
+              </span>
+            ))}
+          </span>
+        </div>
+      ))}
       {gives.map((b) => (
         <Lane
           key={b.id}

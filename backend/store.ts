@@ -7,7 +7,7 @@ import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { silentLog, type Log } from "./log";
 import { registerSecret } from "./redact";
-import { persistedState, type ActiveSession, type PersistedState, type QuotaReading } from "./types";
+import { persistedState, type ActiveSession, type PersistedState, type PlanLeft, type QuotaReading } from "./types";
 import { errorText, serial, shortName, writeAtomic } from "./util";
 
 /** 1 is the Rust app, 2 is 0.4, and 3 ended squad pools. */
@@ -44,6 +44,8 @@ export class Store {
   readonly quotaReadings = new Map<string, QuotaReading>();
   /** Which squad members answered the last time we tried, by peer id. */
   readonly reached = new Map<string, boolean>();
+  /** What squad members said they have left on their own plans, by peer id. */
+  readonly plans = new Map<string, { plans: PlanLeft[]; at: number }>();
   /** Friends' shares that T3 Code on this computer has open, once per session. */
   #using: string[] = [];
   #queue = serial();

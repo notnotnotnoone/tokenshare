@@ -1,6 +1,6 @@
 // Messages between computers. Every one is one line of JSON and is parsed with these before use.
 import { z } from "zod";
-import { borrowedQuota, grantTicket, isoTime, MAX_SECS, memberRecord, plainId, usageRecord } from "./types";
+import { borrowedQuota, grantTicket, isoTime, MAX_SECS, memberRecord, plainId, planLeft, usageRecord } from "./types";
 
 export const ALPN_ACP = "tokenshare/acp/2";
 export const ALPN_CONTROL = "tokenshare/control/2";
@@ -56,6 +56,9 @@ export const lenderFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("error"), message: z.string() }),
 ]);
 
+/** What the sender has left on their own plans. A bad one is dropped instead of breaking the sync. */
+const ownPlans = z.array(planLeft).max(16).default(() => []).catch(() => []);
+
 /** How a caller shows it may swap ledger records. */
 export const gossipAuth = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("grant"), grantId: plainId, secret: plainId }),
@@ -71,6 +74,7 @@ export const controlRequest = z.discriminatedUnion("type", [
     secret: plainId,
     members: z.record(z.string(), memberRecord),
     sentAt: isoTime.optional(),
+    plans: ownPlans,
   }),
   /** Shares for the person asked, repeated until they answer. */
   z.object({
@@ -89,7 +93,7 @@ export const controlError = z.enum(["unknownGrant", "notMember", "badRequest", "
 export const controlResponse = z.discriminatedUnion("type", [
   z.object({ type: z.literal("quota"), quota: borrowedQuota }),
   z.object({ type: z.literal("gossipAck"), records: z.array(usageRecord).max(5000) }),
-  z.object({ type: z.literal("squad"), members: z.record(z.string(), memberRecord) }),
+  z.object({ type: z.literal("squad"), members: z.record(z.string(), memberRecord), plans: ownPlans }),
   z.object({ type: z.literal("offerAnswer"), answer: z.enum(["asked", "accepted", "declined"]) }),
   z.object({ type: z.literal("error"), message: z.string(), code: controlError.default("other") }),
 ]);

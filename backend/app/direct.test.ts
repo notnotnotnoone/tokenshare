@@ -2,9 +2,10 @@ import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ShareWithInput } from "../../src/lib/api";
 import { admit } from "../lender/admit";
+import { ownPlans, plansOf } from "../peer/plans";
 import { syncAll } from "../peer/sync";
 import { Turns } from "../quota/turns";
-import type { AcpHello } from "../wire";
+import { controlRequest, type AcpHello } from "../wire";
 import { removeBorrowedGrant } from "./borrowed";
 import { redeemCode, revokeGrant } from "./codes";
 import { dashboardParts } from "./dashboard";
@@ -288,5 +289,44 @@ describe("sharing with someone in a squad", () => {
     const squad = await createSquad(ana, "");
     await expect(shareWith(ana, share(squad.id, null))).rejects.toThrow("Add someone to the squad first.");
     await expect(shareWith(ana, share(squad.id, "peer-nobody"))).rejects.toThrow("aren't in that squad");
+  });
+});
+
+describe("what people in a squad have left", () => {
+  it("reaches everyone in it, as each person last said it", async () => {
+    const { people: [ana, bo, cy], squadId } = await group("Ana", "Bo", "Cy");
+    const seenBy = (computer: Computer, who: Computer) =>
+      dashboardParts(computer).squads.find((s) => s.id === squadId)!.members.find((m) => m.peerId === who.network.id)!.plans;
+
+    expect(seenBy(bo, ana)).toEqual(ownPlans(ana.store, ana.time));
+    expect(seenBy(cy, ana)).toEqual(ownPlans(ana.store, ana.time));
+    expect(seenBy(bo, ana)![0].tool).toBe("Claude Code");
+    // Bo's own limits were never read, so there is nothing to say about them.
+    expect(seenBy(ana, bo)).toEqual([]);
+
+    ana.store.quotaReadings.clear();
+    await sync(bo);
+    expect(seenBy(bo, ana)).toEqual([]);
+  });
+
+  it("stops telling someone who left", async () => {
+    const { people: [ana, bo], squadId } = await group("Ana", "Bo");
+    await leaveSquad(bo, squadId);
+    bo.store.plans.clear();
+    await sync(ana);
+    await sync(bo);
+    expect(bo.store.plans.size).toBe(0);
+  });
+
+  it("forgets a limit once it has started over", async () => {
+    const { people: [ana, bo] } = await group("Ana", "Bo");
+    const resets = ownPlans(ana.store, ana.time)[0].windows.map((w) => Date.parse(w.resetsAt!));
+    expect(plansOf(bo.store, ana.network.id, Math.max(...resets) + 1)).toBeNull();
+  });
+
+  it("still syncs when the numbers make no sense", () => {
+    const request = { type: "squadSync", squadId: "squad-1", secret: "s", members: {}, plans: [{ tool: "", windows: "x" }] };
+    expect(controlRequest.parse(request)).toMatchObject({ plans: [] });
+    expect(controlRequest.parse({ ...request, plans: undefined })).toMatchObject({ plans: [] });
   });
 });

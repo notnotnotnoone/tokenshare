@@ -6,6 +6,7 @@ import { leaveSquad as markLeft, newSquad, presentMembers } from "../domain/squa
 import { encodeSquadInvite } from "../domain/ticket";
 import { memberAddr, squadSync } from "../peer/client";
 import type { PeerContext } from "../peer/context";
+import { plansOf } from "../peer/plans";
 import { memberOf, refreshOwn } from "../peer/shares";
 import { syncSquad } from "../peer/sync";
 import type { Store } from "../store";
@@ -44,7 +45,16 @@ function buildSquadView(context: AppContext, squad: Squad): SquadView {
       { peerId: me, name: context.store.state.displayName, online: true },
       ...presentMembers(squad)
         .filter(([peer]) => peer !== me)
-        .map(([peer, { name }]) => ({ peerId: peer, name, online: context.store.reached.get(peer) === true })),
+        .map(([peer, { name }]) => {
+          const said = plansOf(context.store, peer, clock(context));
+          return {
+            peerId: peer,
+            name,
+            online: context.store.reached.get(peer) === true,
+            plans: said?.plans ?? [],
+            plansAt: said ? new Date(said.at).toISOString() : null,
+          };
+        }),
     ],
   };
 }

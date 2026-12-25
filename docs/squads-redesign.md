@@ -14,6 +14,7 @@ them, with no code to copy or paste.
 - A name is optional. Without one, a group shows its members' names.
 - In a group of two, "Everyone" is hidden because it would mean the same person.
 - Joining gives nobody access to anything until someone shares.
+- Everyone in a group sees how much the others have left on their own 5-hour and weekly limits.
 - Someone in two of your groups is one person. A share with them shows in both and counts once.
 
 ## Sharing

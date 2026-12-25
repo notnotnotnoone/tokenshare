@@ -2,7 +2,7 @@
 import { isIP } from "node:net";
 import type { z } from "zod";
 import { receiveAs, type Channel, type Network, type PeerAddr } from "../net/channel";
-import type { BorrowedQuota, GrantTicket, MemberRecord, Offer, Squad, UsageRecord } from "../types";
+import type { BorrowedQuota, GrantTicket, MemberRecord, Offer, PlanLeft, Squad, UsageRecord } from "../types";
 import { withTimeout } from "../util";
 import {
   ALPN_CONTROL,
@@ -143,8 +143,19 @@ export async function squadSync(
   squad: Squad,
   timeoutMs = PEER_TIMEOUT_MS,
 ): Promise<Record<string, MemberRecord>> {
-  const request = { type: "squadSync", squadId: squad.id, secret: squad.secret, members: squad.members } as const;
-  const { members } = await ask(network, addr, request, "squad", timeoutMs);
-  if (Object.keys(members).length > MAX_SYNC_MEMBERS) throw new Error("That squad is too big.");
-  return members;
+  return (await squadSwap(network, addr, squad, [], timeoutMs)).members;
+}
+
+/** The same, and each side also says what it has left on its own plans. */
+export async function squadSwap(
+  network: Network,
+  addr: PeerAddr,
+  squad: Squad,
+  plans: PlanLeft[],
+  timeoutMs = PEER_TIMEOUT_MS,
+): Promise<{ members: Record<string, MemberRecord>; plans: PlanLeft[] }> {
+  const request = { type: "squadSync", squadId: squad.id, secret: squad.secret, members: squad.members, plans } as const;
+  const answer = await ask(network, addr, request, "squad", timeoutMs);
+  if (Object.keys(answer.members).length > MAX_SYNC_MEMBERS) throw new Error("That squad is too big.");
+  return { members: answer.members, plans: answer.plans };
 }

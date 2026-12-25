@@ -186,6 +186,15 @@ export interface SquadMember {
   name: string;
   /** Whether we could reach them the last time we tried. Always true for you. */
   online: boolean;
+  /** What they have left on their own plans. Missing for you, empty when nothing is known. */
+  plans?: PlanLeft[];
+  /** When they said so. */
+  plansAt?: string | null;
+}
+
+export interface PlanLeft {
+  tool: string;
+  windows: { window: PlanWindow; left: number; resetsAt?: string | null }[];
 }
 
 /** People who can send each other shares. Two of them are a duo. */

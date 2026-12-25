@@ -200,7 +200,7 @@ A solid panel with its name at the top left and at most one control at the top r
 
 ### People tile
 
-The signature component. One row per person: avatar, name, a Share button, then a line per tool for what you get and what they get, with twelve ticks and the percent left in that person's color. A share that isn't running yet says why in words instead of ticks. The whole row opens that person's sheet. "Everyone" is the last row once there are three of you, and people you only swapped codes with sit under "Not in a squad". A share waiting for your answer is a solid card in the sender's color at the top, above everything else, whichever squad it came from.
+The signature component. One row per person: avatar, name, a Share button, then a line per tool for their own plan (5-hour and weekly left, as numbers), what you get and what they get, with twelve ticks and the percent left in that person's color. A share that isn't running yet says why in words instead of ticks. The whole row opens that person's sheet. "Everyone" is the last row once there are three of you, and people you only swapped codes with sit under "Not in a squad". A share waiting for your answer is a solid card in the sender's color at the top, above everything else, whichever squad it came from.
 
 The title becomes a picker when you are in more than one squad. Less common actions (invite, one-time code, another squad, leave) live in the "…" menu beside it.
 
