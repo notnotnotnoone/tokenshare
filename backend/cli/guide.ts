@@ -25,14 +25,9 @@ Before someone shares, make sure they know this: a friend's prompts run on their
 
 ## Installing TokenShare
 
-Once TokenShare has opened once, its command is written to \`~/.tokenshare/bin/tokenshare\` (\`tokenshare.cmd\` on Windows). A copy also sits next to the app:
+Once TokenShare has opened once, its command is written to \`~/.tokenshare/bin/tokenshare\` (\`tokenshare.cmd\` on Windows).
 
-| System | Folder |
-| --- | --- |
-| Windows | \`%LOCALAPPDATA%\\TokenShare\` |
-| macOS | \`/Applications/TokenShare.app/Contents/MacOS\` |
-
-Otherwise:
+If it isn't there, TokenShare is not installed, has never been opened, or is older than 0.4.0. To install it:
 
 1. Read the latest release: \`https://api.github.com/repos/notnotnotnoone/tokenshare/releases/latest\`.
 2. Pick the file for this computer: the \`.exe\` on Windows, or the \`.dmg\` on a Mac with Apple Silicon. On an Intel Mac or Linux, build from source as the README describes.

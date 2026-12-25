@@ -19,10 +19,10 @@ jobs:
         include:
           - runner: macos-15
             name: macos-apple-silicon
-            files: target/release/bundle/dmg/*.dmg
+            files: release/*.dmg
           - runner: windows-2022
             name: windows
-            files: target/release/bundle/nsis/*-setup.exe
+            files: release/*-setup.exe
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -33,25 +33,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # Hundreds of packages that rarely change. Without this they are compiled again every time.
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: rust-${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-${{ matrix.name }}-
-      # A saved copy can hold the last version's installer, which must not be uploaded again.
-      - run: rm -rf target/release/bundle
       - run: npm ci
-      # The desktop app embeds the built UI, so it has to exist before the Rust tests compile.
+      - run: npm run typecheck
+      - run: npm test
       - run: npm run build
-      - run: |
-          git config --global user.name ci
-          git config --global user.email ci@example.invalid
-      - run: cargo test --workspace --no-fail-fast
-      - run: npm run installer
+      - run: npm run test:e2e
+      # electron-builder.yml picks the platform's target: dmg arm64 on macOS, nsis x64 on Windows.
+      - run: npm run dist -- --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: TokenShare-${{ matrix.name }}

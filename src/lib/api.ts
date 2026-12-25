@@ -82,7 +82,7 @@ const fallbackPrompt = (problem = "The window opens but nothing in it answers.")
 What I saw:
 > ${problem}
 
-Its own window couldn't gather more. The \`tokenshare\` command next to the app checks everything: run \`tokenshare doctor --json\` by its full path, and \`tokenshare guide\` for how the pieces connect. The log is in ~/.tokenshare/logs. The source is ${REPOSITORY}.
+Its own window couldn't gather more. The \`tokenshare\` command in ~/.tokenshare/bin checks everything: run \`tokenshare doctor --json\` by its full path, and \`tokenshare guide\` for how the pieces connect. The log is in ~/.tokenshare/logs. The source is ${REPOSITORY}.
 
 Ask me before installing anything. Never ask me to paste a TS- or SQ- code here.`;
 
