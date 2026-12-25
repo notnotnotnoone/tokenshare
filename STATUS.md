@@ -5,12 +5,10 @@ this branch is `release/v0.4.0`: the same commits without the internal audit not
 
 ## Next
 
-1. Fix what the two final reviews (security, parity) report.
-2. Delete `crates/`, `src-tauri/`, `Cargo.*`, `scripts/installer.mjs`, `quickstart.*`,
-   `docs/PLAN.md` and `docs/port-brief.md`.
-3. Push `release/v0.4.0`, run `gh workflow run macos.yml --ref release/v0.4.0` until Windows and
+1. Fix what the final security review reports (the parity review's findings are fixed).
+2. Push `release/v0.4.0`, run `gh workflow run macos.yml --ref release/v0.4.0` until Windows and
    macOS are green.
-4. `gh release create v0.4.0 --target release/v0.4.0 --prerelease` (the build runs on publish and
+3. `gh release create v0.4.0 --target release/v0.4.0 --prerelease` (the build runs on publish and
    attaches the installers). Pre-release until it has been tried between two real computers.
 
 v0.3.0 has no auto-updater, so a release installs nothing on anyone's computer by itself.
