@@ -1,0 +1,96 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { holdFolder, isHeld, Store } from "./store";
+
+let dir: string;
+beforeEach(() => (dir = mkdtempSync(join(tmpdir(), "ts-store-"))));
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** As written by the first Rust version. */
+const OLD = {
+  displayName: "Lee",
+  lendingEnabled: true,
+  daemonPort: 4242,
+  lenderRemainingPct: 100.0,
+  localProviders: [],
+  issuedGrants: [
+    {
+      id: "grant-1", providerInstanceId: "ts-1", label: "Lee's Claude", lenderName: "Lee", borrowerName: "Bo",
+      localProviderId: "claude-code", secret: "s",
+      policy: { mode: "combined", maxCostUsd: 15.0, maxTokens: null, lenderMinRemainingPct: 30.0, windowSecs: 18000 },
+      usage: { usedCostUsd: 1.0, usedTokens: 5, turns: 1, windowStartedAt: "2026-01-01T00:00:00Z" },
+      revoked: false, createdAt: "2026-01-01T00:00:00.123456789Z",
+    },
+  ],
+  borrowedGrants: [
+    {
+      ticket: {
+        version: 1, grantId: "g", providerInstanceId: "ts-2", displayName: "Jo's Claude", lenderName: "Jo",
+        lenderNodeId: "n", lenderRelayUrl: null, secret: "s",
+        policy: { mode: "perFriendBudget", maxCostUsd: 5.0, maxTokens: null, lenderMinRemainingPct: null, windowSecs: null },
+      },
+      quota: {
+        grantId: "g", providerInstanceId: "ts-2", displayName: "Jo's Claude", policyMode: "perFriendBudget",
+        usedPercent: 3.0, lenderRemainingPct: null, lenderFloorPct: null, resetsAt: null, online: true, revoked: false,
+      },
+      t3Configured: true, addedAt: "2026-01-01T00:00:00Z",
+    },
+  ],
+  ledger: { records: {} },
+};
+
+describe("Store", () => {
+  it("loads a state file from the Rust app, keeping a copy of it", async () => {
+    writeFileSync(join(dir, "state.json"), JSON.stringify(OLD));
+    const store = await Store.open(dir);
+    expect(store.loadError).toBeNull();
+    expect([store.state.issuedGrants.length, store.state.borrowedGrants.length, store.state.squads.length]).toEqual([1, 1, 0]);
+    expect(store.state.lenderRemainingPct).toBeNull();
+    expect(JSON.parse(readFileSync(join(dir, "state.v030.json"), "utf8"))).toEqual(OLD);
+    const again = await Store.open(dir);
+    expect(again.state).toEqual(store.state);
+  });
+
+  it("sets an unreadable file aside and says so, instead of wiping it", async () => {
+    writeFileSync(join(dir, "state.json"), "{ not json");
+    const store = await Store.open(dir);
+    expect(store.loadError).toMatch(/started fresh/);
+    const aside = readdirSync(dir).find((name) => name.startsWith("state.unreadable-"))!;
+    expect(readFileSync(join(dir, aside), "utf8")).toBe("{ not json");
+  });
+
+  it("saves changes made at the same time", async () => {
+    const store = await Store.open(dir);
+    await Promise.all([1, 2, 3, 4, 5].map((n) => store.update((s) => void (s.daemonPort = 5000 + n))));
+    expect((await Store.open(dir)).state.daemonPort).toBe(5005);
+  });
+
+  it("keeps one network key", async () => {
+    const store = await Store.open(dir);
+    const first = await store.identity();
+    expect(first.length).toBe(32);
+    expect(await (await Store.open(dir)).identity()).toEqual(first);
+  });
+
+  it("lets only one program hold the folder", async () => {
+    const release = await holdFolder(dir);
+    expect(await isHeld(dir)).toBe(true);
+    await expect(holdFolder(dir)).rejects.toThrow("Another TokenShare");
+    await release();
+    expect(await isHeld(dir)).toBe(false);
+    await (await holdFolder(dir))();
+  });
+
+  it("counts a share as in use until its last session ends", async () => {
+    const store = await Store.open(dir);
+    const one = store.useShare("g");
+    const two = store.useShare("g");
+    one();
+    one();
+    expect(store.using()).toEqual(["g"]);
+    two();
+    expect(store.using()).toEqual([]);
+  });
+});
