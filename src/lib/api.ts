@@ -88,7 +88,7 @@ Ask me before installing anything. Never ask me to paste a TS- or SQ- code here.
 
 /** Whether an agent could do something about an error, unlike a mistyped code, expired invite, or missing input. */
 export function agentCanHelp(message: string) {
-  return !/^(That code|This code|This is your own code|That squad|That duration|This page only works|There's no code|You're already in|You already have|Someone has already started|TokenShare can't read|Add |Enter |Pick |Give |Switch to dollars|Duration |Limits have|Couldn't reach the clipboard)|no longer exists|isn't ready to share yet\. Open Settings/.test(
+  return !/^(That code|This code|This is your own|You made this code|All of that limit|This share can't|That squad|That duration|This page only works|There's no code|You're already in|You already have|Someone has already started|TokenShare can't read|Add |Enter |Pick |Give |Switch to dollars|Duration |Limits have|Couldn't reach the clipboard)|no longer exists|isn't ready to share yet\. Open Settings/.test(
     message,
   );
 }
