@@ -20,7 +20,7 @@ The installer isn't code-signed yet. Windows SmartScreen will ask you to confirm
 
 ### macOS
 
-For macOS 13.3 or newer, download the `.dmg` for your Mac from the [latest release](https://github.com/notnotnotnoone/tokenshare/releases/latest): `aarch64` for Apple Silicon (M1 and later), `x64` for Intel.
+For macOS 13.3 or newer, download the `.dmg` from the [latest release](https://github.com/notnotnotnoone/tokenshare/releases/latest). It needs a Mac with Apple Silicon (M1 or later). Intel Macs can [build from source](#build-from-source).
 
 1. Open the `.dmg` and drag TokenShare into **Applications**. Run it from there, because T3 Code is told where the app is.
 2. Open it once. macOS will refuse, since the app isn't signed with an Apple developer account.
@@ -174,7 +174,7 @@ TokenShare is **0.3.0** and early. What has been checked and what hasn't:
 
 - **Built and tested on Windows 11, x64.** Percentage shares, multi-tool codes and squads are new in 0.2.0 and covered by automated tests, but not yet used by hand between real people.
 - **Setup with an agent is new in 0.3.0.** The `tokenshare` command and the setup screen were tried on a computer that already had the tools. An agent hasn't yet done a full setup on a clean one.
-- **macOS has not been tried by hand on a Mac.** A GitHub Actions job runs the tests and builds the `.dmg` for Apple Silicon and Intel.
+- **macOS has not been tried by hand on a Mac.** A GitHub Actions job runs the tests and builds the `.dmg` for Apple Silicon.
 - **Linux builds from source but is untested by us.**
 - **Sharing is covered by automated two-computer tests**, including a lender restart while a code is already in use. It has not yet been tried by hand between two separate computers, and redeeming a code into T3 Code on another person's machine has not been tested end to end.
 - **No sandbox**, no code signing, and no installer for Linux.

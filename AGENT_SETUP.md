@@ -34,7 +34,7 @@ If `tokenshare` is already on this computer, skip this. It sits next to the app:
 Otherwise:
 
 1. Read the latest release: `https://api.github.com/repos/notnotnotnoone/tokenshare/releases/latest`.
-2. Pick the file for this computer: the `.exe` on Windows, or the `aarch64` (Apple Silicon) or `x64` (Intel) `.dmg` on macOS. On Linux, build from source as the README describes.
+2. Pick the file for this computer: the `.exe` on Windows, or the `.dmg` on a Mac with Apple Silicon. On an Intel Mac or Linux, build from source as the README describes.
 3. Download it from the `browser_download_url` in that answer, and nowhere else.
 4. Compare its SHA-256 with the `digest` of the same file in that answer. If they differ or there is no digest, stop and tell the user.
 5. Tell the user what you are about to run and that it isn't signed. After they agree, run the installer on Windows, or have them drag the app into **Applications** on macOS.

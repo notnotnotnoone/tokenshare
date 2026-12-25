@@ -20,9 +20,6 @@ jobs:
           - runner: macos-15
             name: macos-apple-silicon
             files: target/release/bundle/dmg/*.dmg
-          - runner: macos-15-intel
-            name: macos-intel
-            files: target/release/bundle/dmg/*.dmg
           - runner: windows-2022
             name: windows
             files: target/release/bundle/nsis/*-setup.exe
@@ -36,6 +33,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # Hundreds of packages that rarely change. Without this they are compiled again every time.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ matrix.name }}-
+      # A saved copy can hold the last version's installer, which must not be uploaded again.
+      - run: rm -rf target/release/bundle
       - run: npm ci
       # The desktop app embeds the built UI, so it has to exist before the Rust tests compile.
       - run: npm run build
