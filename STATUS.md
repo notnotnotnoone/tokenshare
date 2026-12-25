@@ -3,12 +3,18 @@
 Branch `rewrite/typescript` (from `master` = v0.3.0). Don't touch `master`, publish, or change the
 real `~/.tokenshare` / `~/.t3`. One heavy build at a time (16 GB laptop).
 
+## If you are picking this up
+
+The Claude 5-hour limit ran out about 23:05 on 2026-12-24 (resets 03:10 Pacific). All remaining
+work was handed to DeepSeek V4.1 Flash agents, which write into this checkout. Uncommitted files
+are theirs: run `npm run typecheck` and `npm test`, fix, then commit what passes. From here the
+user wants frugal Claude use: Sonnet for most tasks, DeepSeek for the rest, no Opus.
+
 ## Where the old work is
 
 - Audit reports and the two-laptop harness: `docs/audit/`.
 - The interrupted swarm's fixes, committed as found: branches `swarm-fix-p2p-squads-f20b9cca`,
   `swarm-fix-sync-shim-503dc46d`, `swarm-fix-ui-ux-f479ad26`. Its UI fixes are merged here.
-- No TypeScript port existed anywhere before this branch.
 
 ## Layout
 
@@ -29,21 +35,16 @@ real `~/.tokenshare` / `~/.t3`. One heavy build at a time (16 GB laptop).
 
 ## Progress
 
-Committed and tested: shared types, storage, logging, redaction, network layer, merged UI,
-grants, usage ledger, quota payloads, T3 Code settings, fake AI tool (`test/fixtures`).
+Committed and tested: shared types, storage, logging, redaction, network layer, UI (audit fixes),
+grants, share codes, squad membership, usage ledger, quota payloads, T3 Code settings, fake AI tool.
 
-Agents started 2026-12-24 ~23:00, writing into this checkout (uncommitted files are theirs; run the
-tests, then commit what passes):
+Being written by DeepSeek agents: plan readings (`quota/`), Git sync (`git/`), ACP (`acp/`), tool
+discovery (`tools/`), Electron shell and packaging, lender, peer networking, daemon and connector,
+codes and squad actions (`app/`), backend wiring (`backend.ts`, `commands/`), doctor and CLI,
+two-copy end-to-end tests (`test/e2e`).
 
-- Ports: codes (`domain/ticket`), squad membership, plan readings (`quota/`), Git sync (`git/`),
-  ACP (`acp/`), tool discovery (`tools/`), Electron shell + packaging, UI audit check.
-- Lender (`lender/`), peer control (`peer/`), daemon + connector (`daemon/`, `shim/`),
-  codes and squad actions (`app/`), backend wiring (`backend.ts`, `commands/`), doctor + CLI.
-- Two-copy end-to-end tests (`test/e2e`), security red team (`test/security`), v0.3.0 parity
-  inventory (`docs/port-parity.md`), hardening review, docs + CI.
-
-Then: fix what the reviews and e2e find, delete `crates/` `src-tauri/` `Cargo.*` and the Rust sim
-harness, run the built app twice, final report (verified / not verified / test with a friend).
+Not started: security review, v0.3.0 parity check, docs and CI for Electron, deleting `crates/`
+`src-tauri/` `Cargo.*` and the Rust sim harness, running the built app twice, final report.
 
 ## Commands
 
