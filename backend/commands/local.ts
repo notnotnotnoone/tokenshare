@@ -1,11 +1,11 @@
 // What the `tokenshare` command asks the running app to do through `POST /local`, and
 // checking that a friend's computer answers for a borrowed tool.
 import { existsSync } from "node:fs";
-import { repairT3 as repairLocally } from "../daemon/local";
+import { repairT3 as repairLocally, t3Entries } from "../daemon/local";
 import { setSquadPoolsAllowed } from "../app/squads";
 import { pingQuota, PEER_TIMEOUT_MS } from "../peer/client";
 import { syncAll } from "../peer/sync";
-import { defaultT3SettingsPath } from "../t3/config";
+import { defaultT3SettingsPath, repairT3 as repairT3Config } from "../t3/config";
 import type { BorrowedQuota } from "../types";
 import { told, type Runtime } from "./context";
 import { pickPoolForCheck } from "./pools";
@@ -16,6 +16,22 @@ export interface FriendAnswer {
   quota: BorrowedQuota | null;
   error: string | null;
   connectedHere: boolean;
+}
+
+/**
+ * At startup only entries already in T3 Code are corrected: adding would undo "don't add it" and
+ * entries removed by hand, and an unreadable state must not take anything out.
+ */
+export async function refreshT3(runtime: Runtime): Promise<void> {
+  const { store, network } = runtime;
+  if (store.loadError || !existsSync(runtime.connector)) return;
+  await repairT3Config(
+    defaultT3SettingsPath(runtime.env),
+    t3Entries(store.state, network.id, runtime.now()),
+    runtime.connector,
+    runtime.daemon.port,
+    { existingOnly: true },
+  );
 }
 
 /** Adds or corrects TokenShare's entries in T3 Code. */

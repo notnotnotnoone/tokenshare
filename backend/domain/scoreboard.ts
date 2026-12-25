@@ -92,8 +92,14 @@ function insertUnchecked(ledger: ScoreboardLedger, record: UsageRecord): boolean
 export function insertRecord(ledger: ScoreboardLedger, record: UsageRecord): boolean {
   const parsed = usageRecord.safeParse(record);
   if (!parsed.success) return false;
-  if (Object.keys(ledger.records).length >= MAX_LEDGER_RECORDS) return false;
-  return insertUnchecked(ledger, parsed.data);
+  if (!insertUnchecked(ledger, parsed.data)) return false;
+  // Our own turns keep being recorded: the oldest makes room.
+  const ids = Object.keys(ledger.records);
+  if (ids.length > MAX_LEDGER_RECORDS) {
+    const at = (id: string) => Date.parse(ledger.records[id].timestamp);
+    delete ledger.records[ids.reduce((oldest, id) => (at(id) < at(oldest) ? id : oldest))];
+  }
+  return true;
 }
 
 /** Adds every new valid record from `incoming`, returning how many were added. */

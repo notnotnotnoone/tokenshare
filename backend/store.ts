@@ -7,7 +7,7 @@ import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { silentLog, type Log } from "./log";
 import { registerSecret } from "./redact";
-import { persistedState, type ActiveSession, type PersistedState, type QuotaReading } from "./types";
+import { persistedState, type ActiveSession, type PersistedState, type QuotaReading, type SharedSlice } from "./types";
 import { errorText, serial, shortName, writeAtomic } from "./util";
 
 export const SCHEMA = 2;
@@ -43,6 +43,8 @@ export class Store {
   readonly quotaReadings = new Map<string, QuotaReading>();
   /** Which squad members answered the last time we tried, by peer id. */
   readonly reached = new Map<string, boolean>();
+  /** Live numbers for other members' squad shares. Their signed records are never edited. */
+  readonly liveShares = new Map<string, { asOf: string; share: SharedSlice }>();
   /** Friends' shares that T3 Code on this computer has open, once per session. */
   #using: string[] = [];
   #queue = serial();

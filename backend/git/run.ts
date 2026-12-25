@@ -268,9 +268,12 @@ export async function addAll(git: Git, extraEnv: Record<string, string>): Promis
   } catch (error) {
     if (!(error instanceof GitError) || !error.stderr.includes(nested)) throw error;
     await git(["add", "-A", "--ignore-errors"], { extraEnv }).catch((again: unknown) => {
-      const others = (again as GitError).stderr
-        ?.split("\n")
-        .filter((line) => line.startsWith("error:") && !line.includes(nested));
+      const errors = (again as GitError).stderr?.split(/\r?\n/).filter((line) => line.startsWith("error:"));
+      const empty = errors?.filter((line) => line.includes(nested)).map((line) => /'(.*)'/.exec(line)?.[1]);
+      // Git 2.56 adds a second line about the same folder.
+      const others = errors?.filter(
+        (line) => !line.includes(nested) && !empty?.some((path) => path && line.includes(`unable to index file '${path}'`)),
+      );
       if (!others || others.length) throw again;
     });
   }

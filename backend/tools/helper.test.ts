@@ -283,7 +283,8 @@ describe("installClaudeHelper", () => {
     expect(installedHelper(options.dataDir)).toBe(helperScript(fallback));
   });
 
-  it("asks for Node 22 when Node is missing", async () => {
+  // Elsewhere the usual install folders are searched too, and a CI machine has Node in one.
+  it.runIf(process.platform === "win32")("asks for Node 22 when Node is missing", async () => {
     const root = tempDir();
     const bin = makeNpmBin(root);
     const calls: FakeOptions["calls"] = [];
@@ -305,7 +306,7 @@ describe("installClaudeHelper", () => {
     expect(calls.some((call) => call.args[0] === "view")).toBe(false);
   });
 
-  it("says npm is missing instead of blaming Node", async () => {
+  it.runIf(process.platform === "win32")("says npm is missing instead of blaming Node", async () => {
     const root = tempDir();
     const nodeBin = makeDummyNodeBin(root);
     const calls: FakeOptions["calls"] = [];

@@ -240,6 +240,7 @@ describe("gossip filters", () => {
     expect(Object.keys(ledger.records)).toHaveLength(MAX_LEDGER_RECORDS);
     expect(ledger.records["new-1"]).toBeDefined();
     expect(ledger.records["new-2"]).toBeUndefined();
-    expect(insertRecord(ledger, makeRecord({ recordId: "new-4" }))).toBe(false);
+    expect(insertRecord(ledger, makeRecord({ recordId: "new-4" }))).toBe(true);
+    expect(Object.keys(ledger.records)).toHaveLength(MAX_LEDGER_RECORDS);
   });
 });

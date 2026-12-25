@@ -53,17 +53,23 @@ async function refreshQuota(context: PeerContext, ticket: GrantTicket): Promise<
   const find = () => context.store.state.borrowedGrants.find((b) => b.ticket.grantId === ticket.grantId);
   const before = JSON.stringify(find()?.quota);
   let change: Partial<BorrowedQuota> = {};
+  let unknown = false;
   try {
     change = await pingQuota(context.network, ticket);
   } catch (error) {
     if (!(error instanceof PeerError)) change = { online: false, paused: false };
-    else if (error.code === "unknownGrant") change = { online: true, paused: false, revoked: true };
+    else if (error.code === "unknownGrant") {
+      unknown = true;
+      change = { online: true, paused: false, revoked: true };
+    }
   }
   const borrowed = find();
   // A coding session may have brought newer numbers while this was on its way.
   if (!borrowed || JSON.stringify(borrowed.quota) !== before) return false;
   const next = { ...borrowed.quota, ...change };
   if (JSON.stringify(next) === before) return false;
+  if (next.revoked) borrowed.unknownToLender = unknown || undefined;
+  else delete borrowed.unknownToLender;
   if (next.revoked && !borrowed.quota.revoked) context.log.info(`${ticket.displayName} is no longer shared`);
   else if (!next.online && borrowed.quota.online) context.log.info(`${ticket.lenderName} can't be reached`);
   borrowed.quota = next;
@@ -73,7 +79,9 @@ async function refreshQuota(context: PeerContext, ticket: GrantTicket): Promise<
 async function syncBorrowed(context: PeerContext): Promise<void> {
   const { store } = context;
   const now = clock(context);
-  const live = store.state.borrowedGrants.filter(({ ticket, quota }) => !quota.revoked && !hasEnded(ticket, now));
+  const live = store.state.borrowedGrants.filter(
+    ({ ticket, quota, unknownToLender }) => (!quota.revoked || unknownToLender) && !hasEnded(ticket, now),
+  );
   let changed = false;
   const quotas = live.map(async ({ ticket }) => {
     if (await refreshQuota(context, ticket)) changed = true;

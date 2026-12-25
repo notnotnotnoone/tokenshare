@@ -182,7 +182,7 @@ describe("share codes and friends over the memory network", () => {
     expect((await bo.invoke<DashboardSnapshot>("get_dashboard")).borrowedGrants).toHaveLength(0);
   });
 
-  it("writes T3 Code settings on redeem and repairs stale entries on startup", async () => {
+  it("writes T3 Code settings on redeem and updates its entries on startup", async () => {
     const ana = await world.computer("Ana");
     const bo = await world.computer("Bo", { t3: true });
     const created = await ana.invoke<{ grants: Array<{ id: string }>; ticketCode: string }>(
@@ -223,7 +223,8 @@ describe("share codes and friends over the memory network", () => {
     const bo2 = await world.restart(bo);
     const secondPort = bo2.runtime.daemon.port;
     const second = settingsAt(bo2.t3Dir);
-    expect(second.providerInstances["ts-stale"]).toBeUndefined();
+    // Startup corrects what belongs to a borrowed tool and takes nothing out.
+    expect(second.providerInstances["ts-stale"]).toBeDefined();
     expect(second.providerInstances[ticket.providerInstanceId].config).toMatchObject({
       commandPath: bo2.runtime.connector,
       commandArgs: ["--grant", ticket.grantId, "--daemon-url", `http://127.0.0.1:${secondPort}`],

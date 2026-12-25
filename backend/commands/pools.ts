@@ -4,7 +4,7 @@ import { isSignedBy, pickShare as pickFromRefs, type ShareRef } from "../domain/
 import { gossipSync, pingQuota, PEER_TIMEOUT_MS, ticketAddr } from "../peer/client";
 import { recordsFor, takeRecords } from "../peer/ledger";
 import { memberOf, refreshOwn } from "../peer/shares";
-import { squadForPool } from "../app/squads";
+import { liveSquad, squadForPool } from "../app/squads";
 import type { BorrowedQuota, GrantTicket, MemberRecord, SharedSlice } from "../types";
 import type { Runtime } from "./context";
 
@@ -83,7 +83,7 @@ export async function pickPoolForCheck(
       return null;
     }
   };
-  const working = { ...squad, lastUsed: { ...squad.lastUsed }, members: { ...squad.members } };
+  const working = { ...squad, lastUsed: { ...squad.lastUsed }, members: { ...liveSquad(store, squad).members } };
   const result = await pickFromRefs(working, me, pool, now, ask);
   if (!result.ok) return { error: result.message };
   const chosen = result.choice;

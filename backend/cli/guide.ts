@@ -1,4 +1,6 @@
 // The guide `tokenshare guide` prints, written for a coding agent working on someone's computer.
+import { VERSION } from "../doctor/version";
+
 export const GUIDE = `# Setting up TokenShare with an agent
 
 This is for a coding agent working on someone's computer, at their request. It explains how TokenShare fits together, what "working" means, and which decisions belong to the user. How you get there is up to you.
@@ -29,7 +31,7 @@ Once TokenShare has opened once, its command is written to \`~/.tokenshare/bin/t
 
 If it isn't there, TokenShare is not installed, has never been opened, or is older than 0.4.0. To install it:
 
-1. Read the latest release: \`https://api.github.com/repos/notnotnotnoone/tokenshare/releases/latest\`.
+1. If an older TokenShare is installed, have them quit it and uninstall it. Then read this release: \`https://api.github.com/repos/notnotnotnoone/tokenshare/releases/tags/v${VERSION}\`.
 2. Pick the file for this computer: the \`.exe\` on Windows, or the \`.dmg\` on a Mac with Apple Silicon. On an Intel Mac or Linux, build from source as the README describes.
 3. Download it from the \`browser_download_url\` in that answer, and nowhere else.
 4. Compare its SHA-256 with the \`digest\` of the same file in that answer. If they differ or there is no digest, stop and tell the user.

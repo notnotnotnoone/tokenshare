@@ -58,7 +58,7 @@ function isOurs(id: string): boolean {
   return id.startsWith("ts-") || id.startsWith("squad-");
 }
 
-/** Guards "squad-" leftovers: a user could name their own provider that, so it must run our connector. */
+/** Guards leftovers: a user could name their own provider "ts-…", so it must run our connector. */
 function runsOurConnector(entry: unknown): boolean {
   const config = isObject(entry) ? entry.config : undefined;
   const path = isObject(config) ? config.commandPath : undefined;
@@ -313,6 +313,8 @@ export async function repairT3(
   entries: readonly T3Entry[],
   shimCommandPath: string,
   port: number,
+  /** Correct what is there, without adding or removing anything. */
+  { existingOnly = false }: { existingOnly?: boolean } = {},
 ): Promise<string[]> {
   const ids = entries.map((entry) => {
     const id = sanitizeT3Id(entry.providerId);
@@ -323,12 +325,13 @@ export async function repairT3(
   return editT3(settingsPath, (initial) => {
     let doc = initial;
     const changed: string[] = [];
-    if (entries.length > 0) doc = ensureMap(doc, "providerInstances");
+    if (entries.length > 0 && !existingOnly) doc = ensureMap(doc, "providerInstances");
     for (let index = 0; index < entries.length; index++) {
       const entry = entries[index];
       const id = ids[index];
-      const instances = doc.value.providerInstances as JsonObject;
-      const existing = hasOwn(instances, id) ? instances[id] : undefined;
+      const instances = (doc.value.providerInstances ?? {}) as JsonObject;
+      const existing = isObject(instances) && hasOwn(instances, id) ? instances[id] : undefined;
+      if (existingOnly && existing === undefined) continue;
       if (existing !== undefined && startsConnector(existing, shimCommandPath, entry.grantId, port)) {
         continue;
       }
@@ -363,10 +366,9 @@ export async function repairT3(
 
     // Revoked or expired grants drop out of `entries`; remove only TokenShare's leftover providers.
     const instances = doc.value.providerInstances;
-    if (isObject(instances)) {
+    if (!existingOnly && isObject(instances)) {
       for (const key of Object.keys(instances)) {
-        const leftover = key.startsWith("ts-") || (isOurs(key) && runsOurConnector(instances[key]));
-        if (leftover && !wanted.has(key)) {
+        if (isOurs(key) && !wanted.has(key) && runsOurConnector(instances[key])) {
           doc = setPath(doc, ["providerInstances", key], undefined);
           changed.push(key);
         }
@@ -375,7 +377,12 @@ export async function repairT3(
 
     const url = quotasUrl(port);
     const sources = doc.value.usageLimitSources;
-    if (entries.length > 0) {
+    if (existingOnly) {
+      if (isObject(sources) && hasOwn(sources, "tokenshare") && !hasUsageSource(doc.value, url)) {
+        doc = setPath(doc, ["usageLimitSources", "tokenshare"], usageSource(url));
+        changed.push(USAGE_SOURCE_SENTINEL);
+      }
+    } else if (entries.length > 0) {
       if (!hasUsageSource(doc.value, url)) {
         doc = ensureMap(doc, "usageLimitSources");
         doc = setPath(doc, ["usageLimitSources", "tokenshare"], usageSource(url));

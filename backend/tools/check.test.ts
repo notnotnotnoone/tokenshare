@@ -103,7 +103,7 @@ describe("checkTool", () => {
     const dir = tempDir();
     const script = writeAgent(
       dir,
-      `process.stderr.write("x".repeat(100000) + "\\n"); console.error("missing library"); process.exit(1);`,
+      `process.stderr.write("x".repeat(100000) + "\\n"); console.error("missing library"); process.exitCode = 1;`,
     );
     const crashed = await checkTool(tool(process.execPath, [script]), options(dir));
     expect(crashed.status).toBe("failed");

@@ -37,7 +37,7 @@ If that file exists, skip installing. If the folder is missing, the app hasn't b
 
 Otherwise:
 
-1. Read the latest release: `https://api.github.com/repos/notnotnotnoone/tokenshare/releases/latest`.
+1. If TokenShare 0.3.0 or older is installed, have them quit it and uninstall it. Then read this release: `https://api.github.com/repos/notnotnotnoone/tokenshare/releases/tags/v0.4.0`.
 2. Pick the file for this computer: `TokenShare-<version>-setup.exe` on Windows x64, or `TokenShare-<version>-arm64.dmg` on a Mac with Apple Silicon. On an Intel Mac or Linux, tell the user there is no supported build.
 3. Download it from the `browser_download_url` in that answer, and nowhere else.
 4. Compare its SHA-256 with the `digest` of the same file in that answer. If they differ or there is no digest, stop and tell the user.
