@@ -1,5 +1,294 @@
+// The whole backend behind the window: saved state, the peer network, the local daemon and the
+// checks and limits that run in the background.
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createLog, type Log } from "./log";
+import { runCommand, runLocalCommand } from "./commands";
+import type { Runtime } from "./commands/context";
+import { gossipWithTicket } from "./commands/pools";
+import { repairT3Now } from "./commands/local";
+import { toolOptions } from "./commands/setup";
+import {
+  peerContextFor,
+  pickSquadShare,
+  poolAccounts,
+  updateSquadShareUsage,
+} from "./app/squads";
+import { startDaemon, type Daemon } from "./daemon/server";
+import { VERSION } from "./doctor";
 import type { Backend, BackendOptions } from "./host";
+import { startIroh } from "./net/iroh";
+import type { Network } from "./net/channel";
+import type { PeerContext } from "./peer/context";
+import { startPeer } from "./peer/node";
+import { startSyncLoop, syncSquad, syncSquads, SYNC_EVERY_MS } from "./peer/sync";
+import { QuotaReader, defaultRun, REFRESH_EVERY_MS, REFRESH_SOON_STALE_MS, STALE_AFTER_MS } from "./quota/reader";
+import { t3ProviderCacheDir } from "./quota/readings";
+import { Turns } from "./quota/turns";
+import { defaultDataDir, holdFolder, Store } from "./store";
+import { defaultT3SettingsPath, isT3SetUp } from "./t3/config";
+import { adoptShellPath, findProgram } from "./tools/find";
+import { spawnHelperUpdates } from "./tools/helper";
+import type { QuotaReading } from "./types";
+import { writeLaunchers } from "./launcher";
+import { ALPN_ACP, ALPN_CONTROL } from "./wire";
 
-export async function startBackend(_options: BackendOptions): Promise<Backend> {
-  throw new Error("The backend is not written yet.");
+/** Extra controls for tests and unusual launches. None of these change how the app behaves. */
+export interface BackendStartOptions extends BackendOptions {
+  /** Use a shared in-memory network instead of iroh, receiving this computer's saved key. */
+  network?: (secretKey: Uint8Array) => Network | Promise<Network>;
+  log?: Log;
+  now?: () => number;
+  /** Overrides the saved daemon port. Tests pass 0 for a free port. */
+  port?: number;
+  /** Tests turn off work that would touch real tools on this computer. */
+  adoptPath?: boolean;
+  background?: boolean;
+  /** Tests only: lets a test look at the live store and daemon right after startup. */
+  onStart?: (runtime: Runtime) => void;
+}
+
+const LOCK_RETRY_MS = [100, 250, 500, 1000];
+
+async function holdWithRetry(dataDir: string): Promise<() => Promise<void>> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= LOCK_RETRY_MS.length; attempt++) {
+    try {
+      return await holdFolder(dataDir);
+    } catch (error) {
+      lastError = error;
+      // A command may be finishing a save; wait a moment before giving up.
+      if (attempt === LOCK_RETRY_MS.length) break;
+      await new Promise<void>((resolve) => setTimeout(resolve, LOCK_RETRY_MS[attempt]));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Another TokenShare is using this folder");
+}
+
+export async function startBackend(options: BackendStartOptions): Promise<Backend> {
+  const env = options.env ?? process.env;
+  const dataDir = options.dataDir ?? defaultDataDir(env);
+  const log = options.log ?? createLog(join(dataDir, "logs", "tokenshare.log"), false);
+  const now = options.now ?? (() => Date.now());
+  const background = options.background ?? true;
+
+  let releaseLock: (() => Promise<void>) | null = null;
+  let store: Store | null = null;
+  let network: Network | null = null;
+  let daemon: Daemon | null = null;
+  const stops: Array<() => void | Promise<void>> = [];
+
+  try {
+    releaseLock = await holdWithRetry(dataDir);
+    store = await Store.open(dataDir, log);
+    const identity = await store.identity();
+    const toolHome = env.HOME ?? env.USERPROFILE;
+    if (options.adoptPath ?? true) {
+      await adoptShellPath({ env, home: toolHome, platform: process.platform, log }).catch((error) =>
+        log.warn("Couldn't read the shell's PATH", error),
+      );
+    }
+    network =
+      (options.network ? await options.network(identity) : null) ??
+      (await startIroh({
+        secretKey: identity,
+        protocols: [ALPN_ACP, ALPN_CONTROL],
+        log,
+      }));
+    const launchers = await writeLaunchers(dataDir, options.host.launcher);
+    const connector = launchers.connector;
+    const cli = launchers.cli;
+    const turns = new Turns({ readings: store.quotaReadings });
+    const quota = new QuotaReader({
+      run: defaultRun,
+      locations: { cacheDir: t3ProviderCacheDir(env), tempDir: tmpdir() },
+      env,
+      log,
+      findProgram: (name) => findProgram(name, { env, home: toolHome, platform: process.platform }),
+      now,
+    });
+    const sink = {
+      readings: store.quotaReadings,
+      take: async (providerId: string, reading: QuotaReading): Promise<boolean> => {
+        const changed = turns.takeReading(providerId, reading, store!.state.issuedGrants, now());
+        store!.quotaReadings.set(providerId, reading);
+        if (changed) {
+          await store!.save().catch((error) => log.warn("Couldn't save what friends used", error));
+        }
+        return changed;
+      },
+    };
+    let stopping = false;
+    let soonTimer: NodeJS.Timeout | undefined;
+    const refreshQuotasNow = async (
+      opts: { staleAfterMs?: number; mayProbe?: boolean } = {},
+    ): Promise<void> => {
+      await quota.refresh(store!.state.localProviders, sink, {
+        staleAfterMs: opts.staleAfterMs ?? STALE_AFTER_MS,
+        mayProbe: opts.mayProbe ?? true,
+        now: now(),
+      });
+    };
+    const refreshQuotasSoon = () => {
+      if (stopping) return;
+      const at = quota.refreshSoon(now());
+      if (at === null) return;
+      if (soonTimer) clearTimeout(soonTimer);
+      soonTimer = setTimeout(() => {
+        soonTimer = undefined;
+        void refreshQuotasNow({ staleAfterMs: REFRESH_SOON_STALE_MS, mayProbe: true }).catch((error) =>
+          log.warn("Checking plan limits failed", error),
+        );
+      }, Math.max(0, at - now()));
+      soonTimer.unref?.();
+    };
+
+    let runtime!: Runtime;
+    runtime = {
+      host: options.host,
+      store,
+      network,
+      log,
+      env,
+      dataDir,
+      connector,
+      cli,
+      turns,
+      quota,
+      peer: null as unknown as PeerContext,
+      now,
+      get daemon(): Daemon {
+        if (!daemon) throw new Error("TokenShare is still starting. Try again in a moment.");
+        return daemon;
+      },
+      syncSquads: async (squadId?: string) => {
+        try {
+          if (squadId) await syncSquad(runtime.peer, squadId);
+          else await syncSquads(runtime.peer);
+        } catch (error) {
+          log.warn("Couldn't tell squads what changed", error);
+        }
+      },
+      refreshQuotasSoon,
+      refreshQuotas: refreshQuotasNow,
+    };
+    const basePeer = peerContextFor(runtime);
+    runtime.peer = {
+      ...basePeer,
+      env,
+      turns,
+      allowLocalRemotes: env.TOKENSHARE_ALLOW_LOCAL_REMOTES === "1",
+      refreshSoon: () => runtime.refreshQuotasSoon(),
+      sessionsChanged: (grantId: string) => {
+        const grant = store!.state.issuedGrants.find((g) => g.id === grantId);
+        if (grant?.squadId) void runtime.syncSquads(grant.squadId);
+      },
+    } as PeerContext;
+
+    startPeer(runtime.peer);
+    daemon = await startDaemon({
+      store,
+      network,
+      version: VERSION,
+      log,
+      port: options.port,
+      now,
+      localCommand: (command, args) => runLocalCommand(runtime, command, args),
+      quotaPools: () => poolAccounts(runtime),
+      pickShare: (poolId, skip) => pickSquadShare(runtime, poolId, skip),
+      shareUsage: (share, quotaUpdate) => {
+        void updateSquadShareUsage(runtime, share, quotaUpdate);
+      },
+      afterSession: async (ticket) => {
+        await gossipWithTicket(runtime, ticket).catch((error) =>
+          log.info(`Couldn't swap usage records after a session: ${error instanceof Error ? error.message : String(error)}`),
+        );
+      },
+    });
+
+    // Bring T3 Code's settings up to date with where our launchers and port are now.
+    const settings = defaultT3SettingsPath(env);
+    if (await isT3SetUp(settings)) {
+      await repairT3Now(runtime, null).catch((error) =>
+        log.warn("Couldn't update T3 Code's settings at startup", error),
+      );
+    }
+
+    if (background) {
+      stops.push(startSyncLoop(runtime.peer, SYNC_EVERY_MS));
+      stops.push(spawnHelperUpdates(toolOptions(runtime)));
+      let quotaStopped = false;
+      let quotaTimer: NodeJS.Timeout | undefined;
+      const firstQuotaCheck = setTimeout(() => {
+        const tick = async () => {
+          if (quotaStopped) return;
+          await refreshQuotasNow({ mayProbe: true }).catch((error) =>
+            log.warn("Checking plan limits failed", error),
+          );
+          if (!quotaStopped) {
+            quotaTimer = setTimeout(() => void tick(), REFRESH_EVERY_MS);
+            quotaTimer.unref?.();
+          }
+        };
+        void tick();
+      }, 0);
+      firstQuotaCheck.unref?.();
+      stops.push(() => {
+        quotaStopped = true;
+        clearTimeout(firstQuotaCheck);
+        if (quotaTimer) clearTimeout(quotaTimer);
+        if (soonTimer) clearTimeout(soonTimer);
+      });
+    }
+
+    let shutdownPromise: Promise<void> | null = null;
+    const backend: Backend = {
+      invoke: async (command, args) => {
+        if (stopping) throw new Error("TokenShare is closing.");
+        try {
+          return await runCommand(runtime, command, args ?? {});
+        } catch (error) {
+          throw error instanceof Error ? error : new Error(String(error));
+        }
+      },
+      keepRunning: () => store!.state.keepRunning,
+      shutdown: () => {
+        if (shutdownPromise) return shutdownPromise;
+        stopping = true;
+        shutdownPromise = (async () => {
+          for (const stop of stops.splice(0).reverse()) {
+            try {
+              await stop();
+            } catch (error) {
+              log.warn("Couldn't stop a background task", error);
+            }
+          }
+          if (daemon) {
+            await daemon.close().catch((error) => log.warn("Couldn't close the local daemon", error));
+            daemon = null;
+          }
+          if (network) {
+            await network.close().catch((error) => log.warn("Couldn't close the network", error));
+            network = null;
+          }
+          if (store) {
+            await store.save().catch((error) => log.warn("Couldn't save settings on the way out", error));
+          }
+          if (releaseLock) {
+            await releaseLock().catch((error) => log.warn("Couldn't release the folder", error));
+            releaseLock = null;
+          }
+        })();
+        return shutdownPromise;
+      },
+    };
+    options.onStart?.(runtime);
+    return backend;
+  } catch (error) {
+    log.error("TokenShare couldn't start", error);
+    await daemon?.close().catch(() => {});
+    await network?.close().catch(() => {});
+    if (releaseLock) await releaseLock().catch(() => {});
+    throw error;
+  }
 }

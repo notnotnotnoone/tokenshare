@@ -1,0 +1,64 @@
+// Everything the board shows, read from the running backend in one snapshot.
+import type { DashboardSnapshot, ProviderQuota } from "../../src/types";
+import { dashboardParts } from "../app/dashboard";
+import { parseMs } from "../quota/readings";
+import { defaultT3SettingsPath } from "../t3/config";
+import type { QuotaReading } from "../types";
+import type { Runtime } from "./context";
+
+/** What is left on the tightest limit T3 Code or the CLI reported, like `ProviderQuota.remainingPct`. */
+export function readingRemaining(reading: QuotaReading, now: number): number {
+  let used = 0;
+  for (const window of reading.windows) {
+    const reset = parseMs(window.resetsAt);
+    if (reset !== null && reset <= now) continue;
+    used = Math.max(used, Number.isFinite(window.usedPercent) ? window.usedPercent : 100);
+  }
+  return Math.min(100, Math.max(0, 100 - used));
+}
+
+export function dashboardSnapshot(runtime: Runtime): DashboardSnapshot {
+  const now = runtime.now();
+  const { store } = runtime;
+  const { state } = store;
+  const providerQuotas: Record<string, ProviderQuota> = {};
+  for (const [id, reading] of store.quotaReadings) {
+    providerQuotas[id] = {
+      source: reading.source,
+      checkedAt: reading.checkedAt,
+      windows: reading.windows.map((window) => ({ ...window })),
+      remainingPct: readingRemaining(reading, now),
+    };
+  }
+  const quotaErrors: Record<string, string> = {};
+  for (const provider of state.localProviders) {
+    const health = runtime.quota.health(provider.id);
+    if (health.lastError) quotaErrors[provider.id] = health.lastError;
+  }
+  const port = runtime.daemon.port;
+  const parts = dashboardParts(runtime);
+  return {
+    nodeId: runtime.network.id,
+    displayName: state.displayName,
+    lendingEnabled: state.lendingEnabled,
+    daemonPort: port,
+    portProblem: runtime.daemon.portProblem(),
+    stateLoadError: store.loadError,
+    quotaErrors,
+    lenderRemainingPct: state.lenderRemainingPct,
+    providerQuotas,
+    quotasUrl: `http://127.0.0.1:${port}/quotas`,
+    shimPath: runtime.connector,
+    t3SettingsPath: defaultT3SettingsPath(runtime.env),
+    localProviders: state.localProviders.map((provider) => ({
+      ...provider,
+      commandArgs: [...provider.commandArgs],
+    })),
+    issuedGrants: parts.issuedGrants,
+    borrowedGrants: parts.borrowedGrants,
+    activeSessions: store.activeSessions.map((session) => ({ ...session })),
+    usingGrants: store.using(),
+    leaderboard: parts.leaderboard,
+    squads: parts.squads,
+  };
+}
