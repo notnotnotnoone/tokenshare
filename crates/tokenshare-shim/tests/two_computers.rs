@@ -290,6 +290,93 @@ async fn problems_are_explained_in_t3_code() {
     assert!(message.contains("isn't running"), "{message}");
 }
 
+/// T3 Code hides why a session wouldn't open, so a real chat gets the reason as an answer.
+#[tokio::test]
+async fn a_chat_says_why_it_cannot_open() {
+    let pair = Pair::new().await;
+    let chat = json!({ "protocolVersion": 1, "clientInfo": { "name": "t3-code", "version": "0.0.0" } });
+    let plain = pair.root.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let new = json!({ "cwd": plain, "mcpServers": [] });
+
+    // Refused before anything opens.
+    pair.lender.store.inner.write().await.lending_enabled = false;
+    let mut t3 = pair.t3();
+    let (_, hello) = t3.ask("initialize", chat.clone()).await;
+    assert_eq!(hello["result"]["protocolVersion"], 1, "{hello}");
+    let (_, opened) = t3.ask("session/new", new.clone()).await;
+    let thread = opened["result"]["sessionId"].as_str().unwrap().to_string();
+    let (said, done) = t3.prompt(&thread).await;
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(said[0]["params"]["sessionId"], json!(thread));
+    assert!(said[0].to_string().contains("paused"), "{said:?}");
+    // It ends itself, so the next message starts over and can work.
+    tokio::time::timeout(Duration::from_secs(10), t3.child.wait()).await.unwrap().unwrap();
+
+    // T3 Code's own test of the provider still fails, so it doesn't look ready.
+    let test = json!({ "protocolVersion": 1, "clientInfo": { "name": "t3-code-provider-test" } });
+    let (_, hello) = pair.t3().ask("initialize", test).await;
+    assert!(hello["error"]["message"].as_str().unwrap().contains("paused"), "{hello}");
+    pair.lender.store.inner.write().await.lending_enabled = true;
+
+    // A tool that refuses to open a thread, such as one that is signed out.
+    let script = pair.root.path().join("tool.js");
+    let broken = TOOL.replace("if (!fs.existsSync(params.cwd))", "if (true)").replace("no such folder", "Please sign in");
+    std::fs::write(&script, broken).unwrap();
+    let mut t3 = pair.t3();
+    t3.ask("initialize", chat.clone()).await;
+    let (_, opened) = t3.ask("session/new", new.clone()).await;
+    let thread = opened["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{opened}")).to_string();
+    let (said, _) = t3.prompt(&thread).await;
+    assert!(said[0].to_string().contains("Please sign in"), "{said:?}");
+
+    // A tool that dies while opening.
+    std::fs::write(&script, "process.stdin.once('data', () => process.exit(1))").unwrap();
+    let mut t3 = pair.t3();
+    t3.ask("initialize", chat).await;
+    let (_, opened) = t3.ask("session/new", new).await;
+    let thread = opened["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{opened}")).to_string();
+    let (said, _) = t3.prompt(&thread).await;
+    assert!(said[0].to_string().contains("stopped working"), "{said:?}");
+}
+
+/// T3 Code gives a session 90 seconds to open. A slow remote must not use them up.
+#[tokio::test]
+async fn a_slow_push_does_not_hold_up_opening() {
+    let pair = Pair::new().await;
+    let remote = pair.root.path().join("remote.git");
+    let project = pair.root.path().join("project");
+    std::fs::create_dir_all(&remote).unwrap();
+    git(&remote, &["init", "--bare"]).await;
+    git(pair.root.path(), &["clone", remote.to_str().unwrap(), "project"]).await;
+    git(&project, &["config", "core.autocrlf", "false"]).await;
+    std::fs::write(project.join("app.txt"), "saved\n").unwrap();
+    git(&project, &["add", "-A"]).await;
+    git(&project, &["commit", "-m", "first"]).await;
+    // The first push takes 30 seconds. Later ones are quick.
+    let hook = "#!/bin/sh\n[ -e \".git/slow\" ] || { : > \".git/slow\"; sleep 30; }\n";
+    let path = project.join(".git/hooks/pre-push");
+    std::fs::write(&path, hook).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let mut t3 = pair.t3();
+    let began = std::time::Instant::now();
+    let thread = t3.open(&project).await;
+    assert!(began.elapsed() < Duration::from_secs(28), "took {:?}", began.elapsed());
+
+    // The prompt waits for the project, so the tool still sees it.
+    let (updates, done) = t3.prompt(&thread).await;
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let saw = &updates[0]["params"]["update"]["saw"];
+    assert_eq!(saw.as_str().unwrap_or_else(|| panic!("{updates:?}")).replace('\r', ""), "saved\n");
+    t3.close().await;
+    pair.settled().await;
+}
+
 /// The code was made before the restart, so its direct addresses are dead and only the relay in it
 /// can find the lender. Needs the internet: `cargo test -p tokenshare-shim -- --ignored`
 #[tokio::test]

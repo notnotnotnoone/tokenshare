@@ -29,6 +29,10 @@ const REFUSED: i64 = -32029;
 /// Longer than it takes to notice that a friend's previous connection has dropped.
 const FOLDER_WAIT: Duration = Duration::from_secs(40);
 
+/// How long opening a thread waits for the project to download. T3 Code gives up on the whole
+/// thing after 90 seconds; the first prompt waits for the rest.
+const OPENING_WAIT: Duration = Duration::from_secs(20);
+
 type Send = iroh::endpoint::SendStream;
 type Recv = BufReader<iroh::endpoint::RecvStream>;
 
@@ -357,10 +361,23 @@ impl<'a> LenderSession<'a> {
         shadow_ref: String,
     ) -> Result<Option<String>> {
         let name = self.copy_name(thread).await?;
+        let opening = !self.copies.contains_key(&name);
         self.take_copy(&name).await?;
         let root = self.node.store.data_dir.clone();
+        let (cache, sref) = (root.clone(), shadow_ref.clone());
+        // Left running if it takes too long. The next sync waits for it instead of starting over.
+        let mut download =
+            tokio::task::spawn_blocking(move || git_sync::download_project(&cache, &remote, &sref));
+        let repo = if opening {
+            match tokio::time::timeout(OPENING_WAIT, &mut download).await {
+                Ok(done) => done??,
+                Err(_) => bail!("the project is still downloading"),
+            }
+        } else {
+            download.await??
+        };
         tokio::task::spawn_blocking(move || {
-            git_sync::prepare_lender_worktree(&root, &remote, &name, &shadow_ref)
+            git_sync::prepare_lender_worktree(&root, &repo, &name, &shadow_ref)
         })
         .await??;
         Ok(None)

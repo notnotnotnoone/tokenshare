@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
@@ -125,16 +127,18 @@ pub fn snapshot_and_push(repo_path: &Path, remote: &str, session_id: &str) -> Re
     Ok(commit_oid)
 }
 
-/// Ensures an isolated parallel worktree named `name` exists on the lender's machine checked
-/// out at the borrower's shadow-ref commit.
-pub fn prepare_lender_worktree(
-    cache_root: &Path,
-    remote_url: &str,
-    name: &str,
-    shadow_ref: &str,
-) -> Result<PathBuf> {
+/// One download at a time per repository, so a second one waits and then has little left to do.
+fn download_lock(repo: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: Mutex<Option<HashMap<PathBuf, Arc<Mutex<()>>>>> = Mutex::new(None);
+    let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    locks.get_or_insert_default().entry(repo.to_path_buf()).or_default().clone()
+}
+
+/// Gets the borrower's project, at its shadow ref, into the lender's cache. This is the slow part
+/// the first time. Returns the cached repository.
+pub fn download_project(cache_root: &Path, remote_url: &str, shadow_ref: &str) -> Result<PathBuf> {
     // These come from the borrower. A leading dash would be read as a git option.
-    if !is_valid_session_id(name) || shadow_ref_session(shadow_ref).is_none() {
+    if shadow_ref_session(shadow_ref).is_none() {
         bail!("invalid session id");
     }
     if remote_url.starts_with('-') {
@@ -146,11 +150,11 @@ pub fn prepare_lender_worktree(
     let short_hash = &repo_hash[..16];
 
     let repos_dir = cache_root.join("repos");
-    let worktrees_dir = cache_root.join("worktrees");
     fs::create_dir_all(&repos_dir)?;
-    fs::create_dir_all(&worktrees_dir)?;
 
     let bare_repo = repos_dir.join(format!("{}.git", short_hash));
+    let lock = download_lock(&bare_repo);
+    let _downloading = lock.lock().unwrap_or_else(|e| e.into_inner());
     if !bare_repo.exists() {
         // Cloned under another name first, so an interrupted download isn't mistaken for a copy.
         let partial = tempfile::tempdir_in(&repos_dir)?;
@@ -171,20 +175,36 @@ pub fn prepare_lender_worktree(
     // Fetch the borrower's shadow ref into the bare repo cache.
     let fetch_spec = format!("+{}:{}", shadow_ref, shadow_ref);
     run_git(&bare_repo, &["fetch", "origin", &fetch_spec], &[])?;
+    Ok(bare_repo)
+}
 
+/// Ensures an isolated parallel worktree named `name` exists on the lender's machine checked
+/// out at the borrower's shadow-ref commit, which `download_project` put in `bare_repo`.
+pub fn prepare_lender_worktree(
+    cache_root: &Path,
+    bare_repo: &Path,
+    name: &str,
+    shadow_ref: &str,
+) -> Result<PathBuf> {
+    if !is_valid_session_id(name) || shadow_ref_session(shadow_ref).is_none() {
+        bail!("invalid session id");
+    }
+    let worktrees_dir = cache_root.join("worktrees");
+    fs::create_dir_all(&worktrees_dir)?;
     let wt_path = worktrees_dir.join(name);
     if wt_path.join(".git").exists() {
         run_git(&wt_path, &["checkout", "--detach", shadow_ref], &[])?;
         run_git(&wt_path, &["reset", "--hard", shadow_ref], &[])?;
         run_git(&wt_path, &["clean", "-fd"], &[])?;
     } else {
-        // Git only checks out into an empty folder, and may still list one deleted earlier.
-        if wt_path.exists() {
+        // Git only checks out into an empty folder, and may still list one deleted earlier. An
+        // empty one stays: a tool may be running in it, and Windows won't remove it then.
+        if fs::read_dir(&wt_path).is_ok_and(|mut files| files.next().is_some()) {
             fs::remove_dir_all(&wt_path)?;
         }
-        run_git(&bare_repo, &["worktree", "prune"], &[])?;
+        run_git(bare_repo, &["worktree", "prune"], &[])?;
         run_git(
-            &bare_repo,
+            bare_repo,
             &[
                 "worktree",
                 "add",
@@ -313,9 +333,10 @@ mod tests {
     fn a_borrower_cannot_choose_the_folder_or_pass_git_options() {
         let root = TempDir::new().unwrap();
         for (url, id) in [("https://x/y", "../../home"), ("https://x/y", ""), ("--upload-pack=x", "ok")] {
-            assert!(prepare_lender_worktree(root.path(), url, id, &shadow_ref_name(id)).is_err());
+            assert!(download_project(root.path(), url, &shadow_ref_name(id)).is_err());
+            assert!(prepare_lender_worktree(root.path(), root.path(), id, &shadow_ref_name(id)).is_err());
         }
-        assert!(prepare_lender_worktree(root.path(), "https://x/y", "ok", "HEAD:refs/heads/main").is_err());
+        assert!(download_project(root.path(), "https://x/y", "HEAD:refs/heads/main").is_err());
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
     }
 
@@ -372,7 +393,8 @@ mod tests {
 
         // 3. Lender prepares parallel worktree from shadow ref and sees borrower's WIP + untracked file.
         let remote_url = get_remote_url(&borrower_repo, "origin").unwrap();
-        let wt = prepare_lender_worktree(&lender_cache, &remote_url, session_id, &sref).unwrap();
+        let repo = download_project(&lender_cache, &remote_url, &sref).unwrap();
+        let wt = prepare_lender_worktree(&lender_cache, &repo, session_id, &sref).unwrap();
         assert_eq!(
             fs::read_to_string(wt.join("app.txt"))
                 .unwrap()
@@ -414,7 +436,8 @@ mod tests {
 
         // 6. Work the tool committed itself comes back too.
         let snap_oid = snapshot_and_push(&borrower_repo, "origin", session_id).unwrap();
-        let wt = prepare_lender_worktree(&lender_cache, &remote_url, session_id, &sref).unwrap();
+        let repo = download_project(&lender_cache, &remote_url, &sref).unwrap();
+        let wt = prepare_lender_worktree(&lender_cache, &repo, session_id, &sref).unwrap();
         assert!(commit_and_push_worktree(&wt, &sref).unwrap().is_none());
         fs::write(wt.join("own.txt"), "committed by the tool\n").unwrap();
         run_git(&wt, &["add", "-A"], &[]).unwrap();
@@ -432,7 +455,8 @@ mod tests {
         fs::write(borrower_repo.join("app.txt"), "one
 ").unwrap();
         let snap_oid = snapshot_and_push(&borrower_repo, "origin", session_id).unwrap();
-        let wt = prepare_lender_worktree(&lender_cache, &remote_url, session_id, &sref).unwrap();
+        let repo = download_project(&lender_cache, &remote_url, &sref).unwrap();
+        let wt = prepare_lender_worktree(&lender_cache, &repo, session_id, &sref).unwrap();
         fs::write(wt.join("app.txt"), "from the tool
 ").unwrap();
         commit_and_push_worktree(&wt, &sref).unwrap();
