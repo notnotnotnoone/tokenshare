@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { holdFolder, isHeld, Store } from "./store";
+import { defaultState, holdFolder, isHeld, Store } from "./store";
 
 let dir: string;
 beforeEach(() => (dir = mkdtempSync(join(tmpdir(), "ts-store-"))));
@@ -65,6 +65,13 @@ describe("Store", () => {
     const store = await Store.open(dir);
     await Promise.all([1, 2, 3, 4, 5].map((n) => store.update((s) => void (s.daemonPort = 5000 + n))));
     expect((await Store.open(dir)).state.daemonPort).toBe(5005);
+  });
+
+  it("gives every loaded state its own lists and ledger", () => {
+    const [one, two] = [defaultState(), defaultState()];
+    expect(one.ledger.records).not.toBe(two.ledger.records);
+    expect(one.squads).not.toBe(two.squads);
+    expect(one.sharedThreads).not.toBe(two.sharedThreads);
   });
 
   it("keeps one network key", async () => {

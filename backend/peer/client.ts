@@ -1,0 +1,133 @@
+// Asking another computer one question and waiting for its answer.
+import { isIP } from "node:net";
+import type { z } from "zod";
+import { receiveAs, type Channel, type Network, type PeerAddr } from "../net/channel";
+import type { BorrowedQuota, GrantTicket, MemberRecord, Squad, UsageRecord } from "../types";
+import { withTimeout } from "../util";
+import {
+  ALPN_CONTROL,
+  controlResponse,
+  MAX_CONTROL_LINE,
+  type controlError,
+  type ControlRequest,
+  type ControlResponse,
+  type GossipAuth,
+} from "../wire";
+
+/** How long to wait for another computer before treating it as off. */
+export const PEER_TIMEOUT_MS = 8_000;
+/** Most member records one squad message may carry: 64 people, and 64 who left. */
+export const MAX_SYNC_MEMBERS = 128;
+const MAX_RECORDS = 5_000;
+const UNREACHED = "Couldn't reach the other computer in time";
+
+/** The other computer answered, and said no. Anything else thrown here means it wasn't reached. */
+export class PeerError extends Error {
+  constructor(
+    message: string,
+    readonly code: z.infer<typeof controlError>,
+  ) {
+    super(message);
+  }
+}
+
+function isSocketAddr(text: string): boolean {
+  const parts = /^(?:\[([^\]]+)\]|([^:]+)):(\d{1,5})$/.exec(text);
+  return !!parts && isIP(parts[1] ?? parts[2]) !== 0 && Number(parts[3]) > 0 && Number(parts[3]) <= 65535;
+}
+
+function isRelayUrl(text: string): boolean {
+  if (!text || text.length > 512) return false;
+  try {
+    const protocol = new URL(text).protocol;
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/** Where to find a peer. Addresses that can't be read are left out rather than failing the call. */
+export function peerAddr(id: string, relayUrl: string | null, directAddrs: string[]): PeerAddr {
+  return {
+    id,
+    relayUrl: relayUrl && isRelayUrl(relayUrl) ? relayUrl : null,
+    directAddrs: directAddrs.filter(isSocketAddr),
+  };
+}
+
+export const ticketAddr = (ticket: GrantTicket) =>
+  peerAddr(ticket.lenderNodeId, ticket.lenderRelayUrl, ticket.lenderDirectAddrs);
+
+export const memberAddr = (peerId: string, member: MemberRecord) =>
+  peerAddr(peerId, member.relayUrl, member.directAddrs);
+
+async function ask<T extends ControlResponse["type"]>(
+  network: Network,
+  addr: PeerAddr,
+  request: ControlRequest,
+  expected: T,
+  timeoutMs: number,
+): Promise<Extract<ControlResponse, { type: T }>> {
+  let channel: Channel | undefined;
+  let over = false;
+  const talk = async () => {
+    channel = await network.connect(addr, ALPN_CONTROL, timeoutMs);
+    if (over) {
+      void channel.close().catch(() => {});
+      throw new Error(UNREACHED);
+    }
+    await channel.send(request);
+    return receiveAs(channel, controlResponse, MAX_CONTROL_LINE);
+  };
+  try {
+    const answer = await withTimeout(talk(), timeoutMs, UNREACHED);
+    if (answer?.type === "error") {
+      throw new PeerError(`the other computer said: ${answer.message.slice(0, 300)}`, answer.code);
+    }
+    if (answer?.type !== expected) throw new Error("The other computer sent an answer TokenShare didn't expect.");
+    return answer as Extract<ControlResponse, { type: T }>;
+  } finally {
+    over = true;
+    // Not awaited: a peer that stopped reading must not hold this up.
+    void channel?.close().catch(() => {});
+  }
+}
+
+export async function pingQuota(
+  network: Network,
+  ticket: GrantTicket,
+  timeoutMs = PEER_TIMEOUT_MS,
+): Promise<BorrowedQuota> {
+  const request = { type: "pingQuota", grantId: ticket.grantId, secret: ticket.secret } as const;
+  const { quota } = await ask(network, ticketAddr(ticket), request, "quota", timeoutMs);
+  // The lender doesn't get to say which of this computer's providers these numbers belong to.
+  return { ...quota, grantId: ticket.grantId, providerInstanceId: ticket.providerInstanceId };
+}
+
+/** Sends records and returns theirs, unmerged: pass them through `takeRecords` before keeping any. */
+export async function gossipSync(
+  network: Network,
+  addr: PeerAddr,
+  auth: GossipAuth,
+  records: UsageRecord[],
+  timeoutMs = PEER_TIMEOUT_MS,
+): Promise<UsageRecord[]> {
+  const request = { type: "gossipSync", auth, records: records.slice(0, MAX_RECORDS) } as const;
+  return (await ask(network, addr, request, "gossipAck", timeoutMs)).records;
+}
+
+/**
+ * Returns the peer's member records, unmerged: pass them through `mergeSquad`, which checks who
+ * signed each. `squad` must hold this computer's own signed record (see `refreshOwn`).
+ */
+export async function squadSync(
+  network: Network,
+  addr: PeerAddr,
+  squad: Squad,
+  timeoutMs = PEER_TIMEOUT_MS,
+): Promise<Record<string, MemberRecord>> {
+  const request = { type: "squadSync", squadId: squad.id, secret: squad.secret, members: squad.members } as const;
+  const { members } = await ask(network, addr, request, "squad", timeoutMs);
+  if (Object.keys(members).length > MAX_SYNC_MEMBERS) throw new Error("That squad is too big.");
+  return members;
+}
