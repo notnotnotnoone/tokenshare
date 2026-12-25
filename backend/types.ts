@@ -211,6 +211,8 @@ export const quotaReading = z.object({
 });
 
 export const persistedState = z.object({
+  /** 1 for files written by the Rust app, which had no such field. */
+  schema: z.number().int().default(1),
   displayName: text(200),
   lendingEnabled: z.boolean(),
   daemonPort: z.number().int().min(1).max(65535).default(4242),
