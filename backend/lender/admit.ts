@@ -48,6 +48,17 @@ export function squadAllows(
   return true;
 }
 
+/**
+ * Whether an open session has to end: the share was taken back, or someone left the squad. A new
+ * member this computer hasn't heard of yet proved themselves at admission, so that isn't a reason.
+ */
+export function shareEnded(state: PersistedState, grant: Grant | undefined, peerId: string, me: string): boolean {
+  if (!grant || grant.revoked) return true;
+  if (grant.squadId === null) return false;
+  const squad = state.squads.find((one) => one.id === grant.squadId);
+  return !squad || !!member(state, squad.id, me)?.left || !!member(state, squad.id, peerId)?.left;
+}
+
 const refuse = (message: string): Admission => ({ refuse: { type: "error", message } });
 
 /** Checks the first message of a session. `peerId` is who the connection proves is there. */

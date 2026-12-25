@@ -48,12 +48,39 @@ export function errorReply(id: unknown, code: number, message: string): JsonObje
   return { jsonrpc: "2.0", id: id ?? null, error: { code, message } };
 }
 
-/** Stops the tool's hello from offering features `isShared` refuses. */
+const LENDER_REQUESTS = new Set([
+  "session/request_permission",
+  "elicitation/create",
+  "session/elicitation",
+  "_session/elicitation",
+]);
+const LENDER_NOTIFICATIONS = new Set(["session/update", "$/cancel_request"]);
+
+/**
+ * Whether a friend's computer may send this to the borrower's T3 Code. It is not trusted: T3 Code
+ * also answers requests that reach into its own computer (its tools, files and terminals).
+ */
+export function allowedFromLender(message: unknown): boolean {
+  const name = method(message);
+  if (name === undefined) return false;
+  if (!Object.hasOwn(message as JsonObject, "id")) return LENDER_NOTIFICATIONS.has(name);
+  // A "url" question would have T3 Code open whatever address the friend's computer names.
+  return LENDER_REQUESTS.has(name) && objectOf((message as JsonObject).params)?.mode !== "url";
+}
+
+/** Stops the tool's hello from offering features a shared plan doesn't have. */
 export function hideUnsharedFeatures(message: unknown): void {
   const result = objectOf(objectOf(message)?.result);
-  const caps = objectOf(result?.agentCapabilities);
+  if (!result) return;
+  const caps = objectOf(result.agentCapabilities);
+  if (!caps && !result.authMethods) return;
+  // Signing in happens on the lender's computer, and a sign-in method can name a command to run.
+  if (result.authMethods) result.authMethods = [];
+  delete result._meta;
   if (!caps) return;
   delete caps.providers;
+  delete caps.auth;
+  delete caps.mcpCapabilities;
   const session = objectOf(caps.sessionCapabilities);
   if (!session) return;
   for (const feature of ["list", "fork", "additionalDirectories"]) delete session[feature];

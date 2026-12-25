@@ -34,9 +34,12 @@ function batchScript(launcher: Launcher, script: string): string {
     if (value.includes('"')) throw new Error(`${label} can't contain a double quote.`);
   }
   const env = Object.entries(launcher.env).map(([key, value]) => `set "${key}=${batchValue(value)}"`);
+  // cmd.exe reads this file in the computer's own code page, which garbles a name like "José".
+  const ascii = values.every(([, value]) => /^[\x00-\x7f]*$/.test(value));
   return [
     "@echo off",
     "setlocal",
+    ...(ascii ? [] : ["chcp 65001 >nul"]),
     ...env,
     `"${batchValue(launcher.nodeExec)}" "${batchValue(script)}" %*`,
     "exit /b %ERRORLEVEL%",
