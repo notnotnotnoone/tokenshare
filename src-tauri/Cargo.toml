@@ -1,0 +1,21 @@
+[package]
+name = "tokenshare-app"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+tokio.workspace = true
+tokenshare-core = { path = "../crates/tokenshare-core" }
+tokenshare-p2p = { path = "../crates/tokenshare-p2p" }
+tracing.workspace = true
+tracing-subscriber.workspace = true
