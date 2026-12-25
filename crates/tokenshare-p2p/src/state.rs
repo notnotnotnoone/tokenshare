@@ -2,17 +2,18 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
 use tokenshare_core::grant::{Grant, LocalProvider, ProviderKind};
-use tokenshare_core::provider_quota::QuotaReading;
+use tokenshare_core::provider_quota::{started_over, QuotaReading};
 use tokenshare_core::quotas::BorrowedGrantQuotaState;
 use tokenshare_core::scoreboard::ScoreboardLedger;
+use tokenshare_core::squad::Squad;
 use tokenshare_core::ticket::GrantTicket;
 
 use crate::tools::{ToolChecks, CLAUDE_HELPER_COMMAND};
@@ -66,6 +67,8 @@ pub struct PersistedState {
     /// Closing the window hides it instead of ending friends' access.
     #[serde(default)]
     pub keep_running: bool,
+    #[serde(default)]
+    pub squads: Vec<Squad>,
 }
 
 impl Default for PersistedState {
@@ -85,6 +88,7 @@ impl Default for PersistedState {
             tool_checks: ToolChecks::default(),
             shared_threads: HashMap::new(),
             keep_running: false,
+            squads: Vec::new(),
         }
     }
 }
@@ -116,6 +120,16 @@ pub fn detect_default_providers() -> Vec<LocalProvider> {
     providers
 }
 
+/// A friend's turn, kept until a reading of the lender's plan has counted it.
+struct Turn {
+    id: u64,
+    provider_id: String,
+    grant_id: String,
+    started: DateTime<Utc>,
+    ended: Option<DateTime<Utc>>,
+    cost: f64,
+}
+
 #[derive(Clone)]
 pub struct AppStore {
     pub data_dir: PathBuf,
@@ -126,6 +140,15 @@ pub struct AppStore {
     pub folders_in_use: Arc<Mutex<HashSet<String>>>,
     /// The lender's own plan limits by local provider id, as last read.
     quota_readings: Arc<std::sync::RwLock<HashMap<String, QuotaReading>>>,
+    turns: Arc<Mutex<Vec<Turn>>>,
+    /// Which squad members answered the last time we tried, by peer id.
+    reached: Arc<Mutex<HashMap<String, bool>>>,
+    /// The program T3 Code runs for a borrowed tool. Until it is set, T3 Code is left alone.
+    pub shim_path: Arc<OnceLock<PathBuf>>,
+    /// Readings are taken one at a time, so no rise is counted twice.
+    pub(crate) refreshing: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) next_refresh: Arc<Mutex<Option<tokio::time::Instant>>>,
+    saving: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppStore {
@@ -135,7 +158,12 @@ impl AppStore {
         let state_path = dir.join("state.json");
         let state = if state_path.exists() {
             let raw = fs::read_to_string(&state_path)?;
-            serde_json::from_str(&raw).unwrap_or_default()
+            serde_json::from_str(&raw).unwrap_or_else(|e| {
+                // The next save would overwrite codes and squads that could still be rescued.
+                tracing::error!("could not read {}: {e}", state_path.display());
+                let _ = fs::copy(&state_path, state_path.with_extension("json.unreadable"));
+                PersistedState::default()
+            })
         } else {
             PersistedState::default()
         };
@@ -146,6 +174,12 @@ impl AppStore {
             active_sessions: Arc::new(RwLock::new(Vec::new())),
             folders_in_use: Arc::default(),
             quota_readings: Arc::default(),
+            turns: Arc::default(),
+            reached: Arc::default(),
+            shim_path: Arc::default(),
+            refreshing: Arc::default(),
+            next_refresh: Arc::default(),
+            saving: Arc::default(),
         })
     }
 
@@ -164,11 +198,84 @@ impl AppStore {
             .cloned()
     }
 
-    pub fn set_quota_reading(&self, provider_id: &str, reading: QuotaReading) {
+    /// Stores a reading if it is newer, and counts what the plan lost since the last one against
+    /// the friends who were using it. Returns whether any friend's count changed.
+    pub async fn take_reading(&self, provider_id: &str, reading: QuotaReading) -> bool {
+        let mut state = self.inner.write().await;
+        let before = self.quota_reading(provider_id);
+        if before.as_ref().is_some_and(|b| b.checked_at >= reading.checked_at) {
+            return false;
+        }
+        let parts = self.count_turns(provider_id, reading.checked_at);
+        let grants = state.issued_grants.iter_mut().filter(|g| g.local_provider_id == provider_id);
+        let mut changed = false;
+        for grant in grants {
+            let part = parts.get(&grant.id).copied().unwrap_or(0.0);
+            changed |= charge_plan(grant, before.as_ref(), &reading, part);
+        }
         self.quota_readings
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .insert(provider_id.to_string(), reading);
+        changed
+    }
+
+    fn turns(&self) -> std::sync::MutexGuard<'_, Vec<Turn>> {
+        self.turns.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Notes that a friend's turn has begun. Returns what to end it with.
+    pub fn start_turn(&self, grant: &Grant) -> u64 {
+        let mut turns = self.turns();
+        let id = turns.last().map_or(0, |t| t.id + 1);
+        turns.push(Turn {
+            id,
+            provider_id: grant.local_provider_id.clone(),
+            grant_id: grant.id.clone(),
+            started: Utc::now(),
+            ended: None,
+            cost: 0.0,
+        });
+        id
+    }
+
+    pub fn end_turn(&self, id: u64, cost: f64) {
+        if let Some(turn) = self.turns().iter_mut().find(|t| t.id == id) {
+            turn.ended = Some(Utc::now());
+            turn.cost = cost.max(0.0);
+        }
+    }
+
+    /// Each grant's part of what was used up to `read_at`, adding up to 1, by cost.
+    fn count_turns(&self, provider_id: &str, read_at: DateTime<Utc>) -> HashMap<String, f64> {
+        let mut turns = self.turns();
+        let counted: Vec<&Turn> = turns
+            .iter()
+            .filter(|t| t.provider_id == provider_id && t.started <= read_at)
+            .collect();
+        // A running turn has no cost yet, so it counts as an average one.
+        let known: Vec<f64> = counted.iter().map(|t| t.cost).filter(|c| *c > 0.0).collect();
+        let average = if known.is_empty() { 1.0 } else { known.iter().sum::<f64>() / known.len() as f64 };
+        let weight = |t: &Turn| if t.cost > 0.0 { t.cost } else { average };
+        let total: f64 = counted.iter().copied().map(weight).sum();
+        let mut parts = HashMap::new();
+        for turn in counted {
+            *parts.entry(turn.grant_id.clone()).or_insert(0.0) += weight(turn) / total;
+        }
+        // Plans take a moment to show a turn, so one that just ended counts once more.
+        let settled = read_at - Duration::seconds(60);
+        turns.retain(|t| t.provider_id != provider_id || t.ended.is_none_or(|at| at > settled));
+        parts
+    }
+
+    pub fn is_reached(&self, peer_id: &str) -> bool {
+        let reached = self.reached.lock().unwrap_or_else(|e| e.into_inner());
+        reached.get(peer_id).copied().unwrap_or(false)
+    }
+
+    pub(crate) fn set_reached(&self, peer_id: &str, yes: bool) {
+        let mut reached = self.reached.lock().unwrap_or_else(|e| e.into_inner());
+        reached.insert(peer_id.to_string(), yes);
     }
 
     /// What the lender has left on the plan behind one tool: measured if possible, else typed in.
@@ -208,9 +315,35 @@ impl AppStore {
     }
 
     pub async fn save(&self) -> Result<()> {
+        let _saving = self.saving.lock().await;
         let guard = self.inner.read().await;
         save_atomic(&self.state_path, &*guard)
     }
+}
+
+/// Brings one plan share up to date with a new reading. `part` is how much of the rise is theirs.
+fn charge_plan(
+    grant: &mut Grant,
+    before: Option<&QuotaReading>,
+    reading: &QuotaReading,
+    part: f64,
+) -> bool {
+    let Some(share) = grant.policy.plan_share else {
+        return false;
+    };
+    let Some(window) = reading.window(share.window) else {
+        return false;
+    };
+    let usage = &mut grant.usage;
+    let was = usage.clone();
+    if started_over(usage.plan_resets_at, window.resets_at, reading.checked_at) {
+        usage.plan_used_pct = 0.0;
+        usage.plan_resets_at = window.resets_at;
+    } else if usage.plan_resets_at.is_none() {
+        usage.plan_resets_at = window.resets_at;
+    }
+    usage.plan_used_pct += before.map_or(0.0, |b| reading.rise_since(b, share.window)) * part;
+    *usage != was
 }
 
 fn save_atomic(path: &Path, state: &PersistedState) -> Result<()> {
@@ -219,4 +352,98 @@ fn save_atomic(path: &Path, state: &PersistedState) -> Result<()> {
     fs::write(&tmp, serialized)?;
     fs::rename(&tmp, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokenshare_core::grant::{GrantPolicy, PlanShare, PlanWindow};
+    use tokenshare_core::provider_quota::{QuotaSource, QuotaWindow};
+
+    fn share(percent: f64) -> Grant {
+        let window = PlanWindow::Session;
+        let plan_share = Some(PlanShare { window, percent });
+        Grant::new("Lee", "Bo", "Claude", "claude", GrantPolicy { plan_share, ..Default::default() })
+    }
+
+    fn reading(checked_at: DateTime<Utc>, used: f64, resets_at: DateTime<Utc>) -> QuotaReading {
+        QuotaReading {
+            source: QuotaSource::Cli,
+            checked_at,
+            windows: vec![QuotaWindow {
+                id: "five_hour".into(),
+                label: "Session".into(),
+                used_percent: used,
+                resets_at: Some(resets_at),
+            }],
+        }
+    }
+
+    #[tokio::test]
+    async fn a_plans_rise_goes_to_whoever_was_running() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = AppStore::load(Some(dir.path().into())).unwrap();
+        let (bo, mia, idle) = (share(30.0), share(30.0), share(30.0));
+        store.inner.write().await.issued_grants = vec![bo.clone(), mia.clone(), idle];
+        let used = || async {
+            let state = store.inner.read().await;
+            state.issued_grants.iter().map(|g| g.usage.plan_used_pct).collect::<Vec<_>>()
+        };
+        let start = Utc::now();
+        let at = |minutes| start + Duration::minutes(minutes);
+        let resets = at(120);
+
+        // The lender's own use, with nobody else running, is nobody's.
+        store.take_reading("claude", reading(at(-10), 5.0, resets)).await;
+        store.take_reading("claude", reading(at(-5), 10.0, resets)).await;
+        assert_eq!(used().await, [0.0, 0.0, 0.0]);
+
+        // Both ran, and one spent three times as much.
+        let (a, b) = (store.start_turn(&bo), store.start_turn(&mia));
+        store.end_turn(a, 0.75);
+        store.end_turn(b, 0.25);
+        assert!(store.take_reading("claude", reading(at(10), 18.0, resets)).await);
+        assert_eq!(used().await, [6.0, 2.0, 0.0]);
+        // The same reading again, or an older one, changes nothing.
+        assert!(!store.take_reading("claude", reading(at(10), 18.0, resets)).await);
+        assert!(!store.take_reading("claude", reading(at(15), 25.0, resets + Duration::seconds(1))).await);
+
+        // A turn still running counts too, and a reset starts everyone over.
+        store.start_turn(&mia);
+        store.take_reading("claude", reading(at(20), 29.0, resets)).await;
+        assert_eq!(used().await, [6.0, 6.0, 0.0]);
+        store.take_reading("claude", reading(at(130), 3.0, at(420))).await;
+        assert_eq!(used().await, [0.0, 3.0, 0.0]);
+    }
+
+    #[test]
+    fn a_state_file_from_the_first_version_still_loads() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let old = r#"{
+          "displayName": "Lee", "lendingEnabled": true, "daemonPort": 4242, "lenderRemainingPct": 80.0,
+          "localProviders": [],
+          "issuedGrants": [{
+            "id": "grant-1", "providerInstanceId": "ts-1", "label": "Lee's Claude", "lenderName": "Lee",
+            "borrowerName": "Bo", "localProviderId": "claude-code", "secret": "s",
+            "policy": { "mode": "combined", "maxCostUsd": 15.0, "maxTokens": null, "lenderMinRemainingPct": 30.0, "windowSecs": 18000 },
+            "usage": { "usedCostUsd": 1.0, "usedTokens": 5, "turns": 1, "windowStartedAt": "2026-01-01T00:00:00Z" },
+            "revoked": false, "createdAt": "2026-01-01T00:00:00Z"
+          }],
+          "borrowedGrants": [{
+            "ticket": { "version": 1, "grantId": "g", "providerInstanceId": "ts-2", "displayName": "Jo's Claude", "lenderName": "Jo",
+              "lenderNodeId": "n", "lenderRelayUrl": null, "secret": "s",
+              "policy": { "mode": "perFriendBudget", "maxCostUsd": 5.0, "maxTokens": null, "lenderMinRemainingPct": null, "windowSecs": null } },
+            "quota": { "grantId": "g", "providerInstanceId": "ts-2", "displayName": "Jo's Claude", "policyMode": "perFriendBudget",
+              "usedPercent": 3.0, "lenderRemainingPct": null, "lenderFloorPct": null, "resetsAt": null, "online": true, "revoked": false },
+            "t3Configured": true, "addedAt": "2026-01-01T00:00:00Z"
+          }],
+          "ledger": { "records": {} }
+        }"#;
+        fs::write(dir.path().join("state.json"), old).unwrap();
+        let store = AppStore::load(Some(dir.path().into())).unwrap();
+        let state = store.inner.try_read().unwrap();
+        assert_eq!(state.display_name, "Lee");
+        assert_eq!((state.issued_grants.len(), state.borrowed_grants.len()), (1, 1));
+        assert!(state.squads.is_empty());
+    }
 }

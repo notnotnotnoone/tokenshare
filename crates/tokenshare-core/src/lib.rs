@@ -5,5 +5,6 @@ pub mod protocol;
 pub mod provider_quota;
 pub mod quotas;
 pub mod scoreboard;
+pub mod squad;
 pub mod t3_config;
 pub mod ticket;

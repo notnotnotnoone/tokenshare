@@ -1,7 +1,6 @@
 import type { CSSProperties } from "react";
 import { countdown, quotaTools, usd, usdShort, YOUR_COLOR, type Borrowed, type Friend } from "../lib/model";
 import type { DashboardSnapshot } from "../types";
-import { Glass } from "./Glass";
 
 interface Share {
   name: string;
@@ -35,9 +34,8 @@ export function LentTile({ friends }: { friends: Friend[] }) {
 
   return (
     <section className="tile" style={{ gridArea: "lent" }}>
-      <Glass kind="tile" />
       <div className="head">
-        <h2>Lent this window</h2>
+        <h2 title="Estimated at API prices">Lent to friends</h2>
       </div>
       <div className="mt-1 flex items-baseline justify-between gap-2">
         <span className="num total">{usd(total)}</span>
@@ -103,7 +101,6 @@ export function ResetsTile({
 
   return (
     <section className="tile" style={{ gridArea: "resets" }}>
-      <Glass kind="tile" />
       <div className="head">
         <h2>Next resets</h2>
       </div>

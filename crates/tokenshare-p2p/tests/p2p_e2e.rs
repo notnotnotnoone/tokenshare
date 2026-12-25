@@ -3,7 +3,7 @@ use tempfile::TempDir;
 
 use tokenshare_core::grant::{Grant, GrantPolicy, PolicyMode};
 use tokenshare_core::scoreboard::UsageRecord;
-use tokenshare_core::ticket::GrantTicket;
+use tokenshare_core::ticket::{decode_tickets, encode_tickets};
 use tokenshare_p2p::p2p::TokenShareNode;
 use tokenshare_p2p::state::AppStore;
 
@@ -27,6 +27,7 @@ async fn two_iroh_peers_exchange_ticket_quota_and_gossip_scoreboard() {
             max_tokens: None,
             lender_min_remaining_pct: Some(25.0),
             window_secs: Some(18_000),
+            ..Default::default()
         },
     );
     grant.record_turn(5.0, 120_000, Utc::now());
@@ -54,13 +55,9 @@ async fn two_iroh_peers_exchange_ticket_quota_and_gossip_scoreboard() {
     let borrower = TokenShareNode::bind(borrower_store.clone()).await.unwrap();
 
     // Lender mints a TS-... ticket and Borrower decodes it.
-    let ticket_str = lender
-        .create_ticket_for_grant(&grant)
-        .await
-        .unwrap()
-        .encode()
-        .unwrap();
-    let decoded = GrantTicket::decode(&ticket_str).unwrap();
+    let ticket = lender.create_ticket_for_grant(&grant).await.unwrap();
+    let ticket_str = encode_tickets(&[ticket]).unwrap();
+    let decoded = decode_tickets(&ticket_str).unwrap().remove(0);
 
     // Borrower pings Lender over Iroh QUIC P2P for live quota state.
     let quota = borrower.ping_grant_quota(&decoded).await.unwrap();

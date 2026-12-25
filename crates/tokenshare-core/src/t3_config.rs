@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result};
 use serde_json::{json, Map, Value};
@@ -21,6 +22,12 @@ pub fn t3_is_set_up() -> bool {
         .unwrap_or(false)
 }
 
+/// Several codes and squads can be added at once, and each edit rewrites the whole file.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static EDITING: Mutex<()> = Mutex::new(());
+    EDITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Reads T3 Code's settings, lets `change` edit one of its maps, and saves them atomically.
 /// Preserves everything else and writes a `.tokenshare.bak` backup before modifying.
 fn edit_t3_map(
@@ -28,6 +35,7 @@ fn edit_t3_map(
     key: &str,
     change: impl FnOnce(&mut Map<String, Value>),
 ) -> Result<()> {
+    let _editing = one_at_a_time();
     let mut root: Value = if settings_path.exists() {
         let raw = fs::read_to_string(settings_path)
             .with_context(|| format!("read T3 settings at {}", settings_path.display()))?;
@@ -110,6 +118,7 @@ pub fn remove_t3_acp_provider(settings_path: &Path, provider_instance_id: &str) 
     if !settings_path.exists() {
         return Ok(false);
     }
+    let _editing = one_at_a_time();
     let safe_id = sanitize_t3_id(provider_instance_id);
     let raw = fs::read_to_string(settings_path)?;
     let mut root: Value = serde_json::from_str(&raw)?;

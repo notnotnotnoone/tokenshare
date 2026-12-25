@@ -4,7 +4,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/notnotnotnoone/tokenshare?style=flat-square&label=release)](https://github.com/notnotnotnoone/tokenshare/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/notnotnotnoone/tokenshare?style=flat-square&color=blue)](LICENSE)
-[![Platform: Windows x64](https://img.shields.io/badge/installer-Windows%20x64-4a4a4a?style=flat-square)](#download)
+[![Platform: Windows and macOS](https://img.shields.io/badge/installer-Windows%20%7C%20macOS-4a4a4a?style=flat-square)](#download)
 
 ![The TokenShare board in dark theme, showing sample data](docs/screenshots/board-dark.png)
 
@@ -17,6 +17,18 @@ Turns run on your computer, through the official CLI you are already signed in t
 **[Download the latest Windows installer](https://github.com/notnotnotnoone/tokenshare/releases/latest)** (Windows 10/11, x64, about 8 MB)
 
 The installer isn't code-signed yet. Windows SmartScreen will ask you to confirm: click **More info**, then **Run anyway**.
+
+### macOS
+
+For macOS 13.3 or newer, download the `.dmg` for your Mac from the [latest release](https://github.com/notnotnotnoone/tokenshare/releases/latest): `aarch64` for Apple Silicon (M1 and later), `x64` for Intel.
+
+1. Open the `.dmg` and drag TokenShare into **Applications**. Run it from there, because T3 Code is told where the app is.
+2. Open it once. macOS will refuse, since the app isn't signed with an Apple developer account.
+3. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+
+Git comes with Apple's command line tools. If you don't have it, run `xcode-select --install`.
+
+Closing the window can leave TokenShare in the menu bar. Click its Dock icon to bring the window back.
 
 Each person needs:
 
@@ -39,12 +51,20 @@ Only tools that pass the test can be shared. You can rerun setup, or change the 
 
 ## How sharing works
 
-1. **Share.** In TokenShare, pick a friend's name, the tool, and the limits. **Create code** gives you a `TS-...` code to send them in chat.
-2. **Redeem.** They paste the code into **Redeem a code**. TokenShare adds you to their T3 Code settings as a local provider (something like *"Sam's Claude"*) and adds TokenShare's quota feed to T3 Code's usage limits. T3 Code picks up the change without a restart.
+1. **Share.** Pick a friend's name, one or more tools, how much, and how long the code lasts: say 20% of every 5-hour limit for 7 days, 10% of your weekly limit for 2 hours, or $15. **Create code** gives you one `TS-...` code that covers every tool you picked.
+2. **Redeem.** They paste the code into **Redeem a code** (or press Ctrl+V anywhere on the board) and see what it is before adding it. TokenShare adds each tool to their T3 Code settings as a local provider (something like *"Sam's Claude Code"*) and adds TokenShare's quota feed to T3 Code's usage limits. T3 Code picks up the change without a restart.
 3. **Work.** They open a project in T3 Code and pick your provider. Each turn runs on your computer, in its own copy of their project under `~/.tokenshare/worktrees/`, with its own tool process, so several friends can use your quota at once.
 4. **Sync back.** Before and after each turn, changes travel through the project's git remote. Uncommitted edits are included. Nothing touches their current branch or staging area, and the temporary `refs/tokenshare/<session>` ref on the remote is removed when the session ends. If a returning edit conflicts with something they changed, the patch is kept in the project's `.git` folder.
 
 Your T3 Code chats and history stay yours. A borrower can open only threads they started, and requests to list your other sessions, start their own MCP servers, or change your setup are refused.
+
+## Squads
+
+A squad is a shared pool. Start one, send its `SQ-...` invite, and everyone in it can add a slice of their own limit in one tap: **+2%**, **+5%**, **+40%** of the weekly or 5-hour limit, or some dollars.
+
+Each tool in the pool shows up in T3 Code as one provider, named like "Claude Code (Your squad)". A session runs on whichever online member has the most left, and moves to someone else once that share runs out. A thread stays on the computer it started on, so start a new one after a move.
+
+A one-tap share ends when that limit resets. Choose **Keep it going** in the squad's sheet to refill it every time, or **Take back** to pull it out. There is no owner and no server: members keep each other up to date directly. Anyone with the invite can join and use the pool, and nobody can be removed, so only send it to people you'd trust with your computer.
 
 ## The board
 
@@ -54,18 +74,18 @@ Your T3 Code chats and history stay yours. A borrower can open only threads they
 
 Everything about your quota in one place:
 
-- **Your own quota** shows how much is left, the session and weekly windows, how much is open to friends, and the floor where they get stopped.
+- **Your own quota** shows your 5-hour session limit and your weekly limit as separate bars, and the floor where friends get stopped.
 - **Friends using yours** shows what each friend has spent this window; whoever is running right now is highlighted, with turns, tokens and estimated spend.
 - **Lent this window** and **Next resets** show your total and when each friend's limit resets.
 - **Squad ledger** ranks the group by what they lent and took. It is the one place the app lets its hair down.
 - **Yours from friends** shows each friend's tool you can use: their remaining quota, yours left, status, and when it resets.
 
-Limits are set per friend in the Share sheet:
+Limits are set per code in the Share sheet:
 
-- **Spend cap** in dollars, per window. Dollars are estimates at API prices, not what your plan actually costs.
-- **Token cap**, if you'd rather count tokens.
-- **Reset window:** every 5 hours, day, week, or never.
-- **Safety floor:** stop lending when your own remaining quota drops below 20, 30, 50 or 70 percent. It always uses the measured number below when one exists.
+- **5-hour limit** or **Weekly limit:** a percentage of your plan's own limit. It refills when that limit resets, and is counted separately for each tool.
+- **Dollars:** estimated at API prices, not what your plan actually costs. Shared by every tool the code covers.
+- **How long the code works:** 2 hours to 20 days, a length you type, or no end.
+- **More limits:** a safety floor that stops lending when your own remaining quota drops too low, how often a dollar amount refills, and a token cap.
 
 **Pause all lending** stops every friend at once without revoking anyone. **Revoke** cuts one friend off for good; TokenShare asks first.
 
@@ -80,6 +100,8 @@ Your quota is measured, not typed in.
 Remaining quota is 100 minus the most-used whole-plan window. Limits for a single model are ignored, a window past its reset counts as unused, and a failed check keeps the last known reading.
 
 The safety floor for a friend is checked against this number for the tool you are sharing with them.
+
+**How percent shares are counted.** Tools don't report what one turn costs as a percentage of your plan, so TokenShare watches your limit move. Whatever it rises by while a friend is running counts as theirs. If you use the same tool at the same moment, some of your use is counted as theirs, so a friend can get a little less than you offered. A turn already running is allowed to finish, so the last one can go over.
 
 ## What you're agreeing to
 
@@ -109,10 +131,10 @@ npm run quickstart          # picks quickstart.ps1 on Windows, quickstart.sh els
 | Run all Rust tests | `cargo test --workspace` |
 | Run the three opt-in live checks (real `claude` CLI, real tools, two nodes over the public relay; needs accounts and network) | `cargo test --workspace -- --ignored` |
 | Type-check and build the UI | `npm run build` |
-| Build a Windows installer into `target/release/bundle/nsis/` | `npm run installer` |
+| Build an installer for this computer into `target/release/bundle/` (`nsis/` on Windows, `dmg/` on macOS) | `npm run installer` |
 | Run the desktop app in dev mode | `npm run tauri dev` |
 
-`cargo test --workspace` runs 32 automated tests, including a full lender-and-borrower session over two local TokenShare nodes (needs Node.js and git).
+`cargo test --workspace` runs over 40 automated tests, including a full lender-and-borrower session over two local TokenShare nodes (needs Node.js and git).
 
 ### Project layout
 
@@ -122,18 +144,19 @@ npm run quickstart          # picks quickstart.ps1 on Windows, quickstart.sh els
 | `crates/tokenshare-p2p` | Iroh node, lender sessions and worktree tool runner, quota reader, local HTTP/WebSocket daemon on `127.0.0.1:4242` |
 | `crates/tokenshare-shim` | Small CLI that T3 Code starts for a borrowed provider; bridges ACP over stdio to the local daemon |
 | `src-tauri` | Tauri v2 desktop app: tray, startup, commands, saved state in `~/.tokenshare/` |
-| `src` | React + TypeScript UI: the board, sheets, glass rendering |
+| `src` | React + TypeScript UI: the board and its sheets |
 | `docs/SPEC.md` | Design specification |
-| `DESIGN.md` | Colors, type, layout rules and the glass system |
+| `DESIGN.md` | Colors, type and layout rules |
 
 ## Status
 
-TokenShare is **0.1.0** and early. What has been checked and what hasn't:
+TokenShare is **0.1.1** and early. What has been checked and what hasn't:
 
 - **Tested on Windows 11, x64.** The installer is built and tested there, including setup, tray and startup, creating and revoking a code, and reading live quota from T3 Code.
-- **macOS and Linux build from source but are untested by us.** Tiles should bend light there too; the rest of the glass falls back to frosted blur.
+- **macOS has not been tried by hand on a Mac.** A GitHub Actions job runs the tests and builds the `.dmg` for Apple Silicon and Intel.
+- **Linux builds from source but is untested by us.**
 - **Sharing is covered by automated two-computer tests**, including a lender restart while a code is already in use. It has not yet been tried by hand between two separate computers, and redeeming a code into T3 Code on another person's machine has not been tested end to end.
-- **No sandbox**, no code signing, and no installer for platforms other than Windows x64 yet.
+- **No sandbox**, no code signing, and no installer for Linux.
 
 ## License
 

@@ -10,8 +10,20 @@ export interface LocalProvider {
   enabled: boolean;
 }
 
+/** Which of a plan's own limits a share is measured against. */
+export type PlanWindow = "session" | "weekly";
+
+/** A slice of the lender's plan, like 30% of every 5-hour limit. Refills when that limit resets. */
+export interface PlanShare {
+  window: PlanWindow;
+  percent: number;
+}
+
 export interface GrantPolicy {
   mode: PolicyMode;
+  planShare?: PlanShare | null;
+  /** When the whole code stops working. Null means it lasts until it is revoked. */
+  expiresAt?: string | null;
   maxCostUsd?: number | null;
   maxTokens?: number | null;
   lenderMinRemainingPct?: number | null;
@@ -23,6 +35,9 @@ export interface GrantUsage {
   usedTokens: number;
   turns: number;
   windowStartedAt: string;
+  /** Points of the lender's plan window used so far, for `planShare`. Measured. */
+  planUsedPct?: number;
+  planResetsAt?: string | null;
 }
 
 export interface Grant {
@@ -37,6 +52,10 @@ export interface Grant {
   usage: GrantUsage;
   revoked: boolean;
   createdAt: string;
+  /** Grants made together share one code, one per tool. Dollar and token caps are counted across them. */
+  codeId?: string | null;
+  /** Set when this grant feeds a squad's pool. It is not shown as a friend. */
+  squadId?: string | null;
 }
 
 export interface BorrowedGrantQuotaState {
@@ -47,9 +66,12 @@ export interface BorrowedGrantQuotaState {
   usedPercent: number;
   lenderRemainingPct?: number | null;
   lenderFloorPct?: number | null;
+  /** For a plan share this is when that plan window resets. */
   resetsAt?: string | null;
   online: boolean;
   revoked: boolean;
+  planShare?: PlanShare | null;
+  expiresAt?: string | null;
 }
 
 export interface BorrowedGrant {
@@ -110,9 +132,49 @@ export interface Setup {
   startWithComputer?: boolean | null;
 }
 
-export interface AddedGrant extends BorrowedGrant {
-  /** Whether T3 Code will show how much is left. */
-  usageConnected: boolean;
+/** What redeeming a code did. A friend's code adds one grant per tool; a squad's code joins the squad. */
+export type Redeemed =
+  | { kind: "friend"; grants: BorrowedGrant[]; /** Whether T3 Code will show how much is left. */ usageConnected: boolean }
+  | { kind: "squad"; squad: Squad };
+
+/** What a code says about itself, read without contacting anyone. */
+export type CodePreview =
+  | { kind: "friend"; lenderName: string; tools: string[]; policy: GrantPolicy }
+  | { kind: "squad"; squadName: string; invitedBy: string; members: number };
+
+/** Something one member put in the pool. */
+export interface PoolShare {
+  grantId: string;
+  /** The tool's name, like "Claude Code". */
+  tool: string;
+  planShare?: PlanShare | null;
+  maxCostUsd?: number | null;
+  expiresAt?: string | null;
+  /** Percent of this share already used, 0 to 100. */
+  usedPercent: number;
+  resetsAt?: string | null;
+}
+
+export interface SquadMember {
+  peerId: string;
+  name: string;
+  /** Whether we could reach them the last time we tried. Always true for you. */
+  online: boolean;
+  shares: PoolShare[];
+}
+
+/** One tool the whole squad can use as a single provider. */
+export interface PoolTool {
+  tool: string;
+  t3Configured: boolean;
+}
+
+export interface Squad {
+  id: string;
+  name: string;
+  /** Includes you, and nobody who has left. */
+  members: SquadMember[];
+  tools: PoolTool[];
 }
 
 export interface QuotaWindow {
@@ -147,4 +209,5 @@ export interface DashboardSnapshot {
   borrowedGrants: BorrowedGrant[];
   activeSessions: ActiveSessionInfo[];
   leaderboard: MemberScore[];
+  squads: Squad[];
 }

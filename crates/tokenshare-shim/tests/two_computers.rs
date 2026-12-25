@@ -14,7 +14,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokenshare_core::grant::{Grant, GrantPolicy, LocalProvider, PolicyMode, ProviderKind};
 use tokenshare_core::ticket::GrantTicket;
 use tokenshare_p2p::daemon::build_router;
-use tokenshare_p2p::p2p::{build_quota_state_for_grant, TokenShareNode};
+use tokenshare_p2p::p2p::{judge_grant, TokenShareNode};
 use tokenshare_p2p::state::{AppStore, BorrowedGrant};
 
 /// Lists its folder, edits `app.txt`, adds `made.txt`, and reports usage.
@@ -134,6 +134,7 @@ impl Pair {
             max_tokens: None,
             lender_min_remaining_pct: None,
             window_secs: None,
+            ..Default::default()
         };
         let grant = Grant::new("Lee", "Bo", "Tool", "tool", policy);
         let store = AppStore::load(Some(root.path().join("lender"))).unwrap();
@@ -152,10 +153,11 @@ impl Pair {
         let lender = TokenShareNode::bind(store).await.unwrap();
         let ticket = lender.create_ticket_for_grant(&grant).await.unwrap();
 
+        let (_, quota) = judge_grant(&lender.store, &*lender.store.inner.read().await, &grant);
         let store = AppStore::load(Some(root.path().join("borrower"))).unwrap();
         store.inner.write().await.borrowed_grants.push(BorrowedGrant {
             ticket: ticket.clone(),
-            quota: build_quota_state_for_grant(&grant, true, None),
+            quota,
             t3_configured: false,
             added_at: chrono::Utc::now(),
         });

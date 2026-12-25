@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { friendColor, signedUsd, usd, YOUR_COLOR } from "../lib/model";
 import type { MemberScore } from "../types";
 import { Avatar, Options } from "./ui";
-import { Glass } from "./Glass";
 
 type Sort = "netUsd" | "donatedUsd" | "consumedUsd";
 const ROW = 35;
@@ -19,7 +18,6 @@ export function LedgerTile({ members, nodeId }: { members: MemberScore[]; nodeId
 
   return (
     <section className="tile" style={{ gridArea: "ledger" }}>
-      <Glass kind="tile" />
       <div className="head">
         <h2>
           Squad ledger
@@ -65,7 +63,7 @@ export function LedgerTile({ members, nodeId }: { members: MemberScore[]; nodeId
                     >
                       <span className="fig muted">{rank + 1}</span>
                       <Avatar name={m.displayName} color={color} />
-                      <span className="truncate" style={{ fontWeight: 600 }}>
+                      <span className="truncate text-sm" style={{ fontWeight: 600 }}>
                         {you ? "You" : m.displayName}
                       </span>
                       <div className="versus">
@@ -84,7 +82,7 @@ export function LedgerTile({ members, nodeId }: { members: MemberScore[]; nodeId
                           </span>
                         </div>
                       </div>
-                      <span className="fig text-right text-(length:--read)">{sort === "netUsd" ? signedUsd(m.netUsd) : usd(m[sort])}</span>
+                      <span className="fig text-right text-[15px]">{sort === "netUsd" ? signedUsd(m.netUsd) : usd(m[sort])}</span>
                     </li>
                   );
                 })}
@@ -93,7 +91,7 @@ export function LedgerTile({ members, nodeId }: { members: MemberScore[]; nodeId
         </>
       ) : (
         <div className="mt-2 flex flex-1 flex-col">
-          <p style={{ fontWeight: 500 }}>No score yet</p>
+          <p style={{ fontWeight: 550 }}>No score yet</p>
           <p className="muted mt-1">It starts with the first shared turn.</p>
           <div className="ghost-rows" aria-hidden="true">
             {[64, 44, 54].map((width) => (

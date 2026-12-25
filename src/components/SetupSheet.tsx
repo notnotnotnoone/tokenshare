@@ -69,13 +69,13 @@ export function SetupSheet({
                 onChange={(event) => setSkipped(event.target.checked ? skipped.filter((id) => id !== tool.id) : [...skipped, tool.id])}
               />
               <span className="grow">
-                <span className="block" style={{ fontWeight: 500 }}>{tool.displayName}</span>
-                {state.fix && <span className="block fine whitespace-normal!">{state.fix}</span>}
+                <span className="block" style={{ fontWeight: 550 }}>{tool.displayName}</span>
+                {state.fix && <span className="block text-[13px] whitespace-normal!">{state.fix}</span>}
                 {s.needsDownload(tool.id) && !state.fix && (
-                  <span className="muted block fine whitespace-normal!">The add-on comes from npm and stays in TokenShare's own folder.</span>
+                  <span className="muted block text-[13px] whitespace-normal!">The add-on comes from npm and stays in TokenShare's own folder.</span>
                 )}
               </span>
-              <span className="muted fine" role="status">
+              <span className="muted text-[13px]" role="status">
                 {state.text}
               </span>
             </label>
@@ -89,12 +89,12 @@ export function SetupSheet({
       <div className="rows">
         <div>
           <span className="grow">
-            <span className="block" style={{ fontWeight: 500 }}>T3 Code</span>
+            <span className="block" style={{ fontWeight: 550 }}>T3 Code</span>
             {s.setup && !s.setup.t3Installed && (
-              <span className="block fine whitespace-normal!">Install it and open it once. It's where you use a friend's plan.</span>
+              <span className="block text-[13px] whitespace-normal!">Install it and open it once. It's where you use a friend's plan.</span>
             )}
           </span>
-          <span className="muted fine">{!s.setup ? "Checking" : s.setup.t3Installed ? "Ready" : "Not on this computer"}</span>
+          <span className="muted text-[13px]">{!s.setup ? "Checking" : s.setup.t3Installed ? "Ready" : "Not on this computer"}</span>
         </div>
       </div>
 

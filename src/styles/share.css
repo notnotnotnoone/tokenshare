@@ -1,0 +1,146 @@
+/* Sharing and redeeming codes */
+
+@layer components {
+  /* Choices where several can be on at once. */
+  .toggles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .toggles button {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-width: 0;
+    max-width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--fg) 11%, transparent);
+    font-weight: 500;
+    transition: background-color 0.15s;
+  }
+
+  .toggles button:hover {
+    background: color-mix(in srgb, var(--fg) 19%, transparent);
+  }
+
+  .toggles button[aria-pressed="true"] {
+    background: var(--fg);
+    color: var(--bg);
+  }
+
+  .toggles svg {
+    flex: none;
+    opacity: 0.35;
+  }
+
+  .toggles button[aria-pressed="true"] svg {
+    opacity: 1;
+  }
+
+  .percent {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 84px;
+    gap: 14px;
+    align-items: center;
+    margin-top: 8px;
+  }
+
+  .percent input[type="range"] {
+    width: 100%;
+    height: 22px;
+    margin: 0;
+    border-radius: 11px;
+    background:
+      linear-gradient(90deg, var(--a), var(--b)) 0 50% / calc(11px + (100% - 22px) * var(--p)) 10px no-repeat,
+      linear-gradient(var(--dim), var(--dim)) 50% / 100% 10px no-repeat;
+    appearance: none;
+    cursor: ew-resize;
+  }
+
+  .percent input[type="range"]::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: 8px;
+    background: #fff;
+    box-shadow: 0 1px 5px #0006;
+    appearance: none;
+  }
+
+  .percent input[type="range"]::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: 8px;
+    background: #fff;
+    box-shadow: 0 1px 5px #0006;
+  }
+
+  .suffixed {
+    position: relative;
+  }
+
+  .suffixed .field {
+    padding-right: 28px;
+    text-align: right;
+  }
+
+  .suffixed span {
+    position: absolute;
+    inset: 0 12px 0 auto;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+  }
+
+  .beside {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+    margin-top: 8px;
+  }
+
+  textarea.field.paste {
+    display: block;
+    height: 92px;
+    padding: 10px 12px;
+    overflow-wrap: anywhere;
+    resize: none;
+  }
+
+  .label-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 6px;
+  }
+
+  .label-row .label {
+    margin-bottom: 0;
+  }
+
+  /* What a pasted code turned out to be */
+  .found {
+    display: grid;
+    gap: 4px;
+    margin-top: 12px;
+    padding: 14px 16px;
+    border-radius: 15px;
+    background: linear-gradient(150deg, var(--a) 40%, var(--b));
+    color: var(--ink);
+    font-weight: 500;
+  }
+
+  .found strong {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+}

@@ -1,7 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use anyhow::Result;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
@@ -14,8 +13,10 @@ use uuid::Uuid;
 
 use tokenshare_core::protocol::{AcpStreamHello, LenderToBorrowerFrame};
 use tokenshare_core::quotas::{build_t3_quotas_payload, T3QuotasPayload};
+use tokenshare_core::ticket::GrantTicket;
 
 use crate::p2p::TokenShareNode;
+use crate::squads;
 
 pub fn build_router(node: Arc<TokenShareNode>) -> Router {
     Router::new()
@@ -25,7 +26,7 @@ pub fn build_router(node: Arc<TokenShareNode>) -> Router {
         .with_state(node)
 }
 
-pub async fn serve_daemon(node: Arc<TokenShareNode>, port: u16) -> Result<()> {
+pub async fn serve_daemon(node: Arc<TokenShareNode>, port: u16) -> anyhow::Result<()> {
     let app = build_router(node);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     info!("TokenShare local daemon listening on http://{}", addr);
@@ -48,7 +49,8 @@ async fn quotas_handler(State(node): State<Arc<TokenShareNode>>) -> Json<T3Quota
         .iter()
         .map(|b| b.quota.clone())
         .collect();
-    Json(build_t3_quotas_payload(&states))
+    let pools = squads::pool_accounts(&node, &guard);
+    Json(build_t3_quotas_payload(&states, &pools))
 }
 
 async fn acp_ws_handler(
@@ -59,26 +61,30 @@ async fn acp_ws_handler(
     ws.on_upgrade(move |socket| handle_acp_ws(socket, node, grant_id))
 }
 
+/// The friend's share behind a provider in T3 Code. A squad's pool picks one each time.
+pub async fn find_ticket(node: &TokenShareNode, id: &str) -> Result<GrantTicket, String> {
+    {
+        let guard = node.store.inner.read().await;
+        if let Some(found) = guard.borrowed_grants.iter().find(|b| b.ticket.grant_id == id) {
+            return Ok(found.ticket.clone());
+        }
+    }
+    squads::pick_share(node, id).await.unwrap_or_else(|| {
+        Err("This plan was removed from TokenShare. Ask your friend for a new code.".into())
+    })
+}
+
 async fn handle_acp_ws(socket: WebSocket, node: Arc<TokenShareNode>, grant_id: String) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
-    let (ticket, borrower_name) = {
-        let guard = node.store.inner.read().await;
-        let found = guard
-            .borrowed_grants
-            .iter()
-            .find(|b| b.ticket.grant_id == grant_id)
-            .map(|b| b.ticket.clone());
-        (found, guard.display_name.clone())
-    };
-
-    let Some(ticket) = ticket else {
-        let err = serde_json::to_string(&LenderToBorrowerFrame::Error {
-            message: "This plan was removed from TokenShare. Ask your friend for a new code.".into(),
-        })
-        .unwrap_or_default();
-        let _ = ws_tx.send(Message::Text(err)).await;
-        return;
+    let borrower_name = node.store.inner.read().await.display_name.clone();
+    let ticket = match find_ticket(&node, &grant_id).await {
+        Ok(ticket) => ticket,
+        Err(message) => {
+            let err = serde_json::to_string(&LenderToBorrowerFrame::Error { message }).unwrap_or_default();
+            let _ = ws_tx.send(Message::Text(err)).await;
+            return;
+        }
     };
 
     let (mut iroh_send, iroh_recv) = match node.connect_acp_stream(&ticket).await {

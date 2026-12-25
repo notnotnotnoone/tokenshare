@@ -12,15 +12,14 @@ use tracing::{error, info, warn};
 
 use tokenshare_core::acp::{self, PathMap};
 use tokenshare_core::git_sync;
-use tokenshare_core::grant::{evaluate_grant, Grant, GrantDecision, LocalProvider};
+use tokenshare_core::grant::{Grant, GrantDecision, LocalProvider};
 use tokenshare_core::protocol::{AcpStreamHello, BorrowerToLenderFrame, LenderToBorrowerFrame};
 use tokenshare_core::quotas::BorrowedGrantQuotaState;
 use tokenshare_core::scoreboard::UsageRecord;
 
 use crate::acp_runner::{extract_usage_from_acp_line, AcpChildHandle, TurnUsage};
-use crate::p2p::{
-    build_quota_state_for_grant, format_deny_reason, write_lender_frame, TokenShareNode,
-};
+use crate::p2p::{format_deny_reason, judge_grant, write_lender_frame, TokenShareNode};
+use crate::quota_reader::refresh_soon;
 use crate::state::SharedThread;
 use crate::tools::find_tool;
 
@@ -42,6 +41,8 @@ pub(crate) struct LenderSession<'a> {
     copies: HashMap<String, PathMap>,
     /// `session/new` requests waiting for the tool to name the thread.
     opening: Vec<Value>,
+    /// Prompts the tool is working on, with the turn each one is counted as.
+    prompting: Vec<(Value, u64)>,
 }
 
 impl<'a> LenderSession<'a> {
@@ -58,6 +59,7 @@ impl<'a> LenderSession<'a> {
             provider,
             copies: HashMap::new(),
             opening: Vec::new(),
+            prompting: Vec::new(),
         }
     }
 
@@ -69,6 +71,9 @@ impl<'a> LenderSession<'a> {
         quota: BorrowedGrantQuotaState,
     ) -> Result<()> {
         let result = self.relay(send, reader, quota).await;
+        for (_, turn) in std::mem::take(&mut self.prompting) {
+            self.end_turn(turn, 0.0);
+        }
         let shadow_ref = git_sync::shadow_ref_name(&self.hello.session_id);
         for name in self.copies.into_keys() {
             let (copy, sref) = (copies_dir(self.node).join(&name), shadow_ref.clone());
@@ -172,7 +177,15 @@ impl<'a> LenderSession<'a> {
                     };
                     // Tools sometimes print plain text, which T3 Code can't read.
                     let Ok(mut message) = serde_json::from_str::<Value>(&line) else { continue };
-                    if let Some(usage) = extract_usage_from_acp_line(&line) {
+                    let usage = extract_usage_from_acp_line(&line);
+                    if message.get("method").is_none() {
+                        let done = self.prompting.iter().position(|(id, _)| message.get("id") == Some(id));
+                        if let Some(at) = done {
+                            let (_, turn) = self.prompting.remove(at);
+                            self.end_turn(turn, usage.map_or(0.0, |u| u.estimated_usd));
+                        }
+                    }
+                    if let Some(usage) = usage {
                         if let Some(quota) = self.record_usage(usage).await {
                             write_lender_frame(send, &LenderToBorrowerFrame::QuotaUpdate { quota }).await?;
                         }
@@ -216,6 +229,9 @@ impl<'a> LenderSession<'a> {
             if let Some(why) = self.reason_to_refuse().await {
                 return Ok(Err((REFUSED, why)));
             }
+            if let Some(id) = message.get("id") {
+                self.prompting.push((id.clone(), self.node.store.start_turn(self.grant)));
+            }
         }
 
         let name = match &thread {
@@ -253,8 +269,7 @@ impl<'a> LenderSession<'a> {
         let Some(grant) = state.issued_grants.iter().find(|g| g.id == self.grant.id) else {
             return Some("Your friend has stopped sharing this plan with you.".into());
         };
-        let remaining = store.lender_remaining(&state, &grant.local_provider_id);
-        match evaluate_grant(grant, state.lending_enabled, remaining, Utc::now()) {
+        match judge_grant(store, &state, grant).0 {
             GrantDecision::Allowed { .. } => None,
             GrantDecision::Denied { reason, .. } => Some(format_deny_reason(&reason)),
         }
@@ -264,8 +279,14 @@ impl<'a> LenderSession<'a> {
         let store = &self.node.store;
         let state = store.inner.read().await;
         let grant = state.issued_grants.iter().find(|g| g.id == self.grant.id)?;
-        let remaining = store.lender_remaining(&state, &grant.local_provider_id);
-        Some(build_quota_state_for_grant(grant, state.lending_enabled, remaining))
+        Some(judge_grant(store, &state, grant).1)
+    }
+
+    fn end_turn(&self, turn: u64, cost: f64) {
+        self.node.store.end_turn(turn, cost);
+        if self.grant.policy.plan_share.is_some() {
+            refresh_soon(&self.node.store);
+        }
     }
 
     /// The project copy a thread uses, if this friend opened it.

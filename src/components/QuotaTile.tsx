@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { gel } from "../lib/glass";
-import { floorRange, quotaTools, readBy, remainingOn } from "../lib/model";
-import type { DashboardSnapshot } from "../types";
+import { countdown, floorRange, planWindow, quotaTools, readBy, remainingOn } from "../lib/model";
+import type { DashboardSnapshot, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
 import { Options } from "./ui";
-import { Glass } from "./Glass";
 
 const BARS = 50;
 
@@ -19,13 +17,6 @@ export function QuotaStrip({
   /** Left out when the value is measured, which makes the strip a plain meter. */
   onChange?: (value: number) => void;
 }) {
-  const handle = useRef<HTMLDivElement>(null);
-  const before = useRef(value);
-  useEffect(() => {
-    if (handle.current && value !== before.current) gel(handle.current).push((value - before.current) / 2);
-    before.current = value;
-  }, [value]);
-
   const tone = (i: number) => {
     const at = (i * 100) / BARS;
     if (at >= value) return "";
@@ -49,9 +40,7 @@ export function QuotaStrip({
             onChange={(event) => onChange(Number(event.target.value))}
           />
         )}
-        <div ref={handle} className="handle">
-          <Glass kind="handle" />
-        </div>
+        <div className="handle" />
       </div>
       <div className="axis" aria-hidden="true">
         {low >= 18 && <span>Kept for you</span>}
@@ -59,6 +48,77 @@ export function QuotaStrip({
         {low <= 62 && <span style={{ right: 0 }}>100%</span>}
       </div>
     </>
+  );
+}
+
+/** Percent of a plan window you've told others they can use and they haven't used yet. */
+function promisedIn(data: DashboardSnapshot, providerId: string, window: PlanWindow, now: number): number {
+  return data.issuedGrants.reduce((sum, g) => {
+    const share = g.policy.planShare;
+    if (g.revoked || g.localProviderId !== providerId || share?.window !== window) return sum;
+    if (g.policy.expiresAt && Date.parse(g.policy.expiresAt) <= now) return sum;
+    const current = !g.usage.planResetsAt || Date.parse(g.usage.planResetsAt) > now;
+    return sum + Math.max(0, share.percent - (current ? (g.usage.planUsedPct ?? 0) : 0));
+  }, 0);
+}
+
+function WindowRow({ window: w, name, promised, now, first }: { window: QuotaWindow; name: string; promised: number; now: number; first?: boolean }) {
+  const resetsAt = w.resetsAt ? Date.parse(w.resetsAt) : null;
+  // A window whose reset has passed is full again, whatever the last reading said.
+  const fresh = resetsAt !== null && resetsAt <= now;
+  const left = fresh ? 100 : Math.max(0, Math.round(100 - w.usedPercent));
+  const shared = Math.min(left, promised);
+  const reset = resetsAt === null ? "" : fresh ? "Just reset" : `Resets in ${countdown(resetsAt - now)}`;
+  return (
+    <div className={`window-row ${first ? "first" : ""}`}>
+      <span className="num">
+        {left}
+        <small>%</small>
+      </span>
+      <h3>{name} left</h3>
+      <span className="muted">{reset}</span>
+      <div className="meter" aria-hidden="true">
+        {Array.from({ length: BARS }, (_, i) => {
+          const at = (i * 100) / BARS;
+          return <i key={i} className={at >= left ? "" : at >= left - shared ? "promised" : "yours"} />;
+        })}
+      </div>
+      {promised > 0 && <span className="sr-only">{Math.round(shared)}% of it is promised to others.</span>}
+    </div>
+  );
+}
+
+function Windows({ data, providerId, quota, now }: { data: DashboardSnapshot; providerId: string; quota: ProviderQuota; now: number }) {
+  const session = planWindow(quota, "session");
+  const weekly = planWindow(quota, "weekly");
+  const others = quota.windows.filter((w) => w !== session && w !== weekly);
+  const promised = { session: promisedIn(data, providerId, "session", now), weekly: promisedIn(data, providerId, "weekly", now) };
+  const { high, guarded } = floorRange(data, providerId);
+  const amounts = [
+    promised.session > 0 && `${Math.round(promised.session)}% of 5-hour`,
+    promised.weekly > 0 && `${Math.round(promised.weekly)}% of weekly`,
+  ].filter(Boolean);
+  return (
+    <div className="windows">
+      {session && <WindowRow first window={session} name="5-hour limit" promised={promised.session} now={now} />}
+      {weekly && <WindowRow first={!session} window={weekly} name="Weekly limit" promised={promised.weekly} now={now} />}
+      <p className="legend">
+        <span>
+          <i className="key yours" />
+          Yours
+        </span>
+        <span>
+          <i className="key promised" />
+          {amounts.length ? `Shared: ${amounts.join(", ")}` : "Shared: none"}
+        </span>
+        {others.map((w) => (
+          <span key={w.id}>
+            {w.label.replace(/^.*· /, "")} {Math.max(0, Math.round(100 - w.usedPercent))}% left
+          </span>
+        ))}
+        {guarded > 0 && <span>Some friends stop at {high}%</span>}
+      </p>
+    </div>
   );
 }
 
@@ -122,7 +182,6 @@ export function QuotaTile({
 
   return (
     <section className="tile quota" style={{ gridArea: "quota" }}>
-      <Glass kind="tile" />
       <div className="head">
         <h2 title={source}>
           Your own quota
@@ -138,27 +197,26 @@ export function QuotaTile({
           />
         )}
       </div>
-      <div className="mt-2 flex items-end justify-between gap-3">
-        <div className="num">
-          {known === null ? "?" : value}
-          <small>%</small>
-        </div>
-        {quota && (
-          <dl className="limits">
-            {quota.windows.slice(0, 3).map((w) => (
-              <div key={w.id}>
-                <dt>{w.label.replace(/^.*· /, "")}</dt>
-                <dd className="fig">{Math.round(100 - w.usedPercent)}%</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-        <div className="text-right">
-          <p style={{ fontWeight: 500 }}>{title}</p>
-          <p className="muted">{note}</p>
-        </div>
-      </div>
-      <QuotaStrip value={value} low={low} high={high} onChange={quota ? undefined : change} />
+      {quota ? (
+        <>
+          {!data.lendingEnabled && <p className="muted mt-1">Lending is paused, so nobody else can use this right now.</p>}
+          <Windows data={data} providerId={tool.id} quota={quota} now={now} />
+        </>
+      ) : (
+        <>
+          <div className="mt-2 flex items-end justify-between gap-3">
+            <div className="num">
+              {known === null ? "?" : value}
+              <small>%</small>
+            </div>
+            <div className="text-right">
+              <p style={{ fontWeight: 500 }}>{title}</p>
+              <p className="muted">{note}</p>
+            </div>
+          </div>
+          <QuotaStrip value={value} low={low} high={high} onChange={change} />
+        </>
+      )}
     </section>
   );
 }

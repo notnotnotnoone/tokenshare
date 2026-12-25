@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { explain } from "../lib/api";
-import { borrowedReset, everyWindow, usdShort, compactTokens, type Borrowed } from "../lib/model";
-import { Avatar, Line, Problem, Sheet } from "./ui";
-import { Glass } from "./Glass";
+import { borrowedReset, expiryText, type Borrowed } from "../lib/model";
+import type { DashboardSnapshot } from "../types";
+import { Avatar, CopyButton, Line, Problem, Sheet } from "./ui";
 
 const TICKS = 31;
 
@@ -47,7 +47,6 @@ export function BorrowedTiles({
     return (
       <div className="borrowed">
         <section className="tile">
-          <Glass kind="tile" />
           <div className="head">
             <h2>Yours to use</h2>
             <span className="muted">{borrowed.filter((b) => b.ready).length} ready</span>
@@ -58,7 +57,7 @@ export function BorrowedTiles({
                 <Avatar name={b.name} color={b.color} />
                 <span className="two">
                   <span style={{ fontWeight: 600 }}>{b.name}</span>
-                  <span className="muted text-(length:--caption)">
+                  <span className="muted text-xs">
                     {b.tool}. {b.status}
                   </span>
                 </span>
@@ -80,11 +79,10 @@ export function BorrowedTiles({
     <div className="borrowed">
       {borrowed.map((b) => (
         <section key={b.id} className={`tile gauge-tile ${b.ready ? "ready" : ""}`} style={b.color}>
-          <Glass kind="tile" />
           <div className="head">
             <h2>
               <button type="button" className="cover" onClick={() => onOpen(b.id)}>
-                Yours from {b.name}
+                {b.name}'s {b.tool}
               </button>
             </h2>
             <ChevronRight className="chevron muted" size={16} aria-hidden="true" />
@@ -97,20 +95,19 @@ export function BorrowedTiles({
           <div className="facts">
             <Line label="Status">{b.status}</Line>
             <Line label="Resets in">{borrowedReset(b, now)}</Line>
-            <Line label="Their quota">{b.theirQuota}</Line>
+            <Line label="Code ends">{expiryText(b.expiresAt, now)}</Line>
           </div>
         </section>
       ))}
       {borrowed.length < 2 && (
         <section className="tile">
-          <Glass kind="tile" />
           <div className="head">
             <h2>{borrowed.length ? "Got another code?" : "Yours to use"}</h2>
           </div>
           <p className="muted mt-1">
             {borrowed.length
               ? "Every friend's tool you add gets its own tile."
-              : "When a friend sends you a code, their tool shows up here and in T3 Code."}
+              : "When a friend sends you a code, their tools show up here and in T3 Code."}
           </p>
           <div className="gauge mt-auto!">
             <Gauge left={null} faded />
@@ -126,11 +123,13 @@ export function BorrowedTiles({
 
 export function BorrowedSheet({
   borrowed: b,
+  data,
   now,
   onRemove,
   onClose,
 }: {
   borrowed: Borrowed;
+  data: DashboardSnapshot;
   now: number;
   onRemove: (id: string) => Promise<void>;
   onClose: () => void;
@@ -140,9 +139,12 @@ export function BorrowedSheet({
   const [technical, setTechnical] = useState(false);
   const [problem, setProblem] = useState("");
   const { ticket, t3Configured } = b.source;
-  const { mode, maxCostUsd, maxTokens, windowSecs } = ticket.policy;
-  const caps = [maxCostUsd ? usdShort(maxCostUsd) : null, maxTokens ? `${compactTokens(maxTokens)} tokens` : null].filter(Boolean);
-  const limit = mode === "lenderSafetyFloor" || !caps.length ? "No cap of its own" : `${caps.join(" or ")} ${everyWindow(windowSecs)}`;
+  const [elsewhere, setElsewhere] = useState(false);
+  const command = [
+    `"${data.shimPath}"`,
+    `--grant ${ticket.grantId}`,
+    ...(data.daemonPort === 4242 ? [] : [`--daemon-url http://127.0.0.1:${data.daemonPort}`]),
+  ].join(" ");
 
   return (
     <Sheet title={`${b.name}'s ${b.tool}`} small onClose={onClose}>
@@ -155,13 +157,33 @@ export function BorrowedSheet({
         </div>
         <div className="grid gap-1">
           <Line label="Status">{b.status}</Line>
-          <Line label="Left for you">{b.left === null ? "Unknown" : `${b.left}%`}</Line>
+          <Line label="Your share">{b.share}</Line>
+          <Line label="Left of your share">{b.left === null ? "Unknown" : `${b.left}%`}</Line>
           <Line label="Resets in">{borrowedReset(b, now)}</Line>
-          <Line label="Your limit">{limit}</Line>
+          <Line label="Code ends">{expiryText(b.expiresAt, now)}</Line>
           <Line label="Their quota">{b.theirQuota}</Line>
           <Line label="In T3 Code">{t3Configured ? "Added" : "Not added"}</Line>
         </div>
 
+        {t3Configured && b.ready && <p className="mt-3">In T3 Code, pick "{ticket.displayName}" as the provider.</p>}
+
+        <div>
+          <button type="button" className="more" aria-expanded={elsewhere} onClick={() => setElsewhere(!elsewhere)}>
+            <ChevronRight size={15} aria-hidden="true" />
+            Use it in another app
+          </button>
+        </div>
+        {elsewhere && (
+          <>
+            <p className="mt-1">Any editor that can run ACP agents, such as Zed, can start it with this command. Keep TokenShare open while you use it.</p>
+            <p className="code path mt-2!">{command}</p>
+            <div className="mt-2">
+              <CopyButton text={command} onError={setProblem}>
+                Copy command
+              </CopyButton>
+            </div>
+          </>
+        )}
         <button type="button" className="more" aria-expanded={technical} onClick={() => setTechnical(!technical)}>
           <ChevronRight size={15} aria-hidden="true" />
           Connection details

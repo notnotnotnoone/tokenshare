@@ -10,18 +10,15 @@ use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tracing_subscriber::EnvFilter;
 
-use tokenshare_core::grant::{Grant, GrantPolicy, LocalProvider, PolicyMode, ProviderKind};
+use tokenshare_core::grant::{Grant, LocalProvider, ProviderKind};
 use tokenshare_core::provider_quota::QuotaReading;
-use tokenshare_core::quotas::BorrowedGrantQuotaState;
 use tokenshare_core::scoreboard::MemberScore;
-use tokenshare_core::t3_config::{
-    default_t3_settings_path, remove_t3_acp_provider, t3_is_set_up, upsert_t3_acp_provider,
-    upsert_t3_usage_source,
-};
-use tokenshare_core::ticket::GrantTicket;
+use tokenshare_core::t3_config::{default_t3_settings_path, remove_t3_acp_provider, t3_is_set_up};
+use tokenshare_p2p::codes::{self, CodePreview, CreateGrantInput, CreatedCode, Redeemed};
 use tokenshare_p2p::daemon::serve_daemon;
 use tokenshare_p2p::p2p::{spawn_background_sync, TokenShareNode};
 use tokenshare_p2p::quota_reader::{refresh_quotas, spawn_quota_reader};
+use tokenshare_p2p::squads::{self, ContributeInput, SquadView};
 use tokenshare_p2p::state::{ActiveSessionInfo, AppStore, BorrowedGrant};
 use tokenshare_p2p::tools::{self, ToolCheck};
 
@@ -59,25 +56,7 @@ struct DashboardSnapshot {
     borrowed_grants: Vec<BorrowedGrant>,
     active_sessions: Vec<ActiveSessionInfo>,
     leaderboard: Vec<MemberScore>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateGrantInput {
-    borrower_name: String,
-    local_provider_id: String,
-    mode: PolicyMode,
-    max_cost_usd: Option<f64>,
-    max_tokens: Option<u64>,
-    lender_min_remaining_pct: Option<f64>,
-    window_secs: Option<u64>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateGrantOutput {
-    grant: Grant,
-    ticket_code: String,
+    squads: Vec<SquadView>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,15 +87,6 @@ struct Setup {
     keep_running: bool,
     /// `None` where it can't be turned on.
     start_with_computer: Option<bool>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AcceptTicketOutput {
-    #[serde(flatten)]
-    borrowed: BorrowedGrant,
-    /// Whether T3 Code will show how much of friends' plans is left.
-    usage_connected: bool,
 }
 
 fn resolve_shim_path() -> PathBuf {
@@ -253,6 +223,7 @@ async fn get_dashboard(rt: State<'_, SharedRuntime>) -> Result<DashboardSnapshot
         borrowed_grants: guard.borrowed_grants.clone(),
         active_sessions: active,
         leaderboard: guard.ledger.leaderboard(),
+        squads: squads::views(&rt.node, &guard),
     })
 }
 
@@ -306,143 +277,73 @@ async fn add_local_provider(
     Ok(provider)
 }
 
+/// Shows the whole chain of what went wrong.
+fn told(error: anyhow::Error) -> String {
+    format!("{error:#}")
+}
+
 #[tauri::command]
 async fn create_grant(
     rt: State<'_, SharedRuntime>,
     input: CreateGrantInput,
-) -> Result<CreateGrantOutput, String> {
-    let grant = {
-        let mut guard = rt.node.store.inner.write().await;
-        let provider = guard
-            .local_providers
-            .iter()
-            .find(|p| p.id == input.local_provider_id)
-            .cloned()
-            .ok_or_else(|| format!("Local provider '{}' not found", input.local_provider_id))?;
-
-        let policy = GrantPolicy {
-            mode: input.mode,
-            max_cost_usd: input.max_cost_usd,
-            max_tokens: input.max_tokens,
-            lender_min_remaining_pct: input.lender_min_remaining_pct,
-            window_secs: input.window_secs,
-        };
-        let grant = Grant::new(
-            guard.display_name.clone(),
-            input.borrower_name,
-            provider.display_name,
-            provider.id,
-            policy,
-        );
-        guard.issued_grants.push(grant.clone());
-        grant
-    };
-    rt.node.store.save().await.map_err(|e| e.to_string())?;
-
-    let ticket = rt
-        .node
-        .create_ticket_for_grant(&grant)
-        .await
-        .map_err(|e| e.to_string())?;
-    let ticket_code = ticket.encode().map_err(|e| e.to_string())?;
-    Ok(CreateGrantOutput { grant, ticket_code })
+) -> Result<CreatedCode, String> {
+    codes::create(&rt.node, input).await.map_err(told)
 }
 
 #[tauri::command]
 async fn get_grant_ticket(rt: State<'_, SharedRuntime>, grant_id: String) -> Result<String, String> {
-    let grant = {
-        let guard = rt.node.store.inner.read().await;
-        guard
-            .issued_grants
-            .iter()
-            .find(|g| g.id == grant_id)
-            .cloned()
-            .ok_or_else(|| "Grant not found".to_string())?
-    };
-    let ticket = rt
-        .node
-        .create_ticket_for_grant(&grant)
-        .await
-        .map_err(|e| e.to_string())?;
-    ticket.encode().map_err(|e| e.to_string())
+    codes::code_for(&rt.node, &grant_id).await.map_err(told)
 }
 
 #[tauri::command]
 async fn revoke_grant(rt: State<'_, SharedRuntime>, grant_id: String) -> Result<(), String> {
-    {
-        let mut guard = rt.node.store.inner.write().await;
-        if let Some(g) = guard.issued_grants.iter_mut().find(|g| g.id == grant_id) {
-            g.revoked = true;
-        }
-    }
-    rt.node.store.save().await.map_err(|e| e.to_string())
+    codes::revoke(&rt.node, &grant_id).await.map_err(told)
 }
 
 #[tauri::command]
-async fn accept_ticket(
+fn preview_code(code: String) -> Result<CodePreview, String> {
+    codes::preview(&code).map_err(told)
+}
+
+#[tauri::command]
+async fn redeem_code(
     rt: State<'_, SharedRuntime>,
-    ticket_code: String,
+    code: String,
     auto_configure_t3: bool,
-) -> Result<AcceptTicketOutput, String> {
-    let ticket = GrantTicket::decode(&ticket_code).map_err(|e| e.to_string())?;
+) -> Result<Redeemed, String> {
+    codes::redeem(&rt.node, &code, auto_configure_t3).await.map_err(told)
+}
 
-    // Try live quota ping to lender right away; fall back to offline state if peer is asleep.
-    let quota = match rt.node.ping_grant_quota(&ticket).await {
-        Ok(q) => q,
-        Err(_) => BorrowedGrantQuotaState {
-            grant_id: ticket.grant_id.clone(),
-            provider_instance_id: ticket.provider_instance_id.clone(),
-            display_name: ticket.display_name.clone(),
-            policy_mode: ticket.policy.mode,
-            used_percent: 0.0,
-            lender_remaining_pct: None,
-            lender_floor_pct: ticket.policy.lender_min_remaining_pct,
-            resets_at: None,
-            online: false,
-            revoked: false,
-        },
-    };
+#[tauri::command]
+async fn create_squad(rt: State<'_, SharedRuntime>, name: String) -> Result<SquadView, String> {
+    squads::create(&rt.node, &name).await.map_err(told)
+}
 
-    let daemon_port = rt.node.store.inner.read().await.daemon_port;
-    let mut t3_configured = false;
-    let mut usage_connected = false;
-    if auto_configure_t3 {
-        if let Some(settings_path) = default_t3_settings_path() {
-            let shim = resolve_shim_path();
-            if upsert_t3_acp_provider(
-                &settings_path,
-                &ticket.provider_instance_id,
-                &ticket.display_name,
-                &shim,
-                &ticket.grant_id,
-                daemon_port,
-            )
-            .is_ok()
-            {
-                t3_configured = true;
-            }
-            let usage = upsert_t3_usage_source(&settings_path, &quotas_url(daemon_port));
-            usage_connected = usage.is_ok();
-        }
-    }
+#[tauri::command]
+async fn get_squad_code(rt: State<'_, SharedRuntime>, squad_id: String) -> Result<String, String> {
+    squads::invite_code(&rt.node, &squad_id).await.map_err(told)
+}
 
-    let borrowed = BorrowedGrant {
-        ticket: ticket.clone(),
-        quota,
-        t3_configured,
-        added_at: Utc::now(),
-    };
+#[tauri::command]
+async fn contribute_to_squad(
+    rt: State<'_, SharedRuntime>,
+    input: ContributeInput,
+) -> Result<(), String> {
+    squads::contribute(&rt.node, input).await.map_err(told)
+}
 
-    {
-        let mut guard = rt.node.store.inner.write().await;
-        guard
-            .borrowed_grants
-            .retain(|b| b.ticket.grant_id != ticket.grant_id);
-        guard.borrowed_grants.push(borrowed.clone());
-    }
-    rt.node.store.save().await.map_err(|e| e.to_string())?;
-    let _ = rt.node.gossip_sync_with_ticket(&ticket).await;
-    Ok(AcceptTicketOutput { borrowed, usage_connected })
+#[tauri::command]
+async fn take_back_from_squad(
+    rt: State<'_, SharedRuntime>,
+    squad_id: String,
+    grant_id: Option<String>,
+) -> Result<(), String> {
+    squads::take_back(&rt.node, &squad_id, grant_id.as_deref()).await.map_err(told)
+}
+
+#[tauri::command]
+async fn leave_squad(rt: State<'_, SharedRuntime>, squad_id: String) -> Result<(), String> {
+    squads::leave(&rt.node, &squad_id).await.map_err(told)
 }
 
 #[tauri::command]
@@ -469,43 +370,14 @@ async fn remove_borrowed_grant(
 #[tauri::command]
 async fn sync_all_peers(rt: State<'_, SharedRuntime>) -> Result<(), String> {
     refresh_quotas(&rt.node.store, 30, true).await;
-    let tickets: Vec<GrantTicket> = {
-        let guard = rt.node.store.inner.read().await;
-        guard
-            .borrowed_grants
-            .iter()
-            .map(|b| b.ticket.clone())
-            .collect()
-    };
-    for ticket in tickets {
-        match rt.node.ping_grant_quota(&ticket).await {
-            Ok(quota) => {
-                let mut guard = rt.node.store.inner.write().await;
-                if let Some(bg) = guard
-                    .borrowed_grants
-                    .iter_mut()
-                    .find(|b| b.ticket.grant_id == ticket.grant_id)
-                {
-                    bg.quota = quota;
-                }
-            }
-            Err(_) => {
-                let mut guard = rt.node.store.inner.write().await;
-                if let Some(bg) = guard
-                    .borrowed_grants
-                    .iter_mut()
-                    .find(|b| b.ticket.grant_id == ticket.grant_id)
-                {
-                    bg.quota.online = false;
-                }
-            }
-        }
-        let _ = rt.node.gossip_sync_with_ticket(&ticket).await;
-    }
+    rt.node.sync_everyone().await;
     rt.node.store.save().await.map_err(|e| e.to_string())
 }
 
 pub fn run() {
+    // First, because it changes the environment that every later thread reads.
+    tools::adopt_shell_path();
+
     let _ = tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env().add_directive("info".parse().unwrap()))
         .try_init();
@@ -531,6 +403,7 @@ pub fn run() {
         })
         .setup(|app| {
             let store = AppStore::load(None)?;
+            let _ = store.shim_path.set(resolve_shim_path());
             let daemon_port = tauri::async_runtime::block_on(async {
                 store.inner.read().await.daemon_port
             });
@@ -562,9 +435,13 @@ pub fn run() {
             let _tray = TrayIconBuilder::new()
                 .icon(icon)
                 .menu(&menu)
-                .show_menu_on_left_click(false)
+                // Mac menu bar icons open their menu on a left click.
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
                 .tooltip("TokenShare")
                 .on_tray_icon_event(|tray, event| {
+                    if cfg!(target_os = "macos") {
+                        return;
+                    }
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
@@ -594,7 +471,13 @@ pub fn run() {
             create_grant,
             get_grant_ticket,
             revoke_grant,
-            accept_ticket,
+            preview_code,
+            redeem_code,
+            create_squad,
+            get_squad_code,
+            contribute_to_squad,
+            take_back_from_squad,
+            leave_squad,
             remove_borrowed_grant,
             sync_all_peers,
             get_setup,
@@ -602,6 +485,13 @@ pub fn run() {
             test_tool,
             set_background,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running TokenShare");
+        .build(tauri::generate_context!())
+        .expect("error while running TokenShare")
+        .run(|_app, _event| {
+            // Clicking the Dock icon after the window was closed to the menu bar.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_window(_app);
+            }
+        });
 }

@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::grant::ProviderKind;
+use crate::grant::{PlanWindow, ProviderKind};
 use crate::t3_config::default_t3_settings_path;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -38,7 +38,56 @@ pub struct QuotaReading {
     pub windows: Vec<QuotaWindow>,
 }
 
+impl QuotaWindow {
+    /// Used percent, or zero once the reset time has passed.
+    pub fn used_now(&self, now: DateTime<Utc>) -> f64 {
+        match self.resets_at {
+            Some(at) if at <= now => 0.0,
+            _ => self.used_percent,
+        }
+    }
+}
+
+/// Whether a limit started over between two readings. Reported reset times wobble a little.
+pub fn started_over(
+    was: Option<DateTime<Utc>>,
+    is: Option<DateTime<Utc>>,
+    read_at: DateTime<Utc>,
+) -> bool {
+    was.is_some_and(|was| {
+        is.map_or(was <= read_at, |is| is - was > chrono::Duration::minutes(5))
+    })
+}
+
 impl QuotaReading {
+    /// The whole-plan limit of one kind, whichever tool it came from.
+    pub fn window(&self, kind: PlanWindow) -> Option<&QuotaWindow> {
+        self.windows.iter().find(|w| {
+            let id = w.id.to_ascii_lowercase();
+            match kind {
+                PlanWindow::Session => {
+                    id == "five_hour"
+                        || id.contains("rolling")
+                        || id.contains("session")
+                        || w.label.eq_ignore_ascii_case("session")
+                }
+                PlanWindow::Weekly => id == "seven_day" || id.contains("weekly"),
+            }
+        })
+    }
+
+    /// Points used on one limit since an earlier reading. After a reset, counts from zero.
+    pub fn rise_since(&self, before: &QuotaReading, kind: PlanWindow) -> f64 {
+        let (Some(is), Some(was)) = (self.window(kind), before.window(kind)) else {
+            return 0.0;
+        };
+        if started_over(was.resets_at, is.resets_at, self.checked_at) {
+            is.used_percent
+        } else {
+            (is.used_percent - was.used_percent).max(0.0)
+        }
+    }
+
     /// What is left on the tightest limit. A window whose reset time has passed counts as full.
     pub fn remaining_pct(&self, now: DateTime<Utc>) -> f64 {
         let used = self
@@ -213,5 +262,28 @@ mod tests {
         // API-key logins have no plan limits to report.
         let none = json!({ "rate_limits_available": false, "rate_limits": null });
         assert!(parse_claude_usage(&none, at("2026-01-01T10:00:00Z")).is_none());
+    }
+
+    #[test]
+    fn finds_both_limits_and_counts_across_a_reset() {
+        let window = |id: &str, used: f64, resets: &str| QuotaWindow {
+            id: id.into(),
+            label: "Go".into(),
+            used_percent: used,
+            resets_at: Some(at(resets)),
+        };
+        let reading = |checked: &str, windows| QuotaReading {
+            source: QuotaSource::T3Code,
+            checked_at: at(checked),
+            windows,
+        };
+        let weekly = || window("go_weekly", 9.0, "2026-01-07T00:00:00Z");
+        let a = reading("2026-01-01T10:00:00Z", vec![window("go_rolling", 40.0, "2026-01-01T12:00:00Z"), weekly()]);
+        let b = reading("2026-01-01T11:00:00Z", vec![window("go_rolling", 47.0, "2026-01-01T12:00:01Z"), weekly()]);
+        let c = reading("2026-01-01T12:30:00Z", vec![window("go_rolling", 5.0, "2026-01-01T17:00:00Z")]);
+        assert_eq!(a.window(PlanWindow::Weekly).unwrap().id, "go_weekly");
+        assert_eq!(b.rise_since(&a, PlanWindow::Session), 7.0);
+        assert_eq!(b.rise_since(&a, PlanWindow::Weekly), 0.0);
+        assert_eq!(c.rise_since(&b, PlanWindow::Session), 5.0);
     }
 }

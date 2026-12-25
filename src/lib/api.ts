@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { AddedGrant, DashboardSnapshot, Grant, LocalProvider, PolicyMode, ProviderKind, Setup, ToolCheck } from "../types";
+import type { CodePreview, DashboardSnapshot, Grant, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Setup, Squad, ToolCheck } from "../types";
 
 export const inDesktopApp = isTauri();
 
@@ -14,12 +14,28 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 export interface CreateGrantInput {
   borrowerName: string;
-  localProviderId: string;
+  /** One code can cover several tools. */
+  localProviderIds: string[];
   mode: PolicyMode;
+  /** Null when the limit is in dollars or tokens instead. */
+  planShare: PlanShare | null;
+  /** How long the code works for, in seconds from now. Null for no end. */
+  expiresInSecs: number | null;
   maxCostUsd: number | null;
   maxTokens: number | null;
   lenderMinRemainingPct: number | null;
   windowSecs: number | null;
+}
+
+/** Puts more of one tool's plan in a squad's pool. Adds to what you already put in. */
+export interface ContributeInput {
+  squadId: string;
+  localProviderId: string;
+  /** Exactly one of `planShare` and `usd` is set. */
+  planShare: PlanShare | null;
+  usd: number | null;
+  /** False ends the share when the plan window resets (dollars: after 7 days). True refills it every window. */
+  keepGoing: boolean;
 }
 
 export interface AddProviderInput {
@@ -36,11 +52,19 @@ export const api = {
     call<void>("set_profile", { displayName, lenderRemainingPct }),
   setLending: (enabled: boolean) => call<void>("set_lending_enabled", { enabled }),
   addProvider: (input: AddProviderInput) => call<LocalProvider>("add_local_provider", { input }),
-  createGrant: (input: CreateGrantInput) => call<{ grant: Grant; ticketCode: string }>("create_grant", { input }),
+  createGrant: (input: CreateGrantInput) => call<{ grants: Grant[]; ticketCode: string }>("create_grant", { input }),
   grantCode: (grantId: string) => call<string>("get_grant_ticket", { grantId }),
+  /** Ends the whole code, so every tool it covers. */
   revokeGrant: (grantId: string) => call<void>("revoke_grant", { grantId }),
-  acceptCode: (ticketCode: string, autoConfigureT3: boolean) =>
-    call<AddedGrant>("accept_ticket", { ticketCode, autoConfigureT3 }),
+  /** Accepts friends' codes and squad codes. */
+  redeem: (code: string, autoConfigureT3: boolean) => call<Redeemed>("redeem_code", { code, autoConfigureT3 }),
+  previewCode: (code: string) => call<CodePreview>("preview_code", { code }),
+  createSquad: (name: string) => call<Squad>("create_squad", { name }),
+  squadCode: (squadId: string) => call<string>("get_squad_code", { squadId }),
+  contribute: (input: ContributeInput) => call<void>("contribute_to_squad", { input }),
+  /** Takes back one share, or everything you put in when `grantId` is null. */
+  takeBack: (squadId: string, grantId: string | null) => call<void>("take_back_from_squad", { squadId, grantId }),
+  leaveSquad: (squadId: string) => call<void>("leave_squad", { squadId }),
   removeBorrowed: (grantId: string) => call<void>("remove_borrowed_grant", { grantId }),
   syncPeers: () => call<void>("sync_all_peers"),
   setup: () => call<Setup>("get_setup"),

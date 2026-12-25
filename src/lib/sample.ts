@@ -1,8 +1,10 @@
 /**
  * Stand-in backend for `npm run dev` in a normal browser tab. Never loaded by the desktop app or a production build.
- * Pick a situation with ?sample=empty, manual, one, many, paused, signedout, bare or offline.
+ * Pick a situation with ?sample=empty, manual, one, many, paused, signedout, bare, nosquad or offline.
  */
-import type { BorrowedGrant, DashboardSnapshot, Grant, GrantPolicy, MemberScore, Setup, ToolCheck } from "../types";
+import type { BorrowedGrant, CodePreview, DashboardSnapshot, Grant, GrantPolicy, MemberScore, PlanWindow, PoolShare, Redeemed, Setup, Squad, SquadMember, ToolCheck } from "../types";
+import type { ContributeInput, CreateGrantInput } from "./api";
+import { planWindow } from "./model";
 
 const MIN = 60_000;
 const start = Date.now();
@@ -12,6 +14,18 @@ const iso = (msFromNow: number) => new Date(start + msFromNow).toISOString();
 function policy(over: Partial<GrantPolicy> = {}): GrantPolicy {
   return { mode: "combined", maxCostUsd: 15, maxTokens: null, lenderMinRemainingPct: 30, windowSecs: 18_000, ...over };
 }
+
+const DAY = 1440;
+
+const planPolicy = (window: PlanWindow, percent: number, endsInMinutes: number | null): GrantPolicy =>
+  policy({
+    mode: "perFriendBudget",
+    maxCostUsd: null,
+    lenderMinRemainingPct: null,
+    windowSecs: null,
+    planShare: { window, percent },
+    expiresAt: endsInMinutes === null ? null : iso(endsInMinutes * MIN),
+  });
 
 function grant(name: string, provider: string, minutesLeft: number, usage: [number, number, number], p = policy(), revoked = false): Grant {
   return {
@@ -34,8 +48,13 @@ function grant(name: string, provider: string, minutesLeft: number, usage: [numb
   };
 }
 
-function borrowed(name: string, tool: string, over: Partial<BorrowedGrant["quota"]>): BorrowedGrant {
-  const grantId = `grant-from-${name.toLowerCase()}`;
+function onPlan(g: Grant, planUsedPct: number, over: Partial<Grant> = {}): Grant {
+  const resets = g.policy.planShare?.window === "weekly" ? 4000 : 192;
+  return { ...g, usage: { ...g.usage, planUsedPct, planResetsAt: iso(resets * MIN) }, ...over };
+}
+
+function borrowed(name: string, tool: string, over: Partial<BorrowedGrant["quota"]>, p = policy({ lenderMinRemainingPct: 25 })): BorrowedGrant {
+  const grantId = `grant-from-${name.toLowerCase()}-${tool.toLowerCase().replace(/\W/g, "")}`;
   const providerInstanceId = `ts-${name.toLowerCase()}-sample`;
   const displayName = `${name}'s ${tool}`;
   return {
@@ -47,13 +66,15 @@ function borrowed(name: string, tool: string, over: Partial<BorrowedGrant["quota
       lenderNodeId: "sample4f1c9a7be2d05836aa1b2c3d4e5f60718293a4b5c6d7e8f901234567890",
       lenderRelayUrl: "https://relay.sample.invalid/",
       lenderDirectAddrs: ["192.0.2.10:51234"],
-      policy: policy({ lenderMinRemainingPct: 25 }),
+      policy: p,
     },
     quota: {
       grantId,
       providerInstanceId,
       displayName,
-      policyMode: "combined",
+      policyMode: p.mode,
+      planShare: p.planShare,
+      expiresAt: p.expiresAt,
       usedPercent: 35,
       lenderRemainingPct: 71,
       lenderFloorPct: 25,
@@ -77,6 +98,33 @@ const member = (peerId: string, displayName: string, donatedUsd: number, consume
   consumedTokens: 0,
   turnsDonated: 0,
   turnsConsumed: 0,
+});
+
+const poolShare = (grantId: string, tool: string, window: PlanWindow, percent: number, usedPercent: number, expiresAt: string | null = null): PoolShare => ({
+  grantId,
+  tool,
+  planShare: { window, percent },
+  maxCostUsd: null,
+  expiresAt,
+  usedPercent,
+  resetsAt: iso((window === "session" ? 150 : 4000) * MIN),
+});
+
+const mate = (peerId: string, name: string, online: boolean, shares: PoolShare[]): SquadMember => ({ peerId, name, online, shares });
+
+const nightShift = (): Squad => ({
+  id: "squad-night",
+  name: "Night Shift",
+  members: [
+    mate("me", "Robin", true, [poolShare("pool-me", "Claude Code", "weekly", 10, 20, iso(4000 * MIN))]),
+    mate("maya", "Maya", true, [poolShare("pool-maya", "Claude Code", "weekly", 40, 32), poolShare("pool-maya-o", "OpenCode", "session", 50, 10)]),
+    mate("jonas", "Jonas", true, [poolShare("pool-jonas", "Claude Code", "session", 30, 65)]),
+    mate("tom", "Tom", false, [poolShare("pool-tom", "OpenCode", "weekly", 25, 0)]),
+  ],
+  tools: [
+    { tool: "Claude Code", t3Configured: true },
+    { tool: "OpenCode", t3Configured: true },
+  ],
 });
 
 const state: DashboardSnapshot = {
@@ -115,12 +163,14 @@ const state: DashboardSnapshot = {
   ],
   issuedGrants: [
     grant("Priya", "opencode", 35, [5, 2_400_000, 58], policy({ maxCostUsd: 5 })),
-    grant("Tom", "claude-code", 270, [0.8, 210_000, 6], policy({ maxCostUsd: 10 })),
-    grant("Maya", "claude-code", 130, [6.2, 1_840_000, 41]),
+    onPlan(grant("Tom", "claude-code", 270, [0.8, 210_000, 6], planPolicy("weekly", 10, 100)), 3),
+    onPlan(grant("Maya", "claude-code", 130, [6.2, 1_840_000, 41], planPolicy("session", 30, 6.4 * DAY)), 11, { codeId: "code-maya" }),
+    onPlan(grant("Maya", "opencode", 130, [1.1, 420_000, 9], planPolicy("session", 30, 6.4 * DAY)), 4, { id: "grant-maya-o", codeId: "code-maya" }),
+    onPlan(grant("Lena", "claude-code", 1000, [0, 0, 0], planPolicy("session", 20, -60)), 0),
     grant("Alex", "claude-code", -400, [3.1, 900_000, 12], policy(), true),
   ],
   borrowedGrants: [
-    borrowed("Jonas", "Claude Code", {}),
+    borrowed("Jonas", "Claude Code", {}, planPolicy("session", 30, 20 * DAY)),
     borrowed("Maya", "OpenCode", { online: false, usedPercent: 12, lenderRemainingPct: 54, lenderFloorPct: null, resetsAt: iso(-20 * MIN) }),
   ],
   activeSessions: [
@@ -132,6 +182,7 @@ const state: DashboardSnapshot = {
     member("jonas", "Jonas", 14, 19.5),
     member("tom", "Tom", 1.2, 36.7),
   ],
+  squads: scenario === "nosquad" ? [] : [nightShift()],
 };
 
 const fresh = ["empty", "signedout", "bare"].includes(scenario);
@@ -144,7 +195,7 @@ const setup: Setup = {
 };
 
 if (fresh) {
-  Object.assign(state, { lenderRemainingPct: 100, issuedGrants: [], borrowedGrants: [], activeSessions: [], leaderboard: [] });
+  Object.assign(state, { lenderRemainingPct: 100, issuedGrants: [], borrowedGrants: [], activeSessions: [], leaderboard: [], squads: [] });
 }
 if (fresh || ["manual", "one"].includes(scenario)) state.providerQuotas = {};
 if (scenario === "one") {
@@ -188,15 +239,73 @@ function advance() {
       const cost = 0.04 + Math.random() * 0.16;
       g.usage.turns += 1;
       g.usage.usedTokens += Math.round(cost * 290_000);
-      if (g.policy.maxCostUsd) g.usage.usedCostUsd = Math.min(g.policy.maxCostUsd, g.usage.usedCostUsd + cost);
+      g.usage.usedCostUsd = Math.min(g.policy.maxCostUsd ?? Infinity, g.usage.usedCostUsd + cost);
+      const share = g.policy.planShare;
+      if (share) g.usage.planUsedPct = Math.min(share.percent, (g.usage.planUsedPct ?? 0) + cost);
     }
   }
+}
+
+const CODE = "x7Kq2mXr91Tb".repeat(24);
+const newPolicy = () => planPolicy("session", 30, 7 * DAY);
+
+function preview(code: string): CodePreview {
+  if (code.startsWith("SQ-SAMPLE")) return { kind: "squad", squadName: "Weekend Builders", invitedBy: "Maya", members: 3 };
+  if (code.startsWith("TS-SAMPLE")) return { kind: "friend", lenderName: "Lena", tools: ["Claude Code", "OpenCode"], policy: newPolicy() };
+  throw new Error("invalid base64url ticket payload");
+}
+
+function redeem(code: string, addToT3: boolean): Redeemed {
+  if (preview(code).kind === "squad") {
+    const squad: Squad = {
+      id: "squad-weekend",
+      name: "Weekend Builders",
+      members: [
+        mate(state.nodeId, state.displayName, true, []),
+        mate("maya", "Maya", true, [poolShare("pool-w", "Claude Code", "weekly", 20, 5)]),
+        mate("wei", "Wei", true, []),
+        mate("sam", "Sam", false, []),
+      ],
+      tools: [{ tool: "Claude Code", t3Configured: addToT3 }],
+    };
+    state.squads = [...state.squads.filter((s) => s.id !== squad.id), squad];
+    return structuredClone({ kind: "squad", squad });
+  }
+  const grants = ["Claude Code", "OpenCode"].map((tool) => ({ ...borrowed("Lena", tool, { usedPercent: 0 }, newPolicy()), t3Configured: addToT3 }));
+  const ids = grants.map((g) => g.ticket.grantId);
+  state.borrowedGrants = [...state.borrowedGrants.filter((b) => !ids.includes(b.ticket.grantId)), ...grants];
+  return structuredClone({ kind: "friend", grants, usageConnected: addToT3 });
+}
+
+function squadOf(id: unknown): Squad {
+  const squad = state.squads.find((s) => s.id === id);
+  if (!squad) throw new Error("That squad no longer exists.");
+  return squad;
+}
+
+const mine = (squad: Squad) => squad.members.find((m) => m.peerId === state.nodeId)!;
+
+function contribute({ squadId, localProviderId, planShare, usd, keepGoing }: ContributeInput) {
+  const squad = squadOf(squadId);
+  const tool = state.localProviders.find((p) => p.id === localProviderId)?.displayName ?? localProviderId;
+  const { shares } = mine(squad);
+  const same = shares.find((s) => s.tool === tool && (planShare ? s.planShare?.window === planShare.window : !!s.maxCostUsd));
+  const own = planShare ? planWindow(state.providerQuotas[localProviderId], planShare.window) : undefined;
+  const expiresAt = keepGoing ? null : planShare ? (own?.resetsAt ?? null) : new Date(Date.now() + 7 * DAY * MIN).toISOString();
+  if (same) {
+    if (same.planShare && planShare) same.planShare.percent = Math.min(100, same.planShare.percent + planShare.percent);
+    if (same.maxCostUsd && usd) same.maxCostUsd += usd;
+    same.expiresAt = expiresAt;
+  } else {
+    shares.push({ grantId: `pool-${Date.now()}`, tool, planShare: planShare && { ...planShare }, maxCostUsd: usd, expiresAt, usedPercent: 0, resetsAt: own?.resetsAt ?? null });
+  }
+  if (!squad.tools.some((t) => t.tool === tool)) squad.tools.push({ tool, t3Configured: true });
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function sampleInvoke(command: string, args: Record<string, unknown>): Promise<unknown> {
-  await wait(command === "accept_ticket" ? 700 : 30);
+  await wait(command === "redeem_code" ? 700 : 30);
   if (scenario === "offline" && (command !== "get_dashboard" || Date.now() - start > 2000)) {
     throw new Error("Sample error: the backend did not answer.");
   }
@@ -220,30 +329,50 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
       return provider;
     }
     case "create_grant": {
-      const input = args.input as GrantPolicy & { borrowerName: string; localProviderId: string };
-      const { borrowerName, localProviderId, ...rest } = input;
-      const created = grant(borrowerName, localProviderId, (rest.windowSecs ?? 0) / 60, [0, 0, 0], rest);
-      created.id += `-${Date.now()}`;
-      created.createdAt = new Date().toISOString();
-      state.issuedGrants.push(created);
-      return { grant: created, ticketCode: `TS-SAMPLE-${"x7Kq2mXr91Tb".repeat(24)}` };
+      const { borrowerName, localProviderIds, expiresInSecs, ...rest } = args.input as CreateGrantInput;
+      const made = Date.now();
+      const p: GrantPolicy = { ...rest, expiresAt: expiresInSecs === null ? null : new Date(made + expiresInSecs * 1000).toISOString() };
+      const grants = localProviderIds.map((id, i) => ({
+        ...grant(borrowerName, id, (rest.windowSecs ?? 0) / 60, [0, 0, 0], p),
+        id: `grant-${made}-${i}`,
+        codeId: `code-${made}`,
+        createdAt: new Date(made).toISOString(),
+      }));
+      state.issuedGrants.push(...grants);
+      return structuredClone({ grants, ticketCode: `TS-SAMPLE-${CODE}` });
     }
     case "get_grant_ticket":
       if (!byId(args.grantId)) throw new Error("Grant not found");
-      return `TS-SAMPLE-${"x7Kq2mXr91Tb".repeat(24)}`;
+      return `TS-SAMPLE-${CODE}`;
     case "revoke_grant": {
       const target = byId(args.grantId);
-      if (target) target.revoked = true;
-      state.activeSessions = state.activeSessions.filter((s) => s.grantId !== args.grantId);
+      const ended = state.issuedGrants.filter((g) => g === target || (target?.codeId && g.codeId === target.codeId));
+      for (const g of ended) g.revoked = true;
+      state.activeSessions = state.activeSessions.filter((s) => !ended.some((g) => g.id === s.grantId));
       return;
     }
-    case "accept_ticket": {
-      if (!String(args.ticketCode).startsWith("TS-")) throw new Error("ticket must start with 'TS-'");
-      const added = borrowed("Lena", "Claude Code", { usedPercent: 0 });
-      added.t3Configured = Boolean(args.autoConfigureT3);
-      state.borrowedGrants = [...state.borrowedGrants.filter((b) => b.ticket.grantId !== added.ticket.grantId), added];
-      return { ...added, usageConnected: added.t3Configured };
+    case "preview_code":
+      return preview(String(args.code));
+    case "redeem_code":
+      return redeem(String(args.code), Boolean(args.autoConfigureT3));
+    case "create_squad": {
+      const squad: Squad = { id: `squad-${Date.now()}`, name: String(args.name).trim(), members: [mate(state.nodeId, state.displayName, true, [])], tools: [] };
+      state.squads.push(squad);
+      return structuredClone(squad);
     }
+    case "get_squad_code":
+      squadOf(args.squadId);
+      return `SQ-SAMPLE-${CODE}`;
+    case "contribute_to_squad":
+      return contribute(args.input as ContributeInput);
+    case "take_back_from_squad": {
+      const me = mine(squadOf(args.squadId));
+      me.shares = args.grantId ? me.shares.filter((s) => s.grantId !== args.grantId) : [];
+      return;
+    }
+    case "leave_squad":
+      state.squads = state.squads.filter((s) => s.id !== args.squadId);
+      return;
     case "get_setup":
       return structuredClone(setup);
     case "install_claude_helper":

@@ -1,9 +1,7 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { RefreshCw } from "lucide-react";
-import { Backdrop, type Band } from "./components/Backdrop";
+import { useEffect, useMemo, useState } from "react";
+import { RefreshCw, Settings } from "lucide-react";
 import { BorrowedSheet, BorrowedTiles } from "./components/BorrowedTiles";
 import { FriendsSheet, FriendsTile } from "./components/FriendsTile";
-import { Drops, Glass } from "./components/Glass";
 import { LedgerTile } from "./components/LedgerTile";
 import { LiveTile } from "./components/LiveTile";
 import { QuotaTile } from "./components/QuotaTile";
@@ -11,15 +9,19 @@ import { RedeemSheet } from "./components/RedeemSheet";
 import { SettingsSheet } from "./components/SettingsSheet";
 import { SetupSheet } from "./components/SetupSheet";
 import { ShareSheet } from "./components/ShareSheet";
+import { SquadSheet } from "./components/SquadSheet";
+import { ownShare, SquadTile, type Contribute } from "./components/SquadTile";
 import { LentTile, ResetsTile } from "./components/SpendTiles";
 import { Welcome, type WelcomeNext } from "./components/Welcome";
 import { api, explain, inDesktopApp } from "./lib/api";
-import { startGlass } from "./lib/glass";
-import { colorName, toBorrowed, toFriend } from "./lib/model";
+import { friendsFrom, toBorrowed } from "./lib/model";
 import { useDashboard } from "./lib/useDashboard";
 import { useSetup } from "./lib/useSetup";
 
-type Open = { sheet: "setup" | "share" | "redeem" | "settings" | "friends" } | { sheet: "borrowed"; id: string } | null;
+type Open = { sheet: "setup" | "share" | "settings" | "friends" | "squad" } | { sheet: "redeem"; code?: string } | { sheet: "borrowed"; id: string } | null;
+
+/** Whether pasted text holds a friend's or squad's code. The redeem sheet picks it out. */
+const holdsCode = (text: string) => /(?:TS|SQ)-[\w-]{8,}/.test(text);
 
 const SETUP_KEY = "tokenshare.setup-done";
 
@@ -35,39 +37,37 @@ export default function App() {
   const { data, now, history, offline, refresh } = useDashboard();
   const setup = useSetup();
   const [open, setOpen] = useState<Open>(null);
+  const [squadId, setSquadId] = useState<string | null>(null);
   const [front, setFront] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
   const [lendingDraft, setLendingDraft] = useState<boolean | null>(null);
   const [setupDone, setSetupDone] = useState(setupWasDone);
 
   const friends = useMemo(
-    () => (data ? data.issuedGrants.map((g) => toFriend(g, data, now)).sort((a, b) => a.createdAt - b.createdAt) : []),
+    () => (data ? [...friendsFrom(data, now)].sort((a, b) => a.createdAt - b.createdAt) : []),
     [data, now],
   );
-  const bands = useMemo<Band[]>(() => {
-    const used = friends.filter((f) => !f.revoked);
-    const spent = used.reduce((sum, f) => sum + f.spent, 0);
-    return [
-      { color: "you", weight: 1 },
-      ...used
-        .sort((a, b) => b.spent - a.spent)
-        .slice(0, 5)
-        // Rounded, so the picture behind the board does not shift with every cent.
-        .map((f) => ({ color: colorName(f.name), weight: 0.6 + Math.round((spent ? f.spent / spent : 0) * 10) / 10 })),
-    ];
-  }, [friends]);
   const borrowed = useMemo(() => (data ? data.borrowedGrants.map((b) => toBorrowed(b, now)) : []), [data, now]);
 
-  useEffect(startGlass, []);
+  // Pasting a code anywhere on the board is enough to redeem it.
+  useEffect(() => {
+    const paste = (event: ClipboardEvent) => {
+      if (event.target instanceof Element && event.target.closest("input, textarea, dialog")) return;
+      if (document.querySelector("dialog[open]")) return;
+      const text = event.clipboardData?.getData("text") ?? "";
+      if (holdsCode(text)) setOpen({ sheet: "redeem", code: text });
+    };
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  }, []);
 
   if (!data) {
     return (
       <main className="waiting">
         {offline ? (
           <>
-            <p className="text-(length:--lead)" style={{ fontWeight: 600 }}>
+            <p className="text-base" style={{ fontWeight: 600 }}>
               TokenShare isn't answering
             </p>
             <p className="muted max-w-[46ch]" role="alert">
@@ -104,6 +104,40 @@ export default function App() {
     setLendingDraft(null);
   }
 
+  const contribute: Contribute = async (input) => {
+    const provider = data.localProviders.find((p) => p.id === input.localProviderId);
+    if (!provider) throw new Error("That tool isn't set up on this computer any more.");
+    const find = (from: typeof data) =>
+      ownShare(from.squads.find((s) => s.id === input.squadId), from.nodeId, provider.displayName, input.planShare?.window ?? null, Date.now());
+
+    if (!setup.state(provider).ready) {
+      // The add-on is a big download, so it is never started by a quick tap.
+      if (setup.needsDownload(provider.id) || !(await setup.prepare(provider.id))) {
+        throw new Error(`${provider.displayName} isn't ready to share yet. Open Settings and press Set up and test.`);
+      }
+    }
+    const before = find(data);
+    await api.contribute(input);
+    const fresh = await refresh();
+    const after = fresh ? find(fresh) : undefined;
+    // Taking back a share that is already in use would also forget what was used.
+    if (!after || (before && before.usedPercent > 0)) return null;
+    return async () => {
+      await api.takeBack(input.squadId, after.grantId);
+      if (before) {
+        await api.contribute({ ...input, planShare: before.planShare ?? null, usd: before.planShare ? null : (before.maxCostUsd ?? null), keepGoing: !before.expiresAt });
+      }
+      await refresh();
+    };
+  };
+
+  async function createSquad(name: string) {
+    const made = await api.createSquad(name);
+    await refresh();
+    setSquadId(made.id);
+    setOpen({ sheet: "squad" });
+  }
+
   async function revoke(id: string) {
     await api.revokeGrant(id);
     await refresh();
@@ -127,55 +161,58 @@ export default function App() {
     if (next !== "home") setOpen({ sheet: next });
   }
 
-  const firstRun = !setupDone && !data.issuedGrants.length && !data.borrowedGrants.length;
+  const firstRun = !setupDone && !data.issuedGrants.length && !data.borrowedGrants.length && !data.squads.length;
+  const squad = data.squads.find((s) => s.id === squadId) ?? data.squads[0];
   const shown = open?.sheet === "borrowed" ? borrowed.find((b) => b.id === open.id) : undefined;
   const message = error ?? (offline ? `These numbers may be old. ${offline}` : null);
 
   return (
     <div className="app">
-      <Backdrop bands={bands} />
       <header className="bar">
-        <Drops>
-          <div className="brand">
-            <h1>TokenShare</h1>
-            {!inDesktopApp && <span>Sample data</span>}
-          </div>
-        </Drops>
+        <h1>TokenShare</h1>
+        <span className="bar-note">{inDesktopApp ? "" : "Sample data"}</span>
         {!firstRun && (
-          <div className="bar-group">
-            <Drops>
-              <button type="button" className="btn icon" aria-label="Refresh everything now" title="Refresh everything now" disabled={checking} onClick={() => void checkNow()}>
-                <RefreshCw size={15} className={checking ? "spin" : ""} aria-hidden="true" />
-              </button>
-              <button type="button" className="switch" role="switch" aria-checked={lending} aria-label="Lending" onClick={() => void setLending(!lending)}>
-                <span>{lending ? "Lending on" : "Lending paused"}</span>
-                <i aria-hidden="true" />
-              </button>
-              <button type="button" className="btn" onClick={() => setOpen({ sheet: "settings" })}>
-                Settings
-              </button>
-              <button type="button" className="btn" onClick={() => setOpen({ sheet: "redeem" })}>
-                Redeem a code
-              </button>
-            </Drops>
+          <>
+            <button type="button" className="btn icon" aria-label="Refresh everything now" title="Refresh everything now" disabled={checking} onClick={() => void checkNow()}>
+              <RefreshCw size={15} className={checking ? "spin" : ""} aria-hidden="true" />
+            </button>
+            <button type="button" className="switch" role="switch" aria-checked={lending} aria-label="Lending" onClick={() => void setLending(!lending)}>
+              <span>{lending ? "Lending on" : "Lending paused"}</span>
+              <i aria-hidden="true" />
+            </button>
+            <button type="button" className="btn icon" aria-label="Settings" title="Settings" onClick={() => setOpen({ sheet: "settings" })}>
+              <Settings size={16} aria-hidden="true" />
+            </button>
+            <button type="button" className="btn" onClick={() => setOpen({ sheet: "squad" })}>
+              Squad
+            </button>
+            <button type="button" className="btn" onClick={() => setOpen({ sheet: "redeem" })}>
+              Redeem a code
+            </button>
             <button type="button" className="btn solid" onClick={() => setOpen({ sheet: "share" })}>
               Share with a friend
             </button>
-          </div>
+          </>
         )}
       </header>
-      <div className="edge" data-shown={scrolled || undefined} aria-hidden="true">
-        {[1.5, 4, 10].map((soft, i) => (
-          <i key={soft} style={{ "--soft": `${soft}px`, "--from": `${60 - i * 24}%`, "--to": `${100 - i * 22}%` } as CSSProperties} />
-        ))}
-      </div>
 
       {firstRun ? (
         <Welcome data={data} onDone={finishSetup} />
       ) : (
-        <main className="scroll" onScroll={(event) => event.target === event.currentTarget && setScrolled(event.currentTarget.scrollTop > 2)}>
+        <main className="scroll">
           <div className="board">
             <QuotaTile data={data} now={now} onSave={(value) => attempt(() => api.setProfile(data.displayName, value))} />
+            <SquadTile
+              data={data}
+              squad={squad}
+              now={now}
+              onPick={setSquadId}
+              onContribute={contribute}
+              onCreate={createSquad}
+              onJoin={() => setOpen({ sheet: "redeem" })}
+              onOpen={() => setOpen({ sheet: "squad" })}
+              onError={setError}
+            />
             <FriendsTile
               friends={friends}
               front={front}
@@ -200,12 +237,12 @@ export default function App() {
       )}
       {open?.sheet === "share" && (
         <ShareSheet
-          providers={data.localProviders}
+          data={data}
           setup={setup}
           onClose={close}
           onCreate={async (input) => {
-            const { grant, ticketCode } = await api.createGrant(input);
-            setFront(grant.id);
+            const { grants, ticketCode } = await api.createGrant(input);
+            setFront(grants[0]?.id ?? null);
             await refresh();
             return ticketCode;
           }}
@@ -214,12 +251,38 @@ export default function App() {
       {open?.sheet === "redeem" && (
         <RedeemSheet
           quotasUrl={data.quotasUrl}
+          initialCode={open.code}
           onClose={close}
+          onOpenSquad={(id) => {
+            setSquadId(id);
+            setOpen({ sheet: "squad" });
+          }}
           onRedeem={async (code, addToT3) => {
-            const added = await api.acceptCode(code, addToT3);
+            const added = await api.redeem(code, addToT3);
             await refresh();
             return added;
           }}
+        />
+      )}
+      {open?.sheet === "squad" && (
+        <SquadSheet
+          data={data}
+          squad={squad}
+          now={now}
+          onPick={setSquadId}
+          onContribute={contribute}
+          onTakeBack={async (id, grantId) => {
+            await api.takeBack(id, grantId);
+            await refresh();
+          }}
+          onCreate={createSquad}
+          onLeave={async (id) => {
+            await api.leaveSquad(id);
+            close();
+            await refresh();
+          }}
+          onJoin={() => setOpen({ sheet: "redeem" })}
+          onClose={close}
         />
       )}
       {open?.sheet === "settings" && (
@@ -241,6 +304,7 @@ export default function App() {
       {shown && (
         <BorrowedSheet
           borrowed={shown}
+          data={data}
           now={now}
           onClose={close}
           onRemove={async (id) => {
@@ -254,7 +318,6 @@ export default function App() {
       <div role="alert">
         {message && (
           <div className="toast">
-            <Glass kind="panel" />
             <span>{message}</span>
             <button type="button" className="btn" onClick={() => (error ? setError(null) : void refresh())}>
               {error ? "Dismiss" : "Try again"}

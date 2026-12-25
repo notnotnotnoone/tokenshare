@@ -1,34 +1,110 @@
-import { useState, type FormEvent } from "react";
-import { explain } from "../lib/api";
-import { ownedLabel } from "../lib/model";
-import type { AddedGrant } from "../types";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ChevronRight } from "lucide-react";
+import { api, explain } from "../lib/api";
+import { countdown, joinNames, ownedLabel, plural, previewColor, shareText } from "../lib/model";
+import type { CodePreview, Redeemed } from "../types";
 import { CopyButton, Problem, Sheet } from "./ui";
+
+const NO_CODE = "There's no code in that. Codes start with TS- or SQ-.";
+
+/** Finds the code in a pasted message. Chat apps may have wrapped it, so the second guess ignores spaces. */
+function codesIn(text: string): string[] {
+  const clean = text.replace(/`/g, "");
+  const at = clean.search(/\b(?:TS|SQ)-/);
+  if (at < 0) return [];
+  const rest = clean.slice(at);
+  return [...new Set([rest, rest.replace(/\s/g, "")].map((t) => t.match(/^[\w-]+/)![0]))];
+}
+
+async function readCode(text: string): Promise<{ code: string; preview: CodePreview }> {
+  let reason: unknown = new Error(NO_CODE);
+  for (const code of codesIn(text)) {
+    try {
+      return { code, preview: await api.previewCode(code) };
+    } catch (error) {
+      reason = error;
+    }
+  }
+  throw reason;
+}
 
 export function RedeemSheet({
   quotasUrl,
+  initialCode,
   onRedeem,
+  onOpenSquad,
   onClose,
 }: {
   quotasUrl: string;
-  onRedeem: (code: string, addToT3: boolean) => Promise<AddedGrant>;
+  /** Text that was already pasted somewhere else. */
+  initialCode?: string;
+  onRedeem: (code: string, addToT3: boolean) => Promise<Redeemed>;
+  onOpenSquad: (id: string) => void;
   onClose: () => void;
 }) {
-  const [code, setCode] = useState("");
+  const [text, setText] = useState(initialCode ?? "");
+  const [found, setFound] = useState<{ code: string; preview: CodePreview } | null>(null);
   const [addToT3, setAddToT3] = useState(true);
+  const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const [added, setAdded] = useState<AddedGrant | null>(null);
+  const [done, setDone] = useState<Redeemed | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+
+  // Only when it needs no permission prompt, and only if a code is really there.
+  useEffect(() => {
+    let closed = false;
+    void (async () => {
+      try {
+        const allowed = await navigator.permissions.query({ name: "clipboard-read" as PermissionName });
+        if (allowed.state !== "granted") return;
+        const copied = await navigator.clipboard.readText();
+        if (!closed && codesIn(copied).length) setText((typed) => typed || copied.trim());
+      } catch {
+        /* They can still paste it themselves. */
+      }
+    })();
+    return () => {
+      closed = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    setFound(null);
+    setProblem("");
+    if (!text.trim()) return;
+    let stale = false;
+    const timer = setTimeout(async () => {
+      try {
+        const answer = await readCode(text);
+        if (!stale) setFound(answer);
+      } catch (error) {
+        // Someone still typing the first letters hasn't done anything wrong.
+        if (!stale && text.trim().length > 3) setProblem(explain(error));
+      }
+    }, 200);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [text]);
+
+  async function paste() {
+    try {
+      setText((await navigator.clipboard.readText()).trim());
+    } catch {
+      setProblem("Couldn't reach the clipboard. Click the box and press Ctrl+V.");
+    }
+    box.current?.focus();
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
-    // Chat apps like to wrap long codes in spaces, line breaks or backticks.
-    const clean = code.replace(/[\s`]/g, "");
-    if (!clean) return setProblem("Paste a code first.");
+    if (busy || !found) return;
     setProblem("");
     setBusy(true);
     try {
-      setAdded(await onRedeem(clean, addToT3));
+      setDone(await onRedeem(found.code, addToT3));
     } catch (error) {
       setProblem(explain(error));
     } finally {
@@ -36,85 +112,173 @@ export function RedeemSheet({
     }
   }
 
-  if (added) {
-    const { ticket, quota, t3Configured, usageConnected } = added;
-    const tool = ownedLabel(ticket.displayName, ticket.lenderName);
-    return (
-      <Sheet key="added" title="Code added" small onClose={onClose}>
-        <h2>
-          {ticket.lenderName}'s {tool} is yours to use
-        </h2>
-        {quota.revoked ? (
-          <p>But {ticket.lenderName} has already ended this code. Ask them for a new one.</p>
-        ) : !quota.online ? (
-          <p>We couldn't reach {ticket.lenderName} just now. It starts working once their TokenShare is open and lending is on.</p>
-        ) : t3Configured ? (
-          <p>Pick it as a provider in T3 Code.</p>
-        ) : null}
-        <p className="mt-2">
-          Your project goes to {ticket.lenderName}'s computer through its git remote, including changes you haven't committed. It needs a remote named
-          origin that you can both open.
-        </p>
-        {addToT3 && !t3Configured && (
-          <Problem>We couldn't add it to T3 Code. Open T3 Code once on this computer, then redeem the code again.</Problem>
-        )}
-        {!usageConnected && (
-          <>
-            <h3>See what's left inside T3 Code</h3>
-            <p>You only do this once. In T3 Code, open Settings, Providers, Usage providers, then add this as an HTTP source.</p>
-            <p className="code">{quotasUrl}</p>
-          </>
-        )}
+  if (done) return <Success done={done} addToT3={addToT3} quotasUrl={quotasUrl} onOpenSquad={onOpenSquad} onClose={onClose} />;
+
+  const preview = found?.preview;
+  let action = "Add it";
+  if (preview?.kind === "friend") action = `Add ${preview.lenderName}'s ${preview.tools.length > 2 ? plural(preview.tools.length, "tool") : joinNames(preview.tools)}`;
+  if (preview?.kind === "squad") action = `Join ${preview.squadName}`;
+
+  return (
+    <Sheet key="form" title="Redeem a code" small onClose={onClose}>
+      <form onSubmit={(event) => void submit(event)} noValidate>
+        <h2>Redeem a code</h2>
+        <div className="label-row">
+          <label className="label" htmlFor="redeem-code">
+            Paste what your friend sent you
+          </label>
+          <button type="button" className="btn" onClick={() => void paste()}>
+            Paste
+          </button>
+        </div>
+        <textarea
+          ref={box}
+          id="redeem-code"
+          className="field paste"
+          placeholder="The code, or the whole message"
+          autoComplete="off"
+          spellCheck={false}
+          data-first
+          aria-invalid={!!problem}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
+        />
+        <div role="status">{preview && <Found preview={preview} />}</div>
         <Problem>{problem}</Problem>
-        <div className="actions justify-end">
-          {!usageConnected && (
-            <CopyButton text={quotasUrl} onError={setProblem}>
-              Copy address
-            </CopyButton>
-          )}
-          <button type="button" className="btn solid" data-first onClick={onClose}>
+        <div className="actions">
+          <button type="button" className="btn flex-none!" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn solid min-w-0" disabled={busy || !found}>
+            <span className="truncate">{busy ? "Reaching your friend" : action}</span>
+          </button>
+        </div>
+        <button type="button" className="more" aria-expanded={more} onClick={() => setMore(!more)}>
+          <ChevronRight size={15} aria-hidden="true" />
+          Options
+        </button>
+        {more && (
+          <label className="check mt-2!">
+            <input type="checkbox" checked={addToT3} onChange={(event) => setAddToT3(event.target.checked)} />
+            <span>Add it to T3 Code for me</span>
+          </label>
+        )}
+      </form>
+    </Sheet>
+  );
+}
+
+function Found({ preview }: { preview: CodePreview }) {
+  if (preview.kind === "squad") {
+    return (
+      <div className="found" style={previewColor(preview.invitedBy)}>
+        <strong>{preview.squadName}</strong>
+        <span>
+          A squad with {plural(preview.members, "person", "people")}. Invited by {preview.invitedBy}.
+        </span>
+        <span>Everyone in it can use what the others put in the pool.</span>
+      </div>
+    );
+  }
+  const { lenderName, tools, policy } = preview;
+  const left = policy.expiresAt ? Date.parse(policy.expiresAt) - Date.now() : null;
+  const capped = policy.planShare || policy.maxCostUsd || policy.maxTokens;
+  return (
+    <div className="found" style={previewColor(lenderName)}>
+      <strong>
+        {lenderName}'s {joinNames(tools)}
+      </strong>
+      <span>{capped ? `You get ${shareText(policy)}` : "No cap of its own"}</span>
+      <span>
+        {left === null ? "No end date" : left <= 0 ? `This code has expired. Ask ${lenderName} for a new one.` : `Works for another ${countdown(left)}`}
+      </span>
+    </div>
+  );
+}
+
+function Success({
+  done,
+  addToT3,
+  quotasUrl,
+  onOpenSquad,
+  onClose,
+}: {
+  done: Redeemed;
+  addToT3: boolean;
+  quotasUrl: string;
+  onOpenSquad: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [problem, setProblem] = useState("");
+
+  if (done.kind === "squad") {
+    const { squad } = done;
+    return (
+      <Sheet key="added" title="Joined" small onClose={onClose}>
+        <h2>You're in {squad.name}</h2>
+        <p>Open it to see what's in the pool and add some of your own plan.</p>
+        <div className="actions">
+          <button type="button" className="btn" onClick={onClose}>
             Done
+          </button>
+          <button type="button" className="btn solid" data-first onClick={() => onOpenSquad(squad.id)}>
+            Open squad
           </button>
         </div>
       </Sheet>
     );
   }
 
+  const { grants, usageConnected } = done;
+  const lender = grants[0]?.ticket.lenderName ?? "Your friend";
+  const tools = joinNames(grants.map((g) => ownedLabel(g.ticket.displayName, g.ticket.lenderName)));
+  const inT3 = grants.length > 0 && grants.every((g) => g.t3Configured);
+  const ended = grants.length > 0 && grants.every((g) => g.quota.revoked);
+  const online = grants.some((g) => g.quota.online);
+
   return (
-    <Sheet key="form" title="Redeem a code" small onClose={onClose}>
-      <form onSubmit={(event) => void submit(event)} noValidate>
-        <h2>Redeem a code</h2>
-        <label className="label" htmlFor="redeem-code">
-          Paste the code your friend sent you
-        </label>
-        <input
-          id="redeem-code"
-          className="field"
-          placeholder="Starts with TS-"
-          autoComplete="off"
-          spellCheck={false}
-          data-first
-          aria-invalid={!!problem}
-          value={code}
-          onChange={(event) => {
-            setCode(event.target.value);
-            setProblem("");
-          }}
-        />
-        <label className="check">
-          <input type="checkbox" checked={addToT3} onChange={(event) => setAddToT3(event.target.checked)} />
-          <span>Add it to T3 Code for me</span>
-        </label>
-        <Problem>{problem}</Problem>
-        <div className="actions">
-          <button type="button" className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="btn solid" disabled={busy}>
-            {busy ? "Reaching your friend" : "Add it"}
-          </button>
-        </div>
-      </form>
+    <Sheet key="added" title="Code added" small onClose={onClose}>
+      <h2>
+        {lender}'s {tools} {grants.length > 1 ? "are" : "is"} yours to use
+      </h2>
+      {ended ? (
+        <p>But {lender} has already ended this code. Ask them for a new one.</p>
+      ) : (
+        <>
+          {inT3 && (
+            <p style={{ fontWeight: 600 }}>
+              Next: open T3 Code and pick {grants.map((g) => `"${g.ticket.displayName}"`).join(" or ")} as the provider.
+            </p>
+          )}
+          {!online && <p className="mt-2">We couldn't reach {lender} just now. It starts working once their TokenShare is open and lending is on.</p>}
+          <p className="muted mt-2">Your project travels through its git remote (origin), unsaved changes included, so you both need access to it.</p>
+        </>
+      )}
+      {addToT3 && !inT3 && <Problem>We couldn't add it to T3 Code. Open T3 Code once on this computer, then redeem the code again.</Problem>}
+      {addToT3 && inT3 && !usageConnected && (
+        <>
+          <h3>See what's left inside T3 Code</h3>
+          <p>You only do this once. In T3 Code, open Settings, Providers, Usage providers, then add this as an HTTP source.</p>
+          <p className="code">{quotasUrl}</p>
+          <div className="mt-2">
+            <CopyButton text={quotasUrl} onError={setProblem}>
+              Copy address
+            </CopyButton>
+          </div>
+        </>
+      )}
+      <Problem>{problem}</Problem>
+      <div className="actions">
+        <button type="button" className="btn solid" data-first onClick={onClose}>
+          Done
+        </button>
+      </div>
     </Sheet>
   );
 }

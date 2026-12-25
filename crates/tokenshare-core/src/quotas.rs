@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::grant::{sanitize_t3_id, PolicyMode};
+use crate::grant::{sanitize_t3_id, PlanShare, PlanWindow, PolicyMode};
 
 /// T3 Code HTTP quota source payload (`version: 1`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -54,14 +54,32 @@ pub struct BorrowedGrantQuotaState {
     pub resets_at: Option<DateTime<Utc>>,
     pub online: bool,
     pub revoked: bool,
+    #[serde(default)]
+    pub plan_share: Option<PlanShare>,
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
-pub fn build_t3_quotas_payload(grants: &[BorrowedGrantQuotaState]) -> T3QuotasPayload {
+/// One squad pool, shown to T3 Code as a single account.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PoolAccount {
+    pub id: String,
+    pub label: String,
+    pub used_percent: f64,
+    pub anyone_online: bool,
+}
+
+pub fn build_t3_quotas_payload(
+    grants: &[BorrowedGrantQuotaState],
+    pools: &[PoolAccount],
+) -> T3QuotasPayload {
+    let now = Utc::now();
     let accounts = grants
         .iter()
         .map(|g| {
             let mut windows = Vec::new();
-            let effective_pct = if g.revoked || !g.online {
+            let expired = g.expires_at.is_some_and(|at| at <= now);
+            let effective_pct = if g.revoked || expired || !g.online {
                 100.0
             } else {
                 g.used_percent.clamp(0.0, 100.0)
@@ -69,15 +87,22 @@ pub fn build_t3_quotas_payload(grants: &[BorrowedGrantQuotaState]) -> T3QuotasPa
 
             let label = if g.revoked {
                 "Grant revoked".to_string()
+            } else if expired {
+                "Code expired".to_string()
             } else if !g.online {
                 "Peer offline".to_string()
+            } else if let Some(share) = g.plan_share {
+                format!("Your {}% of their {} limit", share.percent, share.window.name())
             } else {
                 "Granted quota".to_string()
             };
 
             windows.push(T3QuotaWindow {
                 id: "grant".to_string(),
-                kind: T3WindowKind::Session,
+                kind: match g.plan_share.map(|s| s.window) {
+                    Some(PlanWindow::Weekly) => T3WindowKind::Weekly,
+                    _ => T3WindowKind::Session,
+                },
                 label,
                 used_percent: (effective_pct * 10.0).round() / 10.0,
                 resets_at: g.resets_at,
@@ -106,6 +131,18 @@ pub fn build_t3_quotas_payload(grants: &[BorrowedGrantQuotaState]) -> T3QuotasPa
                 windows,
             }
         })
+        .chain(pools.iter().map(|p| T3QuotaAccount {
+            id: sanitize_t3_id(&p.id),
+            label: p.label.clone(),
+            provider_instance_id: sanitize_t3_id(&p.id),
+            windows: vec![T3QuotaWindow {
+                id: "pool".into(),
+                kind: T3WindowKind::Other,
+                label: if p.anyone_online { "Squad pool" } else { "Nobody online" }.into(),
+                used_percent: (p.used_percent.clamp(0.0, 100.0) * 10.0).round() / 10.0,
+                resets_at: None,
+            }],
+        }))
         .collect();
 
     T3QuotasPayload {
@@ -131,7 +168,9 @@ mod tests {
             resets_at: None,
             online: true,
             revoked: false,
-        }]);
+            plan_share: Some(PlanShare { window: PlanWindow::Weekly, percent: 30.0 }),
+            expires_at: None,
+        }], &[]);
 
         assert_eq!(payload.version, 1);
         assert_eq!(payload.accounts.len(), 1);
@@ -139,6 +178,7 @@ mod tests {
         assert_eq!(acc.provider_instance_id, "ts-jeremy-claude-123");
         assert_eq!(acc.windows.len(), 2);
         assert_eq!(acc.windows[0].used_percent, 35.4);
+        assert_eq!(acc.windows[0].label, "Your 30% of their weekly limit");
         assert_eq!(acc.windows[1].id, "lender-floor");
     }
 }

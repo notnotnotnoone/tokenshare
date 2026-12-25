@@ -1,6 +1,5 @@
 //! Keeps the lender's own plan limits up to date, so safety floors act on real numbers.
 
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -17,10 +16,13 @@ use tokenshare_core::provider_quota::{
 };
 
 use crate::state::AppStore;
+use crate::tools::find_program;
 
 const REFRESH_EVERY: Duration = Duration::from_secs(60);
 /// Past this age, ask the CLI instead of waiting for T3 Code to refresh its own snapshot.
 const STALE_AFTER_SECS: i64 = 300;
+/// Between readings taken because a friend finished a turn.
+const AFTER_TURN_GAP: Duration = Duration::from_secs(30);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub fn spawn_quota_reader(store: AppStore) {
@@ -40,8 +42,31 @@ pub fn spawn_quota_reader(store: AppStore) {
     });
 }
 
+/// Reads the plan again shortly, so a share counts the turn that just ended. Does nothing if a
+/// reading is already on its way.
+pub fn refresh_soon(store: &AppStore) {
+    let now = tokio::time::Instant::now();
+    let at = {
+        let mut next = store.next_refresh.lock().unwrap_or_else(|e| e.into_inner());
+        if next.is_some_and(|at| at > now) {
+            return;
+        }
+        let soon = now + Duration::from_secs(2);
+        let at = next.map_or(soon, |last| soon.max(last + AFTER_TURN_GAP));
+        *next = Some(at);
+        at
+    };
+    let store = store.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep_until(at).await;
+        refresh_quotas(&store, 5, true).await;
+    });
+}
+
 /// Updates every provider's reading. Returns whether a CLI had to be asked.
 pub async fn refresh_quotas(store: &AppStore, stale_after_secs: i64, may_probe: bool) -> bool {
+    let _one = store.refreshing.lock().await;
+    let mut counted = false;
     let providers: Vec<LocalProvider> = store.inner.read().await.local_providers.clone();
     let mut probed = false;
     for provider in providers {
@@ -67,7 +92,12 @@ pub async fn refresh_quotas(store: &AppStore, stale_after_secs: i64, may_probe: 
             }
         }
         if let Some(reading) = best {
-            store.set_quota_reading(&provider.id, reading);
+            counted |= store.take_reading(&provider.id, reading).await;
+        }
+    }
+    if counted {
+        if let Err(e) = store.save().await {
+            tracing::error!("could not save what friends used: {e:#}");
         }
     }
     probed
@@ -101,59 +131,39 @@ async fn read_t3_snapshot(driver: &str) -> Option<QuotaReading> {
     fallback
 }
 
-fn claude_commands() -> Vec<PathBuf> {
-    let mut commands = vec![PathBuf::from("claude")];
-    if cfg!(windows) {
-        commands.push("claude.cmd".into());
-    }
-    // Apps started from a desktop launcher often don't get the shell's PATH.
-    if let Some(home) = dirs::home_dir() {
-        let name = if cfg!(windows) { "claude.exe" } else { "claude" };
-        commands.push(home.join(".local").join("bin").join(name));
-    }
-    commands
-}
-
 /// Sends the official `claude` CLI the usage request T3 Code sends. No prompt is run, so this
 /// costs nothing, and the CLI keeps its login to itself.
 pub async fn probe_claude() -> Result<QuotaReading> {
-    for program in claude_commands() {
-        let mut cmd = Command::new(&program);
-        cmd.args([
-            "--print",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--input-format",
-            "stream-json",
-            "--no-session-persistence",
-            "--strict-mcp-config",
-            "--settings",
-            r#"{"disableAllHooks":true}"#,
-        ])
-        .current_dir(std::env::temp_dir())
-        .env_remove("CLAUDECODE")
-        .env("ENABLE_CLAUDEAI_MCP_SERVERS", "false")
-        .env("CLAUDE_CODE_AUTO_CONNECT_IDE", "0")
-        .env("CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let program = find_program("claude").context("the claude command was not found")?;
+    let mut cmd = Command::new(program);
+    cmd.args([
+        "--print",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--input-format",
+        "stream-json",
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        "--settings",
+        r#"{"disableAllHooks":true}"#,
+    ])
+    .current_dir(std::env::temp_dir())
+    .env_remove("CLAUDECODE")
+    .env("ENABLE_CLAUDEAI_MCP_SERVERS", "false")
+    .env("CLAUDE_CODE_AUTO_CONNECT_IDE", "0")
+    .env("CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "1")
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 
-        match cmd.spawn() {
-            Ok(child) => {
-                return tokio::time::timeout(PROBE_TIMEOUT, ask_usage(child))
-                    .await
-                    .context("claude did not answer in time")?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e).context("start claude"),
-        }
-    }
-    bail!("the claude command was not found")
+    let child = cmd.spawn().context("start claude")?;
+    tokio::time::timeout(PROBE_TIMEOUT, ask_usage(child))
+        .await
+        .context("claude did not answer in time")?
 }
 
 async fn ask_usage(mut child: tokio::process::Child) -> Result<QuotaReading> {

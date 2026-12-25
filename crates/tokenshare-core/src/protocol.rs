@@ -1,7 +1,10 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::quotas::BorrowedGrantQuotaState;
 use crate::scoreboard::UsageRecord;
+use crate::squad::MemberRecord;
 
 pub const ALPN_ACP: &[u8] = b"tokenshare/acp/1";
 pub const ALPN_CONTROL: &[u8] = b"tokenshare/control/1";
@@ -87,6 +90,12 @@ pub enum ControlRequest {
     GossipSync {
         records: Vec<UsageRecord>,
     },
+    /// Swaps what two members of a squad know about everyone in it, by peer id.
+    SquadSync {
+        squad_id: String,
+        secret: String,
+        members: BTreeMap<String, MemberRecord>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +106,9 @@ pub enum ControlResponse {
     },
     GossipAck {
         records: Vec<UsageRecord>,
+    },
+    Squad {
+        members: BTreeMap<String, MemberRecord>,
     },
     Error {
         message: String,

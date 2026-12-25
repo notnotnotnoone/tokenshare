@@ -23,20 +23,23 @@ export function useDashboard() {
   const seen = useRef(new Map<string, Seen>());
   const latest = useRef(0);
 
-  const refresh = useCallback(async () => {
+  /** Resolves to the new state, or null when the backend did not answer. */
+  const refresh = useCallback(async (): Promise<DashboardSnapshot | null> => {
     const request = ++latest.current;
     try {
       const snapshot = await api.dashboard();
       // A slower, older answer must not overwrite a newer one.
-      if (request !== latest.current) return;
+      if (request !== latest.current) return snapshot;
       if (recordTurns(snapshot, seen.current)) {
         setHistory(Object.fromEntries([...seen.current].map(([id, s]) => [id, s.sizes])));
       }
       setData(snapshot);
       setNow(Date.now());
       setOffline(null);
+      return snapshot;
     } catch (error) {
       if (request === latest.current) setOffline(explain(error));
+      return null;
     }
   }, []);
 

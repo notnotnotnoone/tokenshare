@@ -1,11 +1,13 @@
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
+use futures_util::future::join_all;
 use iroh::{Endpoint, NodeAddr, NodeId, RelayMode, RelayUrl, SecretKey};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tracing::warn;
 
 use tokenshare_core::git_sync;
@@ -13,11 +15,19 @@ use tokenshare_core::grant::{evaluate_grant, DenyReason, Grant, GrantDecision};
 use tokenshare_core::protocol::{
     AcpStreamHello, ControlRequest, ControlResponse, LenderToBorrowerFrame, ALPN_ACP, ALPN_CONTROL,
 };
+use tokenshare_core::provider_quota::QuotaWindow;
 use tokenshare_core::quotas::BorrowedGrantQuotaState;
 use tokenshare_core::ticket::GrantTicket;
 
 use crate::lender::LenderSession;
-use crate::state::{ActiveSessionInfo, AppStore};
+use crate::squads;
+use crate::state::{ActiveSessionInfo, AppStore, PersistedState};
+
+/// How long to wait for another computer before treating it as off.
+pub(crate) const PEER_TIMEOUT: Duration = Duration::from_secs(8);
+/// The most one message about quotas, squads or the ledger may be.
+const MAX_CONTROL: u64 = 16 * 1024 * 1024;
+const MAX_HELLO: u64 = 64 * 1024;
 
 /// Iroh P2P node handling both Lender (incoming ACP & control streams) and Borrower (outbound calls).
 #[derive(Clone)]
@@ -54,24 +64,24 @@ impl TokenShareNode {
         self.endpoint.node_id().to_string()
     }
 
-    pub async fn create_ticket_for_grant(&self, grant: &Grant) -> Result<GrantTicket> {
+    /// Where other computers can reach this one: its relay and its direct addresses.
+    pub async fn contact(&self) -> Result<(Option<String>, Vec<String>)> {
         let addr = self.endpoint.node_addr().await?;
-        let relay_url = addr.relay_url.map(|u| u.to_string());
-        let direct_addrs = addr
-            .direct_addresses
-            .into_iter()
-            .map(|a| a.to_string())
-            .collect();
+        let direct = addr.direct_addresses.into_iter().map(|a| a.to_string()).collect();
+        Ok((addr.relay_url.map(|u| u.to_string()), direct))
+    }
 
+    pub async fn create_ticket_for_grant(&self, grant: &Grant) -> Result<GrantTicket> {
+        let (lender_relay_url, lender_direct_addrs) = self.contact().await?;
         Ok(GrantTicket {
             version: 1,
             grant_id: grant.id.clone(),
             provider_instance_id: grant.provider_instance_id.clone(),
             display_name: grant.label.clone(),
             lender_name: grant.lender_name.clone(),
-            lender_node_id: addr.node_id.to_string(),
-            lender_relay_url: relay_url,
-            lender_direct_addrs: direct_addrs,
+            lender_node_id: self.node_id_string(),
+            lender_relay_url,
+            lender_direct_addrs,
             secret: grant.secret.clone(),
             policy: grant.policy.clone(),
         })
@@ -105,9 +115,8 @@ impl TokenShareNode {
 
     async fn handle_control_connection(&self, conn: iroh::endpoint::Connection) -> Result<()> {
         let (mut send, recv) = conn.accept_bi().await?;
-        let mut reader = BufReader::new(recv);
         let mut line = String::new();
-        reader.read_line(&mut line).await?;
+        BufReader::new(recv.take(MAX_CONTROL)).read_line(&mut line).await?;
         let req: ControlRequest = serde_json::from_str(line.trim())?;
 
         let resp = match req {
@@ -118,11 +127,7 @@ impl TokenShareNode {
                     .iter()
                     .find(|g| g.id == grant_id && g.secret == secret)
                 {
-                    let quota = build_quota_state_for_grant(
-                        grant,
-                        guard.lending_enabled,
-                        self.store.lender_remaining(&guard, &grant.local_provider_id),
-                    );
+                    let (_, quota) = judge_grant(&self.store, &guard, grant);
                     ControlResponse::Quota { quota }
                 } else {
                     ControlResponse::Error {
@@ -140,6 +145,15 @@ impl TokenShareNode {
                 }
                 ControlResponse::GossipAck { records: all }
             }
+            ControlRequest::SquadSync { squad_id, secret, members } => {
+                let from = conn.remote_node_id()?.to_string();
+                match squads::answer(self, &from, &squad_id, &secret, members).await {
+                    Some(members) => ControlResponse::Squad { members },
+                    None => ControlResponse::Error {
+                        message: "not in that squad".into(),
+                    },
+                }
+            }
         };
 
         let mut out = serde_json::to_string(&resp)?;
@@ -156,7 +170,7 @@ impl TokenShareNode {
 
         // 1. Read hello handshake.
         let mut hello_line = String::new();
-        reader.read_line(&mut hello_line).await?;
+        (&mut reader).take(MAX_HELLO).read_line(&mut hello_line).await?;
         let hello: AcpStreamHello = serde_json::from_str(hello_line.trim())?;
         // It becomes a folder name here, so it must not be able to point anywhere else.
         if !git_sync::is_valid_session_id(&hello.session_id) {
@@ -181,14 +195,7 @@ impl TokenShareNode {
                 .await?;
                 return Ok(());
             };
-            let remaining = self.store.lender_remaining(&guard, &grant.local_provider_id);
-            let quota_state = build_quota_state_for_grant(&grant, guard.lending_enabled, remaining);
-            let decision = evaluate_grant(
-                &grant,
-                guard.lending_enabled,
-                remaining,
-                Utc::now(),
-            );
+            let (decision, quota_state) = judge_grant(&self.store, &guard, &grant);
             let provider = guard
                 .local_providers
                 .iter()
@@ -246,66 +253,82 @@ impl TokenShareNode {
         result
     }
 
-    /// Connects to a lender peer and polls live grant quota state.
-    pub async fn ping_grant_quota(&self, ticket: &GrantTicket) -> Result<BorrowedGrantQuotaState> {
-        let addr = ticket_to_node_addr(ticket)?;
+    /// Sends one question to another computer and waits for the answer.
+    pub(crate) async fn ask(&self, addr: NodeAddr, request: &ControlRequest) -> Result<ControlResponse> {
         let conn = self.endpoint.connect(addr, ALPN_CONTROL).await?;
         let (mut send, recv) = conn.open_bi().await?;
-        let req = ControlRequest::PingQuota {
-            grant_id: ticket.grant_id.clone(),
-            secret: ticket.secret.clone(),
-        };
-        let mut line = serde_json::to_string(&req)?;
+        let mut line = serde_json::to_string(request)?;
         line.push('\n');
         send.write_all(line.as_bytes()).await?;
         send.finish()?;
 
-        let mut reader = BufReader::new(recv);
-        let mut resp_line = String::new();
-        reader.read_line(&mut resp_line).await?;
-        let resp: ControlResponse = serde_json::from_str(resp_line.trim())?;
-        match resp {
+        let mut answer = String::new();
+        BufReader::new(recv.take(MAX_CONTROL)).read_line(&mut answer).await?;
+        match serde_json::from_str(answer.trim())? {
+            ControlResponse::Error { message } => bail!("the other computer said: {message}"),
+            answer => Ok(answer),
+        }
+    }
+
+    /// Connects to a lender peer and polls live grant quota state.
+    pub async fn ping_grant_quota(&self, ticket: &GrantTicket) -> Result<BorrowedGrantQuotaState> {
+        let request = ControlRequest::PingQuota {
+            grant_id: ticket.grant_id.clone(),
+            secret: ticket.secret.clone(),
+        };
+        match self.ask(ticket_to_node_addr(ticket)?, &request).await? {
             ControlResponse::Quota { quota } => Ok(quota),
-            ControlResponse::Error { message } => bail!("lender error: {}", message),
             _ => bail!("unexpected control response"),
         }
     }
 
     /// Exchanges CRDT scoreboard ledger records with a peer over Iroh.
     pub async fn gossip_sync_with_ticket(&self, ticket: &GrantTicket) -> Result<usize> {
-        let addr = ticket_to_node_addr(ticket)?;
-        let conn = self.endpoint.connect(addr, ALPN_CONTROL).await?;
-        let (mut send, recv) = conn.open_bi().await?;
+        self.gossip_with(ticket_to_node_addr(ticket)?).await
+    }
 
-        let local_records = {
-            let guard = self.store.inner.read().await;
-            guard.ledger.all_records()
-        };
-        let req = ControlRequest::GossipSync {
-            records: local_records,
-        };
-        let mut line = serde_json::to_string(&req)?;
-        line.push('\n');
-        send.write_all(line.as_bytes()).await?;
-        send.finish()?;
-
-        let mut reader = BufReader::new(recv);
-        let mut resp_line = String::new();
-        reader.read_line(&mut resp_line).await?;
-        let resp: ControlResponse = serde_json::from_str(resp_line.trim())?;
-        match resp {
+    pub(crate) async fn gossip_with(&self, addr: NodeAddr) -> Result<usize> {
+        let records = self.store.inner.read().await.ledger.all_records();
+        match self.ask(addr, &ControlRequest::GossipSync { records }).await? {
             ControlResponse::GossipAck { records } => {
-                let mut guard = self.store.inner.write().await;
-                let added = guard.ledger.merge(records);
-                drop(guard);
+                let added = self.store.inner.write().await.ledger.merge(records);
                 if added > 0 {
                     let _ = self.store.save().await;
                 }
                 Ok(added)
             }
-            ControlResponse::Error { message } => bail!("gossip error: {}", message),
             _ => bail!("unexpected gossip response"),
         }
+    }
+
+    /// Brings borrowed tools, squads and the ledger up to date with everyone who can be reached.
+    pub async fn sync_everyone(&self) {
+        tokio::join!(self.sync_borrowed(), squads::sync_all(self));
+    }
+
+    async fn sync_borrowed(&self) {
+        let tickets: Vec<GrantTicket> = {
+            let guard = self.store.inner.read().await;
+            guard.borrowed_grants.iter().map(|b| b.ticket.clone()).collect()
+        };
+        let mut lenders: Vec<&GrantTicket> = tickets.iter().collect();
+        lenders.sort_by_key(|t| &t.lender_node_id);
+        lenders.dedup_by_key(|t| &t.lender_node_id);
+        let ledgers = lenders
+            .into_iter()
+            .map(|t| tokio::time::timeout(PEER_TIMEOUT, self.gossip_sync_with_ticket(t)));
+        let quotas = tickets.iter().map(|ticket| async move {
+            let answer = tokio::time::timeout(PEER_TIMEOUT, self.ping_grant_quota(ticket)).await;
+            let mut guard = self.store.inner.write().await;
+            let mut grants = guard.borrowed_grants.iter_mut();
+            if let Some(bg) = grants.find(|b| b.ticket.grant_id == ticket.grant_id) {
+                match answer {
+                    Ok(Ok(quota)) => bg.quota = quota,
+                    _ => bg.quota.online = false,
+                }
+            }
+        });
+        tokio::join!(join_all(quotas), join_all(ledgers));
     }
 
     /// Opens an outbound Iroh ACP stream to a lender for a borrowed grant.
@@ -321,15 +344,18 @@ impl TokenShareNode {
 }
 
 pub fn ticket_to_node_addr(ticket: &GrantTicket) -> Result<NodeAddr> {
-    let node_id = NodeId::from_str(&ticket.lender_node_id).context("invalid lender node_id")?;
+    peer_addr(&ticket.lender_node_id, ticket.lender_relay_url.as_deref(), &ticket.lender_direct_addrs)
+}
+
+pub(crate) fn peer_addr(peer_id: &str, relay: Option<&str>, direct: &[String]) -> Result<NodeAddr> {
+    let node_id = NodeId::from_str(peer_id).context("invalid lender node_id")?;
     let mut addr = NodeAddr::new(node_id);
-    if let Some(ref relay) = ticket.lender_relay_url {
+    if let Some(relay) = relay {
         if let Ok(url) = RelayUrl::from_str(relay) {
             addr = addr.with_relay_url(url);
         }
     }
-    let direct: Vec<SocketAddr> = ticket
-        .lender_direct_addrs
+    let direct: Vec<SocketAddr> = direct
         .iter()
         .filter_map(|s| s.parse().ok())
         .collect();
@@ -339,12 +365,28 @@ pub fn ticket_to_node_addr(ticket: &GrantTicket) -> Result<NodeAddr> {
     Ok(addr)
 }
 
-pub fn build_quota_state_for_grant(
+/// Whether a friend may start a turn now, and what to tell them about what is left.
+pub fn judge_grant(
+    store: &AppStore,
+    state: &PersistedState,
+    grant: &Grant,
+) -> (GrantDecision, BorrowedGrantQuotaState) {
+    let whole = grant.with_code_usage(&state.issued_grants, Utc::now());
+    let remaining = store.lender_remaining(state, &grant.local_provider_id);
+    let reading = store.quota_reading(&grant.local_provider_id);
+    let share = grant.policy.plan_share;
+    let window = share.and_then(|s| reading.as_ref()?.window(s.window));
+    judge(&whole, state.lending_enabled, remaining, window)
+}
+
+fn judge(
     grant: &Grant,
     lending_enabled: bool,
     lender_remaining_pct: Option<f64>,
-) -> BorrowedGrantQuotaState {
-    let decision = evaluate_grant(grant, lending_enabled, lender_remaining_pct, Utc::now());
+    plan_window: Option<&QuotaWindow>,
+) -> (GrantDecision, BorrowedGrantQuotaState) {
+    let now = Utc::now();
+    let decision = evaluate_grant(grant, lending_enabled, lender_remaining_pct, plan_window, now);
     let used_percent = match decision {
         GrantDecision::Allowed {
             effective_used_percent,
@@ -354,7 +396,13 @@ pub fn build_quota_state_for_grant(
             ..
         } => effective_used_percent,
     };
-    BorrowedGrantQuotaState {
+    let resets_at = if grant.policy.plan_share.is_some() {
+        let read = plan_window.and_then(|w| w.resets_at);
+        read.or(grant.usage.plan_resets_at).filter(|at| *at > now)
+    } else {
+        grant.resets_at()
+    };
+    let quota = BorrowedGrantQuotaState {
         grant_id: grant.id.clone(),
         provider_instance_id: grant.provider_instance_id.clone(),
         display_name: grant.label.clone(),
@@ -362,35 +410,51 @@ pub fn build_quota_state_for_grant(
         used_percent,
         lender_remaining_pct,
         lender_floor_pct: grant.policy.lender_min_remaining_pct,
-        resets_at: grant.resets_at(),
+        resets_at,
         online: lending_enabled,
         revoked: grant.revoked,
-    }
+        plan_share: grant.policy.plan_share,
+        expires_at: grant.policy.expires_at,
+    };
+    (decision, quota)
 }
 
 pub(crate) fn format_deny_reason(reason: &DenyReason) -> String {
     match reason {
-        DenyReason::LendingPaused => "Lender has paused quota sharing.".into(),
-        DenyReason::GrantRevoked => "This grant has been revoked by the lender.".into(),
+        DenyReason::LendingPaused => "Your friend has paused sharing. Try again later.".into(),
+        DenyReason::GrantRevoked => "Your friend has stopped sharing this with you.".into(),
+        DenyReason::Expired => "This code has expired. Ask your friend for a new one.".into(),
+        DenyReason::PlanShareUsed { share } => format!(
+            "You've used your {}% of your friend's {} limit. It refills when that limit resets.",
+            share.percent,
+            share.window.name()
+        ),
+        DenyReason::PlanUsedUp { window } => format!(
+            "Your friend's own {} limit is used up. It works again when that limit resets.",
+            window.name()
+        ),
+        DenyReason::PlanUnreadable => {
+            "Your friend's TokenShare can't read how much of their plan is left, so it can't share it right now.".into()
+        }
         DenyReason::CostBudgetExceeded {
             used_usd,
             limit_usd,
         } => format!(
-            "Grant budget reached (${:.2} / ${:.2}).",
+            "You've used what your friend shared (${:.2} of ${:.2}).",
             used_usd, limit_usd
         ),
         DenyReason::TokenBudgetExceeded {
             used_tokens,
             limit_tokens,
         } => format!(
-            "Grant token cap reached ({} / {} tokens).",
+            "You've used what your friend shared ({} of {} tokens).",
             used_tokens, limit_tokens
         ),
         DenyReason::LenderSafetyFloorReached {
             remaining_pct,
             floor_pct,
         } => format!(
-            "Lender safety floor reached ({:.0}% remaining <= {:.0}% floor).",
+            "Your friend's plan is down to {:.0}% and they stop sharing at {:.0}%.",
             remaining_pct, floor_pct
         ),
     }
@@ -409,42 +473,11 @@ pub(crate) async fn write_lender_frame(
 /// Starts a background heartbeat that refreshes borrowed grant quotas & gossips scoreboard updates.
 pub fn spawn_background_sync(node: Arc<TokenShareNode>) {
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(20));
+        let mut interval = tokio::time::interval(Duration::from_secs(20));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            let tickets: Vec<GrantTicket> = {
-                let guard = node.store.inner.read().await;
-                guard
-                    .borrowed_grants
-                    .iter()
-                    .map(|b| b.ticket.clone())
-                    .collect()
-            };
-            for ticket in tickets {
-                match node.ping_grant_quota(&ticket).await {
-                    Ok(quota) => {
-                        let mut guard = node.store.inner.write().await;
-                        if let Some(bg) = guard
-                            .borrowed_grants
-                            .iter_mut()
-                            .find(|b| b.ticket.grant_id == ticket.grant_id)
-                        {
-                            bg.quota = quota;
-                        }
-                    }
-                    Err(_) => {
-                        let mut guard = node.store.inner.write().await;
-                        if let Some(bg) = guard
-                            .borrowed_grants
-                            .iter_mut()
-                            .find(|b| b.ticket.grant_id == ticket.grant_id)
-                        {
-                            bg.quota.online = false;
-                        }
-                    }
-                }
-                let _ = node.gossip_sync_with_ticket(&ticket).await;
-            }
+            node.sync_everyone().await;
         }
     });
 }

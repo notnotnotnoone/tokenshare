@@ -1,0 +1,261 @@
+@layer components {
+  /* Squad pool */
+
+  .squad-pick,
+  .squad .head .squad-name {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .squad-pick {
+    max-width: 60%;
+    margin: -4px -6px;
+    padding: 4px 6px;
+    border-radius: 9px;
+    background: transparent;
+    text-overflow: ellipsis;
+  }
+
+  .squad-pick option {
+    background: var(--card);
+    color: var(--fg);
+  }
+
+  .squad-people {
+    display: flex;
+    flex: none;
+    align-items: center;
+    margin: -5px -8px -5px 0;
+    padding: 4px 8px;
+    border-radius: 12px;
+    font-weight: 500;
+  }
+
+  .squad-people:hover {
+    background: var(--up);
+  }
+
+  .squad-people .avatar + .avatar {
+    margin-left: -7px;
+  }
+
+  .squad-people > span:last-child {
+    margin-left: 8px;
+  }
+
+  .squad-total {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 8px;
+  }
+
+  .squad-total p {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    line-height: 1.2;
+  }
+
+  .squad-total .num {
+    margin-left: -2px;
+    font-size: 44px;
+    line-height: 1;
+  }
+
+  .squad-total .num small {
+    font-size: 0.55em;
+  }
+
+  .pool {
+    display: flex;
+    flex: 1;
+    gap: 3px;
+    min-height: 40px;
+    margin-top: 8px;
+    padding: 3px;
+    border-radius: 12px;
+    background: var(--up);
+  }
+
+  .pool > span {
+    display: flex;
+    align-items: flex-end;
+    min-width: 4px;
+    padding: 5px 9px;
+    overflow: hidden;
+    border-radius: 9px;
+    background: linear-gradient(90deg, var(--a) var(--left), color-mix(in oklch, var(--a) 62%, transparent) var(--left));
+    color: var(--ink);
+    font-size: 12px;
+    white-space: nowrap;
+    transition: width 0.5s var(--ease);
+  }
+
+  .pool > span.away {
+    opacity: 0.55;
+  }
+
+  .pool b {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+  }
+
+  .pool em {
+    align-self: center;
+    padding: 0 10px;
+    color: var(--mu);
+    font-style: normal;
+  }
+
+  .squad-give {
+    margin-top: 9px;
+  }
+
+  .squad-say {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 27px;
+    font-weight: 500;
+  }
+
+  .squad-say .link {
+    margin: 0;
+    color: var(--fg);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .chips {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .chips .btn {
+    flex: 1;
+    height: 36px;
+    padding: 0;
+    font-weight: 600;
+  }
+
+  .chips-none {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 6px;
+  }
+
+  .squad-pitch {
+    max-width: 34ch;
+    margin-top: 10px;
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.018em;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+
+  .squad-start {
+    display: grid;
+    gap: 8px;
+    margin-top: auto;
+  }
+
+  .start-squad {
+    display: flex;
+    gap: 8px;
+  }
+
+  .start-squad .field {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .start-squad .btn {
+    height: 40px;
+  }
+
+  /* Squad sheet */
+
+  .squad-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .squad-invite {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .squad-invite p {
+    flex: 1;
+  }
+
+  .squad-invite .btn {
+    height: 36px;
+  }
+
+  .rows > .squad-member {
+    align-items: flex-start;
+    padding: 9px 0;
+  }
+
+  .squad-shares {
+    flex: 1;
+    min-width: 0;
+    padding-top: 2px;
+  }
+
+  .squad-share {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 32px;
+  }
+
+  .squad-share .btn {
+    height: 28px;
+    padding: 0 10px;
+  }
+
+  .give-form {
+    display: grid;
+    gap: 9px;
+  }
+
+  .give-form > .btn {
+    height: 40px;
+  }
+
+  .slide {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .slide input {
+    flex: 1;
+    height: 32px;
+    accent-color: var(--you-2);
+    cursor: ew-resize;
+  }
+
+  .slide output {
+    width: 76px;
+    font-size: 28px;
+    text-align: right;
+  }
+}

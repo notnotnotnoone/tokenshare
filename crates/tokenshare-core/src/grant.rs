@@ -2,6 +2,8 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::provider_quota::QuotaWindow;
+
 /// A local ACP-compatible CLI provider registered on a lender's machine.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -22,11 +24,43 @@ pub enum ProviderKind {
     CustomAcp,
 }
 
+/// Which of a plan's own limits a share is measured against.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanWindow {
+    Session,
+    Weekly,
+}
+
+impl PlanWindow {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Session => "5-hour",
+            Self::Weekly => "weekly",
+        }
+    }
+
+    pub fn length(self) -> Duration {
+        match self {
+            Self::Session => Duration::hours(5),
+            Self::Weekly => Duration::days(7),
+        }
+    }
+}
+
+/// A slice of the lender's plan, like 30% of every 5-hour limit.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanShare {
+    pub window: PlanWindow,
+    pub percent: f64,
+}
+
 /// Composable grant policy supporting all 3 enforcement modes:
 /// 1. Per-friend budget (USD and/or tokens)
 /// 2. Lender personal safety floor (% remaining on lender's own plan)
 /// 3. Combined (both enforced; whichever trips first blocks new turns)
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GrantPolicy {
     pub mode: PolicyMode,
@@ -38,11 +72,18 @@ pub struct GrantPolicy {
     pub lender_min_remaining_pct: Option<f64>,
     /// Optional rolling/reset window length in seconds (e.g. 18000 for 5h, 86400 for 24h).
     pub window_secs: Option<u64>,
+    /// Optional slice of the lender's own plan. Refills when that plan limit resets.
+    #[serde(default)]
+    pub plan_share: Option<PlanShare>,
+    /// When the whole code stops working.
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum PolicyMode {
+    #[default]
     PerFriendBudget,
     LenderSafetyFloor,
     Combined,
@@ -55,6 +96,11 @@ pub struct GrantUsage {
     pub used_tokens: u64,
     pub turns: u64,
     pub window_started_at: DateTime<Utc>,
+    /// Points of the lender's plan window used so far, for a plan share. Measured, not estimated.
+    #[serde(default)]
+    pub plan_used_pct: f64,
+    #[serde(default)]
+    pub plan_resets_at: Option<DateTime<Utc>>,
 }
 
 impl Default for GrantUsage {
@@ -64,6 +110,8 @@ impl Default for GrantUsage {
             used_tokens: 0,
             turns: 0,
             window_started_at: Utc::now(),
+            plan_used_pct: 0.0,
+            plan_resets_at: None,
         }
     }
 }
@@ -85,6 +133,12 @@ pub struct Grant {
     pub usage: GrantUsage,
     pub revoked: bool,
     pub created_at: DateTime<Utc>,
+    /// Grants made together share one code, one per tool.
+    #[serde(default)]
+    pub code_id: Option<String>,
+    /// Set when this grant feeds a squad's pool.
+    #[serde(default)]
+    pub squad_id: Option<String>,
 }
 
 impl Grant {
@@ -119,7 +173,37 @@ impl Grant {
             usage: GrantUsage::default(),
             revoked: false,
             created_at: Utc::now(),
+            code_id: None,
+            squad_id: None,
         }
+    }
+
+    pub fn expired(&self, now: DateTime<Utc>) -> bool {
+        self.policy.expires_at.is_some_and(|at| at <= now)
+    }
+
+    pub fn is_live(&self, now: DateTime<Utc>) -> bool {
+        !self.revoked && !self.expired(now)
+    }
+
+    /// Whether two grants came from the same code.
+    pub fn same_code(&self, other: &Grant) -> bool {
+        self.id == other.id || (self.code_id.is_some() && self.code_id == other.code_id)
+    }
+
+    /// This grant with everything spent through its code, so caps cover all of the code's tools.
+    pub fn with_code_usage(&self, all: &[Grant], now: DateTime<Utc>) -> Grant {
+        let mut whole = self.clone();
+        whole.maybe_reset_window(now);
+        for other in all {
+            let over = other.resets_at().is_some_and(|at| at <= now);
+            if other.id == self.id || !self.same_code(other) || over {
+                continue;
+            }
+            whole.usage.used_cost_usd += other.usage.used_cost_usd;
+            whole.usage.used_tokens = whole.usage.used_tokens.saturating_add(other.usage.used_tokens);
+        }
+        whole
     }
 
     /// Resets the grant's window usage if `window_secs` has elapsed.
@@ -168,6 +252,12 @@ pub enum GrantDecision {
 pub enum DenyReason {
     LendingPaused,
     GrantRevoked,
+    Expired,
+    PlanShareUsed { share: PlanShare },
+    /// The lender's own plan has nothing left in that window.
+    PlanUsedUp { window: PlanWindow },
+    /// The share can't be measured, so nothing is handed out.
+    PlanUnreadable,
     CostBudgetExceeded { used_usd: f64, limit_usd: f64 },
     TokenBudgetExceeded { used_tokens: u64, limit_tokens: u64 },
     LenderSafetyFloorReached { remaining_pct: f64, floor_pct: f64 },
@@ -175,10 +265,12 @@ pub enum DenyReason {
 
 /// Evaluates whether a new turn is permitted under the grant's policy.
 /// `lender_remaining_pct` is the lender's own remaining quota (0..=100), if known.
+/// `plan_window` is the last reading of the plan limit that a plan share is a slice of.
 pub fn evaluate_grant(
     grant: &Grant,
     lending_enabled: bool,
     lender_remaining_pct: Option<f64>,
+    plan_window: Option<&QuotaWindow>,
     now: DateTime<Utc>,
 ) -> GrantDecision {
     if !lending_enabled {
@@ -194,6 +286,35 @@ pub fn evaluate_grant(
         };
     }
 
+    let denied = |reason| GrantDecision::Denied {
+        reason,
+        effective_used_percent: 100.0,
+    };
+    if grant.expired(now) {
+        return denied(DenyReason::Expired);
+    }
+
+    let mut max_used_pct: f64 = 0.0;
+    if let Some(share) = grant.policy.plan_share {
+        let Some(window) = plan_window else {
+            return denied(DenyReason::PlanUnreadable);
+        };
+        let used = match grant.usage.plan_resets_at {
+            Some(at) if at <= now => 0.0,
+            _ => grant.usage.plan_used_pct,
+        };
+        let share_left = share.percent - used;
+        let window_left = 100.0 - window.used_now(now);
+        if share_left <= 1e-9 {
+            return denied(DenyReason::PlanShareUsed { share });
+        }
+        if window_left <= 0.0 {
+            return denied(DenyReason::PlanUsedUp { window: share.window });
+        }
+        // A share can't be worth more than what the lender really has.
+        max_used_pct = 100.0 - share_left.min(window_left) / share.percent * 100.0;
+    }
+
     // Account for expired window without mutating the grant.
     let (used_cost, used_tokens) = match grant.policy.window_secs {
         Some(secs)
@@ -204,8 +325,6 @@ pub fn evaluate_grant(
         }
         _ => (grant.usage.used_cost_usd, grant.usage.used_tokens),
     };
-
-    let mut max_used_pct: f64 = 0.0;
 
     let check_budget = matches!(
         grant.policy.mode,
@@ -326,11 +445,12 @@ mod tests {
             max_tokens: None,
             lender_min_remaining_pct: None,
             window_secs: Some(3600),
+            ..Default::default()
         });
         let now = Utc::now();
         grant.record_turn(4.0, 50_000, now);
         assert_eq!(
-            evaluate_grant(&grant, true, None, now),
+            evaluate_grant(&grant, true, None, None, now),
             GrantDecision::Allowed {
                 effective_used_percent: 40.0
             }
@@ -338,7 +458,7 @@ mod tests {
 
         grant.record_turn(6.0, 80_000, now);
         assert!(matches!(
-            evaluate_grant(&grant, true, None, now),
+            evaluate_grant(&grant, true, None, None, now),
             GrantDecision::Denied {
                 reason: DenyReason::CostBudgetExceeded { .. },
                 effective_used_percent: 100.0
@@ -354,19 +474,20 @@ mod tests {
             max_tokens: None,
             lender_min_remaining_pct: Some(30.0),
             window_secs: None,
+            ..Default::default()
         });
         let now = Utc::now();
 
         // 65% remaining -> 35% used out of 70% lendable span = 50% of lendable quota
         assert_eq!(
-            evaluate_grant(&grant, true, Some(65.0), now),
+            evaluate_grant(&grant, true, Some(65.0), None, now),
             GrantDecision::Allowed {
                 effective_used_percent: 50.0
             }
         );
 
         assert!(matches!(
-            evaluate_grant(&grant, true, Some(30.0), now),
+            evaluate_grant(&grant, true, Some(30.0), None, now),
             GrantDecision::Denied {
                 reason: DenyReason::LenderSafetyFloorReached { .. },
                 ..
@@ -382,13 +503,14 @@ mod tests {
             max_tokens: Some(1_000_000),
             lender_min_remaining_pct: Some(20.0),
             window_secs: Some(3600),
+            ..Default::default()
         });
         let start = Utc::now();
         grant.usage.window_started_at = start;
         grant.record_turn(10.0, 200_000, start);
 
         assert!(matches!(
-            evaluate_grant(&grant, true, Some(80.0), start),
+            evaluate_grant(&grant, true, Some(80.0), None, start),
             GrantDecision::Denied {
                 reason: DenyReason::CostBudgetExceeded { .. },
                 ..
@@ -398,7 +520,7 @@ mod tests {
         // After window expires, budget resets and turn is allowed again.
         let later = start + Duration::seconds(3601);
         assert!(matches!(
-            evaluate_grant(&grant, true, Some(80.0), later),
+            evaluate_grant(&grant, true, Some(80.0), None, later),
             GrantDecision::Allowed { .. }
         ));
     }
@@ -411,10 +533,11 @@ mod tests {
             max_tokens: None,
             lender_min_remaining_pct: None,
             window_secs: None,
+            ..Default::default()
         });
         let now = Utc::now();
         assert!(matches!(
-            evaluate_grant(&grant, false, None, now),
+            evaluate_grant(&grant, false, None, None, now),
             GrantDecision::Denied {
                 reason: DenyReason::LendingPaused,
                 ..
@@ -422,11 +545,83 @@ mod tests {
         ));
         grant.revoked = true;
         assert!(matches!(
-            evaluate_grant(&grant, true, None, now),
+            evaluate_grant(&grant, true, None, None, now),
             GrantDecision::Denied {
                 reason: DenyReason::GrantRevoked,
                 ..
             }
         ));
+    }
+
+    fn window(used: f64, resets_at: Option<DateTime<Utc>>) -> QuotaWindow {
+        QuotaWindow { id: "five_hour".into(), label: "Session".into(), used_percent: used, resets_at }
+    }
+
+    fn used(decision: GrantDecision) -> f64 {
+        match decision {
+            GrantDecision::Allowed { effective_used_percent } => effective_used_percent,
+            GrantDecision::Denied { reason, .. } => panic!("denied: {reason:?}"),
+        }
+    }
+
+    fn why(decision: GrantDecision) -> DenyReason {
+        match decision {
+            GrantDecision::Denied { reason, .. } => reason,
+            allowed => panic!("{allowed:?}"),
+        }
+    }
+
+    #[test]
+    fn a_plan_share_stops_when_used_and_refills_with_the_plan() {
+        let now = Utc::now();
+        let resets = now + Duration::hours(2);
+        let mut grant = sample_grant(GrantPolicy {
+            plan_share: Some(PlanShare { window: PlanWindow::Session, percent: 30.0 }),
+            ..Default::default()
+        });
+        grant.usage.plan_resets_at = Some(resets);
+        let judge = |g: &Grant, plan: f64, at| evaluate_grant(g, true, None, Some(&window(plan, Some(resets))), at);
+
+        grant.usage.plan_used_pct = 15.0;
+        assert!((used(judge(&grant, 40.0, now)) - 50.0).abs() < 1e-9);
+        // Only 3 points are left on the whole plan, a tenth of the share.
+        assert!((used(judge(&grant, 97.0, now)) - 90.0).abs() < 1e-9);
+        assert!(matches!(why(judge(&grant, 100.0, now)), DenyReason::PlanUsedUp { .. }));
+        grant.usage.plan_used_pct = 30.0;
+        assert!(matches!(why(judge(&grant, 40.0, now)), DenyReason::PlanShareUsed { .. }));
+        assert_eq!(used(judge(&grant, 40.0, resets)), 0.0);
+        // Without a reading there is no way to hold a friend to a share.
+        assert_eq!(why(evaluate_grant(&grant, true, None, None, now)), DenyReason::PlanUnreadable);
+    }
+
+    #[test]
+    fn a_code_ends_when_it_expires() {
+        let now = Utc::now();
+        for mode in [PolicyMode::PerFriendBudget, PolicyMode::LenderSafetyFloor] {
+            let expires_at = Some(now + Duration::hours(2));
+            let grant = sample_grant(GrantPolicy { mode, expires_at, ..Default::default() });
+            assert!(matches!(evaluate_grant(&grant, true, None, None, now), GrantDecision::Allowed { .. }));
+            let later = now + Duration::hours(2);
+            assert_eq!(why(evaluate_grant(&grant, true, None, None, later)), DenyReason::Expired);
+        }
+    }
+
+    #[test]
+    fn a_cap_covers_every_tool_on_a_code() {
+        let now = Utc::now();
+        let mut claude = sample_grant(GrantPolicy { max_cost_usd: Some(10.0), ..Default::default() });
+        claude.code_id = Some("code".into());
+        let mut opencode = Grant { id: "other".into(), ..claude.clone() };
+        let stranger = sample_grant(claude.policy.clone());
+        claude.record_turn(4.0, 10, now);
+        opencode.record_turn(6.0, 20, now);
+        let all = [claude.clone(), opencode, stranger.clone()];
+        let whole = claude.with_code_usage(&all, now);
+        assert_eq!((whole.usage.used_cost_usd, whole.usage.used_tokens), (10.0, 30));
+        assert!(matches!(
+            why(evaluate_grant(&whole, true, None, None, now)),
+            DenyReason::CostBudgetExceeded { .. }
+        ));
+        assert_eq!(stranger.with_code_usage(&all, now).usage.used_cost_usd, 0.0);
     }
 }
