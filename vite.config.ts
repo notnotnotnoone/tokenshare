@@ -15,7 +15,7 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     watch: {
-      ignored: ["**/src-tauri/**", "**/crates/**", "**/target/**", "**/dist-app/**", "**/release/**"],
+      ignored: ["**/target/**", "**/dist-app/**", "**/release/**"],
     },
   },
 });
