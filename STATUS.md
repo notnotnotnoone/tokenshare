@@ -29,13 +29,21 @@ real `~/.tokenshare` / `~/.t3`. One heavy build at a time (16 GB laptop).
 
 ## Progress
 
-- [x] Preserve work, merge swarm UI fixes, shared types, storage, logging, network layer.
-- [ ] Wave 1 (running): grants, codes, squads, ledger/quotas, plan readings, Git sync, T3 settings,
-      ACP, tool discovery, Electron shell, UI audit check.
-- [ ] Wave 2: peer node, lender, borrower codes and squads, local daemon, connector (shim).
-- [ ] Wave 3: doctor, CLI, commands (`backend/backend.ts` is a stub), two-copy end-to-end test.
-- [ ] Wave 4: security review and fixes, delete `crates/` `src-tauri/` `Cargo.*` and the Rust sim
-      harness, docs, CI, final report.
+Committed and tested: shared types, storage, logging, redaction, network layer, merged UI,
+grants, usage ledger, quota payloads, T3 Code settings, fake AI tool (`test/fixtures`).
+
+Agents started 2026-12-24 ~23:00, writing into this checkout (uncommitted files are theirs; run the
+tests, then commit what passes):
+
+- Ports: codes (`domain/ticket`), squad membership, plan readings (`quota/`), Git sync (`git/`),
+  ACP (`acp/`), tool discovery (`tools/`), Electron shell + packaging, UI audit check.
+- Lender (`lender/`), peer control (`peer/`), daemon + connector (`daemon/`, `shim/`),
+  codes and squad actions (`app/`), backend wiring (`backend.ts`, `commands/`), doctor + CLI.
+- Two-copy end-to-end tests (`test/e2e`), security red team (`test/security`), v0.3.0 parity
+  inventory (`docs/port-parity.md`), hardening review, docs + CI.
+
+Then: fix what the reviews and e2e find, delete `crates/` `src-tauri/` `Cargo.*` and the Rust sim
+harness, run the built app twice, final report (verified / not verified / test with a friend).
 
 ## Commands
 
