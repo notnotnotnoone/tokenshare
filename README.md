@@ -150,9 +150,9 @@ npm run quickstart          # picks quickstart.ps1 on Windows, quickstart.sh els
 
 ## Status
 
-TokenShare is **0.1.1** and early. What has been checked and what hasn't:
+TokenShare is **0.2.0** and early. What has been checked and what hasn't:
 
-- **Tested on Windows 11, x64.** The installer is built and tested there, including setup, tray and startup, creating and revoking a code, and reading live quota from T3 Code.
+- **Built and tested on Windows 11, x64.** Percentage shares, multi-tool codes and squads are new in 0.2.0 and covered by automated tests, but not yet used by hand between real people.
 - **macOS has not been tried by hand on a Mac.** A GitHub Actions job runs the tests and builds the `.dmg` for Apple Silicon and Intel.
 - **Linux builds from source but is untested by us.**
 - **Sharing is covered by automated two-computer tests**, including a lender restart while a code is already in use. It has not yet been tried by hand between two separate computers, and redeeming a code into T3 Code on another person's machine has not been tested end to end.
