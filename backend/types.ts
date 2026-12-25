@@ -81,7 +81,7 @@ export const grantTicket = z.object({
   lenderName: text(200),
   lenderNodeId: z.string().min(1).max(128),
   lenderRelayUrl: orNull(text(512)),
-  lenderDirectAddrs: z.array(text(64)).max(MAX_ADDRS).default([]),
+  lenderDirectAddrs: z.array(text(64)).max(MAX_ADDRS).default(() => []),
   secret: plainId,
   policy: grantPolicy,
 });
@@ -154,7 +154,7 @@ export const sharedSlice = z.object({
   usedPercent: percent,
   ownerUsedPercent: percent.default(0),
   stopped: orNull(shareStop),
-  users: z.array(poolUser).max(16).default([]),
+  users: z.array(poolUser).max(16).default(() => []),
   resetsAt: orNull(isoTime),
 });
 
@@ -162,8 +162,8 @@ export const sharedSlice = z.object({
 export const memberRecord = z.object({
   name: text(80),
   relayUrl: orNull(text(512)),
-  directAddrs: z.array(text(64)).max(MAX_ADDRS).default([]),
-  shares: z.array(sharedSlice).max(32).default([]),
+  directAddrs: z.array(text(64)).max(MAX_ADDRS).default(() => []),
+  shares: z.array(sharedSlice).max(32).default(() => []),
   left: z.boolean().default(false),
   updatedAt: isoTime,
   /** Hex ed25519 signature by the member's own key. Empty for a record nobody signed yet. */
@@ -177,9 +177,9 @@ export const squad = z.object({
   /** By peer id. People who left stay, so nobody's old copy brings them back. */
   members: z.record(z.string(), memberRecord),
   /** Pools already added to T3 Code, by tool name. */
-  t3Tools: z.array(z.string()).default([]),
+  t3Tools: z.array(z.string()).default(() => []),
   /** The share last used from each pool, so its threads can be opened again. */
-  lastUsed: z.record(z.string(), z.string()).default({}),
+  lastUsed: z.record(z.string(), z.string()).default(() => ({})),
 });
 
 export const squadInvite = z.object({
@@ -191,7 +191,7 @@ export const squadInvite = z.object({
   inviterId: plainId,
   inviterName: text(80),
   relayUrl: orNull(text(512)),
-  directAddrs: z.array(text(64)).max(MAX_ADDRS).default([]),
+  directAddrs: z.array(text(64)).max(MAX_ADDRS).default(() => []),
 });
 
 export const toolStatus = z.enum(["ready", "missing", "signedOut", "failed"]);
@@ -218,16 +218,16 @@ export const persistedState = z.object({
   daemonPort: z.number().int().min(1).max(65535).default(4242),
   /** Typed in by the lender, for tools whose limits can't be read. */
   lenderRemainingPct: orNull(percent),
-  localProviders: z.array(localProvider).default([]),
-  issuedGrants: z.array(grant).default([]),
-  borrowedGrants: z.array(borrowedGrant).default([]),
-  ledger: scoreboardLedger.default({ records: {} }),
+  localProviders: z.array(localProvider).default(() => []),
+  issuedGrants: z.array(grant).default(() => []),
+  borrowedGrants: z.array(borrowedGrant).default(() => []),
+  ledger: scoreboardLedger.default(() => ({ records: {} })),
   /** How each local provider did the last time it was tested, by provider id. */
-  toolChecks: z.record(z.string(), toolCheck).default({}),
+  toolChecks: z.record(z.string(), toolCheck).default(() => ({})),
   /** Threads friends have opened, by the tool's own session id. */
-  sharedThreads: z.record(z.string(), sharedThread).default({}),
+  sharedThreads: z.record(z.string(), sharedThread).default(() => ({})),
   keepRunning: z.boolean().default(false),
-  squads: z.array(squad).default([]),
+  squads: z.array(squad).default(() => []),
 });
 
 export type ProviderKind = z.infer<typeof providerKind>;
