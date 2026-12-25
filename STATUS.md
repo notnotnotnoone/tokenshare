@@ -49,16 +49,19 @@ v0.3.0 has no auto-updater, so a release installs nothing on anyone's computer b
 
 ## Progress
 
-Committed and tested: shared types, storage, logging, redaction, network layer, UI (audit fixes),
-grants, share codes, squad membership, usage ledger, quota payloads, T3 Code settings, fake AI tool.
+Committed and tested: every backend module, the Electron shell, UI, CI workflow and docs, two-copy
+end-to-end tests (friend codes, limits, sync, restart, squad pool).
 
-Being written by DeepSeek agents: plan readings (`quota/`), Git sync (`git/`), ACP (`acp/`), tool
-discovery (`tools/`), Electron shell and packaging, lender, peer networking, daemon and connector,
-codes and squad actions (`app/`), backend wiring (`backend.ts`, `commands/`), doctor and CLI,
-two-copy end-to-end tests (`test/e2e`).
+Being finished by a DeepSeek agent: backend wiring (`backend.ts`, `commands/`, `backend.test.ts`).
 
-Not started: security review, v0.3.0 parity check, docs and CI for Electron, deleting `crates/`
-`src-tauri/` `Cargo.*` and the Rust sim harness, running the built app twice, final report.
+Checked by hand on 2026-12-25: the built app twice side by side (share, redeem, T3 setup, squad
+join, reopen, revoke, no window errors); a copy of the real v0.3.0 `state.json` loads with nothing
+lost and the real T3 `settings.json` (a copy) keeps the user's own providers.
+
+Not done: Opus 5.6 high review and fixes, deleting `crates/` `src-tauri/` `Cargo.*`, `scripts/installer.mjs`,
+`quickstart.*`, `docs/PLAN.md`, `docs/port-brief.md` and `docs/audit/sim-harness`, push, CI, release.
+
+Run tests from a `C:\` (capital) working directory: Vitest fails to start from `c:\`.
 
 ## Commands
 
