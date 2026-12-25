@@ -32,6 +32,8 @@ for (const entry of entries) {
     format: "cjs",
     target: "node22",
     external: ["@number0/iroh", "electron"],
+    // jsonc-parser's UMD build hides its own requires from the bundler.
+    mainFields: ["module", "main"],
     logLevel: "warning",
   });
   built++;

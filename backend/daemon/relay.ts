@@ -1,0 +1,226 @@
+// One connector session: joins the WebSocket from the connector to a channel to a friend's computer.
+import { WebSocket, type RawData } from "ws";
+import { silentLog } from "../log";
+import type { Channel } from "../net/channel";
+import type { BorrowedQuota, GrantTicket } from "../types";
+import { errorText, randomHex, serial, withTimeout } from "../util";
+import {
+  ALPN_ACP, borrowerFrame, lenderFrame, MAX_ACP_LINE, type AcpHello, type BorrowerFrame, type LenderFrame,
+} from "../wire";
+import type { DaemonContext, SquadPick } from "./server";
+
+const CONNECT_MS = 15_000;
+const ANSWER_MS = 30_000;
+/** T3 Code gives up on opening a thread after 90 seconds. */
+const OPEN_MS = 45_000;
+const AFTER_MS = 30_000;
+const MAX_PICKS = 3;
+const MAX_QUEUED = 2 * MAX_ACP_LINE;
+
+const REMOVED = "This plan was removed from TokenShare. Ask your friend for a new code.";
+const CLOSED = "The connection to your friend's computer closed.";
+const UNEXPECTED = "Your friend's TokenShare gave an unexpected answer. Update both apps.";
+const TOO_LARGE = "Your friend's computer sent a message that was too large.";
+
+class Unexpected extends Error {}
+
+type Adopted = { channel: Channel; ticket: GrantTicket; first: LenderFrame | null } | { refusal: LenderFrame };
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+async function next(channel: Channel): Promise<LenderFrame | null> {
+  const message = await channel.receive(MAX_ACP_LINE);
+  if (message === null) return null;
+  const frame = lenderFrame.safeParse(message);
+  if (!frame.success) throw new Unexpected("not a frame");
+  return frame.data;
+}
+
+/** Resolves once the session is over. */
+export async function relay(ws: WebSocket, id: string, context: DaemonContext): Promise<void> {
+  const log = context.log ?? silentLog;
+  const sessionId = `sess-${randomHex(6)}`;
+  let channel: Channel | null = null;
+  let release: (() => void) | null = null;
+  let gone = false;
+  let queued = 0;
+
+  let open!: (to: Channel | null) => void;
+  const opened = new Promise<Channel | null>((resolve) => (open = resolve));
+  let leave!: () => void;
+  const left = new Promise<void>((resolve) => (leave = resolve));
+  const unlessLeft = <T>(work: Promise<T>) =>
+    Promise.race([work, left.then(() => Promise.reject(new Error("The connector left")))]);
+
+  const tell = (frame: LenderFrame) =>
+    new Promise<void>((done) => {
+      if (ws.readyState !== WebSocket.OPEN) return done();
+      ws.send(JSON.stringify(frame), () => done());
+    });
+  const fail = (message: string) => {
+    void tell({ type: "error", message });
+    ws.close(1000);
+  };
+
+  const outgoing = serial();
+  const pass = (frame: BorrowerFrame, size: number) =>
+    outgoing(async () => {
+      await (await opened)?.send(frame);
+      queued -= size;
+    }).catch((error) => {
+      log.warn("Couldn't pass a message to a friend's computer", error);
+      fail(CLOSED);
+    });
+
+  ws.on("message", (data: RawData, binary: boolean) => {
+    const frame = binary ? null : borrowerFrame.safeParse(parseJson(String(data)));
+    if (!frame?.success) return fail("TokenShare didn't understand its connector. Restart T3 Code.");
+    const size = (data as Buffer).length;
+    if ((queued += size) > MAX_QUEUED) return fail("Your friend's computer isn't keeping up. Try again.");
+    void pass(frame.data, size);
+  });
+  ws.on("error", (error) => log.warn("The connector's connection failed", error));
+  ws.once("close", () => {
+    gone = true;
+    leave();
+    open(null);
+    void channel?.close().catch(() => {});
+  });
+
+  const observe = (frame: LenderFrame, ticket: GrantTicket) => {
+    // The shared ref is named after this id, so it isn't the other computer's to choose.
+    if (frame.type === "ready") frame.sessionId = sessionId;
+    if (frame.type === "ready" || frame.type === "quotaUpdate" || frame.type === "denied") {
+      noteQuota(ticket, frame.quota);
+    }
+  };
+
+  const noteQuota = (ticket: GrantTicket, said: BorrowedQuota) => {
+    // Which tool this is about comes from the code, not from what their computer says now.
+    const { grantId, providerInstanceId, displayName } = ticket;
+    const quota = { ...said, grantId, providerInstanceId, displayName };
+    const borrowed = context.store.state.borrowedGrants.find((b) => b.ticket.grantId === id);
+    if (!borrowed) {
+      try {
+        context.shareUsage({ poolId: id, peerId: ticket.lenderNodeId, grantId }, quota);
+      } catch (error) {
+        log.warn("Couldn't note a squad share's usage", error);
+      }
+      return;
+    }
+    const ended = quota.revoked !== borrowed.quota.revoked;
+    borrowed.quota = quota;
+    if (ended) void context.store.save().catch((error) => log.warn("Couldn't save that a code ended", error));
+  };
+
+  const reach = async (ticket: GrantTicket, ms: number) => {
+    const to = { id: ticket.lenderNodeId, relayUrl: ticket.lenderRelayUrl, directAddrs: ticket.lenderDirectAddrs };
+    const connecting = context.network.connect(to, ALPN_ACP, ms);
+    try {
+      return await unlessLeft(connecting);
+    } catch (error) {
+      // One that gets through after we gave up must not stay open.
+      void connecting.then((late) => late.close()).catch(() => {});
+      throw error;
+    }
+  };
+
+  /** Finds whose share this is and gets their first answer. A squad pool tries the next on failure. */
+  async function adopt(): Promise<Adopted> {
+    const direct = context.store.state.borrowedGrants.find((b) => b.ticket.grantId === id)?.ticket;
+    const skip = new Set<string>();
+    const until = Date.now() + OPEN_MS;
+    let refusal: LenderFrame = { type: "error", message: REMOVED };
+    while (!gone && skip.size < MAX_PICKS && Date.now() < until) {
+      let ticket: GrantTicket;
+      let squad: AcpHello["squad"] = null;
+      if (direct) ticket = direct;
+      else {
+        let picked: SquadPick | { error: string } | null;
+        try {
+          picked = await context.pickShare(id, skip);
+        } catch (error) {
+          refusal = { type: "error", message: errorText(error) || REMOVED };
+          break;
+        }
+        if (!picked || "error" in picked) {
+          // What went wrong with the share just tried says more than "nobody is left".
+          if (!skip.size && picked) refusal = { type: "error", message: picked.error };
+          break;
+        }
+        if (skip.has(picked.ticket.grantId)) break;
+        ({ ticket, squad } = picked);
+      }
+      let to: Channel | null = null;
+      try {
+        to = await reach(ticket, Math.max(1, Math.min(CONNECT_MS, until - Date.now())));
+        const borrowerName = context.store.state.displayName;
+        const hello: AcpHello = { grantId: ticket.grantId, secret: ticket.secret, sessionId, borrowerName, squad };
+        await to.send(hello);
+        const first = await unlessLeft(withTimeout(next(to), ANSWER_MS, "No answer"));
+        if (first) observe(first, ticket);
+        if (direct || (first && first.type !== "denied" && first.type !== "error")) {
+          return { channel: to, ticket, first };
+        }
+        void to.close();
+        refusal = first ?? { type: "error", message: CLOSED };
+      } catch (error) {
+        void to?.close();
+        log.warn(`Couldn't reach ${ticket.lenderName}`, error);
+        const name = ticket.lenderName;
+        const message =
+          error instanceof Unexpected
+            ? UNEXPECTED
+            : `Can't reach ${name}'s computer. ${name} needs to have it on, with TokenShare running.`;
+        refusal = { type: "error", message };
+      }
+      if (direct) break;
+      skip.add(ticket.grantId);
+    }
+    return { refusal };
+  }
+
+  let ticket: GrantTicket | null = null;
+  try {
+    const adopted = await adopt();
+    if ("refusal" in adopted) {
+      await tell(adopted.refusal);
+      return;
+    }
+    ({ channel, ticket } = adopted);
+    if (gone) return;
+    open(channel);
+    let frame = adopted.first;
+    let observed = true;
+    while (frame) {
+      if (!observed) observe(frame, ticket);
+      if (frame.type === "ready") release ??= context.store.useShare(ticket.grantId);
+      await tell(frame);
+      frame = await next(channel);
+      observed = false;
+    }
+  } catch (error) {
+    if (!gone) {
+      log.warn("A session with a friend failed", error);
+      const long = error instanceof Error && /too long/.test(error.message);
+      fail(long ? TOO_LARGE : error instanceof Unexpected || error instanceof SyntaxError ? UNEXPECTED : CLOSED);
+    }
+  } finally {
+    open(null);
+    release?.();
+    ws.close(1000);
+    if (channel) await withTimeout(Promise.resolve().then(() => channel?.close()), 2000, "Closing took too long").catch(() => {});
+    if (ticket) {
+      const ending = ticket;
+      void withTimeout(Promise.resolve().then(() => context.afterSession(ending)), AFTER_MS, "It took too long").catch(
+        (error) => log.warn("Couldn't swap usage records after a session", error),
+      );
+    }
+  }
+}
