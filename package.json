@@ -1,32 +1,49 @@
 {
   "name": "tokenshare",
+  "productName": "TokenShare",
+  "version": "0.4.0",
   "private": true,
-  "version": "0.3.0",
   "license": "MIT",
+  "description": "Share your AI coding plans with friends, peer to peer.",
   "type": "module",
+  "main": "dist-app/main.cjs",
   "scripts": {
-    "quickstart": "node -e \"const cp=require('child_process'); const cmd=process.platform==='win32'?'powershell -ExecutionPolicy Bypass -File ./quickstart.ps1':'bash ./quickstart.sh'; cp.execSync(cmd,{stdio:'inherit'})\"",
     "dev": "vite",
-    "build": "tsc && vite build",
-    "preview": "vite preview",
-    "tauri": "tauri",
-    "installer": "node scripts/installer.mjs"
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:e2e": "node scripts/build.mjs && vitest run -c vitest.e2e.config.ts",
+    "build:ui": "vite build",
+    "build:app": "node scripts/build.mjs",
+    "build": "npm run typecheck && npm run build:ui && npm run build:app",
+    "start": "npm run build:ui && npm run build:app && electron .",
+    "dist": "npm run build && electron-builder"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.1",
-    "@tauri-apps/api": "^2.2.0",
-    "lucide-react": "^0.469.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "@number0/iroh": "2.0.0",
+    "cross-spawn": "^7.0.6",
+    "jsonc-parser": "^3.3.1",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.0.0",
-    "@tauri-apps/cli": "^2.2.0",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/cross-spawn": "^6.0.6",
+    "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^4.3.4",
-    "tailwindcss": "^4.0.0",
-    "typescript": "^5.7.3",
-    "vite": "^6.0.7"
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "lucide-react": "^0.469.0",
+    "playwright-core": "^1.66.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   }
 }

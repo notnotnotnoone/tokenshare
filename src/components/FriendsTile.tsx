@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from "react";
+import { ChevronRight } from "lucide-react";
 import { api, explain } from "../lib/api";
-import { expiryText, headline, plural, resetText, type Friend } from "../lib/model";
+import { compactTokens, expiryText, headline, plural, resetText, type Friend } from "../lib/model";
 import { Avatar, CopyButton, Line, Problem, Sheet, Units } from "./ui";
 
 const VISIBLE = 4;
@@ -33,7 +34,7 @@ export function FriendsTile({
     .sort((a, b) => Number(!!a.session) - Number(!!b.session) || a.createdAt - b.createdAt)
     .slice(-(VISIBLE - 1));
   const stack = picked ? [...behind, picked] : [];
-  const step = Math.min(44, 104 / Math.max(1, stack.length - 1));
+  const step = Math.min(40, Math.floor(104 / Math.max(1, stack.length - 1)));
 
   return (
     <section
@@ -56,6 +57,7 @@ export function FriendsTile({
       {picked ? (
         <>
           <div className="stack">
+            <div className="panel-backing" style={picked.color} aria-hidden="true" />
             {/* Rendered in a fixed order so a card keeps its element, and its motion, when it changes place. */}
             {active
               .filter((f) => stack.includes(f))
@@ -127,10 +129,10 @@ export function RevokeConfirm({ friend, onKeep, onRevoke }: { friend: Friend; on
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <p className="truncate" style={{ fontWeight: 600 }}>
+      <p className="truncate" style={{ fontWeight: 600 }} title={`Revoke ${friend.name}'s code?`}>
         Revoke {friend.name}'s code?
       </p>
-      <p>{friend.session ? "Their current turn can finish. " : ""}You can't undo this. They'd need a new code.</p>
+      <p className="text-[12.5px] leading-snug">{friend.session ? "Their current turn can finish. " : ""}You can't undo this. They'd need a new code.</p>
       <div className="panel-actions">
         <button type="button" className="btn" autoFocus onClick={onKeep}>
           Keep
@@ -204,6 +206,7 @@ export function FriendsSheet({
   const newest = [...friends].sort((a, b) => b.createdAt - a.createdAt);
   const active = newest.filter((f) => !f.revoked);
   const ended = newest.filter((f) => f.revoked);
+  const [showEnded, setShowEnded] = useState(() => ended.length <= 5);
 
   async function revoke(id: string) {
     try {
@@ -233,7 +236,11 @@ export function FriendsSheet({
                   {f.tool}. {f.status}. {plural(f.turns, "turn")}
                 </p>
                 <p className="muted text-[13px]">
-                  {f.share}. {f.expiresAt ? `Code ends ${expiryText(f.expiresAt, now).toLowerCase()}` : "No end date"}
+                  {f.share}
+                  {f.floor ? ` · Stops at ${f.floor}%` : ""}
+                  {f.maxTokens && f.limit.kind !== "tokens" ? ` · Max ${compactTokens(f.maxTokens)} tokens` : ""}
+                  {" · "}
+                  {f.expiresAt ? `Ends ${expiryText(f.expiresAt, now).toLowerCase()}` : "No end date"}
                 </p>
               </div>
               <p className="fig text-right">
@@ -251,24 +258,31 @@ export function FriendsSheet({
       </div>
       {ended.length > 0 && (
         <>
-          <h3>Ended</h3>
-          <div className="rows">
-            {ended.map((f) => (
-              <div key={f.id}>
-                <Avatar name={f.name} color={f.color} />
-                <div className="grow">
-                  <p style={{ fontWeight: 500 }}>{f.name}</p>
-                  <p className="muted text-[13px]">
-                    {f.tool}. {f.status}
-                  </p>
+          <button type="button" className="more mt-5!" aria-expanded={showEnded} onClick={() => setShowEnded(!showEnded)}>
+            <ChevronRight size={15} aria-hidden="true" />
+            Ended ({ended.length})
+          </button>
+          {showEnded && (
+            <div className="rows mt-1">
+              {ended.map((f) => (
+                <div key={f.id}>
+                  <Avatar name={f.name} color={f.color} />
+                  <div className="grow">
+                    <p style={{ fontWeight: 500 }}>{f.name}</p>
+                    <p className="muted text-[13px]">
+                      {f.tool}. {f.status}
+                    </p>
+                  </div>
+                  <p className="muted text-[13px]">Made {new Date(f.createdAt).toLocaleDateString()}</p>
                 </div>
-                <p className="muted text-[13px]">Made {new Date(f.createdAt).toLocaleDateString()}</p>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </>
       )}
-      <Problem>{problem}</Problem>
+      <Problem agentGoal="share" onError={setProblem}>
+        {problem}
+      </Problem>
       <div className="actions justify-end">
         <button type="button" className="btn solid max-w-40" data-first onClick={onClose}>
           Done

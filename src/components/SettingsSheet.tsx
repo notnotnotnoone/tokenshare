@@ -5,29 +5,65 @@ import { DOWNLOAD, type SetupTools } from "../lib/useSetup";
 import type { DashboardSnapshot, LocalProvider } from "../types";
 import { AgentPrompt, CopyButton, Problem, Sheet } from "./ui";
 
-/** Splits typed arguments on spaces, keeping "quoted parts" together. */
+/** Splits typed arguments on spaces, supporting double quotes, single quotes, and escaped quotes without mangling Windows paths. */
 export function splitArgs(text: string): string[] {
-  return [...text.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
+  const args: string[] = [];
+  let cur = "";
+  let quote: '"' | "'" | null = null;
+  let hasToken = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < text.length && (text[i + 1] === '"' || text[i + 1] === "\\")) {
+        cur += text[++i];
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      hasToken = true;
+    } else if (ch === "\\" && i + 1 < text.length && (text[i + 1] === '"' || text[i + 1] === "'" || /\s/.test(text[i + 1]))) {
+      cur += text[++i];
+      hasToken = true;
+    } else if (/\s/.test(ch)) {
+      if (hasToken) {
+        args.push(cur);
+        cur = "";
+        hasToken = false;
+      }
+    } else {
+      cur += ch;
+      hasToken = true;
+    }
+  }
+  if (hasToken) args.push(cur);
+  return args;
 }
 
-const joinArgs = (args: string[]) => args.map((a) => (/\s/.test(a) || !a ? `"${a}"` : a)).join(" ");
+const joinArgs = (args: string[]) => args.map((a) => (/\s|["']/.test(a) || !a ? `"${a.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : a)).join(" ");
 
 export function SettingsSheet({
   data,
   setup,
   onSaveName,
   onSaveTool,
+  onRemoveTool,
   onClose,
 }: {
   data: DashboardSnapshot;
   setup: SetupTools;
   onSaveName: (name: string) => Promise<void>;
-  onSaveTool: (input: AddProviderInput) => Promise<void>;
+  onSaveTool: (input: AddProviderInput) => Promise<LocalProvider>;
+  onRemoveTool: (providerId: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(data.displayName);
   const [saved, setSaved] = useState(false);
   const [editing, setEditing] = useState<LocalProvider | "new" | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
   const [technical, setTechnical] = useState(false);
   const [problem, setProblem] = useState("");
   const nameChanged = name.trim() !== "" && name.trim() !== data.displayName;
@@ -53,8 +89,25 @@ export function SettingsSheet({
     }
   }
 
+  function activeGrantsFor(providerId: string) {
+    const now = Date.now();
+    return data.issuedGrants.filter((g) => !g.revoked && (!g.policy.expiresAt || Date.parse(g.policy.expiresAt) > now) && g.localProviderId === providerId).length;
+  }
+
+  async function removeTool(providerId: string) {
+    setRemoveBusy(true);
+    setProblem("");
+    try {
+      await onRemoveTool(providerId);
+      setRemoving(null);
+    } catch (error) {
+      setProblem(explain(error));
+    }
+    setRemoveBusy(false);
+  }
+
   return (
-    <Sheet title="Settings" onClose={onClose}>
+    <Sheet title="Settings" locked={removeBusy} onClose={onClose}>
       <h2>Settings</h2>
       <form onSubmit={(event) => void saveName(event)}>
         <label className="label" htmlFor="your-name">
@@ -82,29 +135,89 @@ export function SettingsSheet({
       </form>
 
       <h3>Tools friends can use</h3>
+      {setup.setupError && (
+        <div className="mb-2">
+          <Problem agentGoal="share" onError={setProblem}>
+            {`Couldn't check tools: ${setup.setupError}`}
+          </Problem>
+          <button type="button" className="btn mt-2" onClick={() => void setup.load().catch(() => {})}>
+            Try again
+          </button>
+        </div>
+      )}
       <div className="rows">
-        {data.localProviders.map((p) =>
-          editing !== "new" && editing?.id === p.id ? (
-            <ToolForm key={p.id} tool={p} taken={[]} onSave={onSaveTool} onClose={() => setEditing(null)} />
-          ) : (
+        {data.localProviders.map((p) => {
+          if (editing !== "new" && editing?.id === p.id) {
+            return <ToolForm key={p.id} tool={p} taken={[]} onSave={onSaveTool} onClose={() => setEditing(null)} />;
+          }
+          if (removing === p.id) {
+            const liveCount = activeGrantsFor(p.id);
+            return (
+              <div key={p.id} className="block! py-3!">
+                <p style={{ fontWeight: 600 }}>Remove {p.displayName}?</p>
+                <p className="mt-1 text-[13px]">
+                  {liveCount > 0
+                    ? `${liveCount} active ${liveCount === 1 ? "code uses" : "codes use"} this tool and will stop working.`
+                    : "You can add it again later."}
+                </p>
+                <div className="mt-2 flex justify-end gap-2">
+                  <button type="button" className="btn" autoFocus onClick={() => setRemoving(null)}>
+                    Keep
+                  </button>
+                  <button type="button" className="btn danger" disabled={removeBusy} onClick={() => void removeTool(p.id)}>
+                    Remove
+                  </button>
+                </div>
+              </div>
+            );
+          }
+          const st = setup.state(p);
+          const isHere = setup.found(p.id);
+          const needsDl = setup.needsDownload(p.id);
+          return (
             <div key={p.id}>
               <div className="grow" title={[p.commandPath, joinArgs(p.commandArgs)].filter(Boolean).join(" ")}>
                 <p style={{ fontWeight: 550 }}>{p.displayName}</p>
                 <p className="muted text-[13px] whitespace-normal!" role="status">
-                  {[setup.state(p).text, setup.state(p).fix].filter(Boolean).join(". ")}
+                  {[st.text, st.fix].filter(Boolean).join(". ")}
                 </p>
               </div>
               <span className="muted text-[13px]">
                 {data.providerQuotas[p.id] ? `${Math.round(data.providerQuotas[p.id].remainingPct)}% left` : "Set by hand"}
               </span>
+              {isHere && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={st.busy}
+                  aria-label={needsDl ? `Download add-on and test ${p.displayName}` : `Test ${p.displayName}`}
+                  onClick={() => void setup.prepare(p.id)}
+                >
+                  {st.busy ? "Testing" : needsDl ? "Install & test" : "Test"}
+                </button>
+              )}
               <button type="button" className="btn" aria-label={`Change the command for ${p.displayName}`} onClick={() => setEditing(p)}>
                 Change
               </button>
+              {p.kind === "customAcp" && (
+                <button type="button" className="btn" aria-label={`Remove ${p.displayName}`} onClick={() => setRemoving(p.id)}>
+                  Remove
+                </button>
+              )}
             </div>
-          ),
-        )}
+          );
+        })}
         {editing === "new" ? (
-          <ToolForm tool={null} taken={data.localProviders.map((p) => p.displayName)} onSave={onSaveTool} onClose={() => setEditing(null)} />
+          <ToolForm
+            tool={null}
+            taken={data.localProviders.map((p) => p.displayName)}
+            onSave={async (input) => {
+              const added = await onSaveTool(input);
+              void setup.prepare(added.id);
+              return added;
+            }}
+            onClose={() => setEditing(null)}
+          />
         ) : (
           <div>
             <p className="grow muted text-[13px]">{downloads ? <span className="whitespace-normal!">Claude Code needs a {DOWNLOAD} add-on.</span> : null}</p>
@@ -112,7 +225,7 @@ export function SettingsSheet({
               Add a tool
             </button>
             <button type="button" className="btn" disabled={setup.busy || !here.length} onClick={() => void Promise.all(here.map((p) => setup.prepare(p.id)))}>
-              {setup.busy ? "Working" : downloads ? "Download, set up and test" : "Set up and test"}
+              {setup.busy ? "Working" : downloads ? "Download & test all" : "Test all"}
             </button>
           </div>
         )}
@@ -120,12 +233,22 @@ export function SettingsSheet({
 
       <h3>In the background</h3>
       <label className="check mt-1!">
-        <input type="checkbox" checked={keepRunning} disabled={!setup.setup} onChange={(event) => background(event.target.checked, !!startWithComputer)} />
+        <input
+          type="checkbox"
+          checked={keepRunning}
+          disabled={!setup.setup || setup.bgBusy}
+          onChange={(event) => background(event.target.checked, !!startWithComputer)}
+        />
         <span>Keep running when I close the window</span>
       </label>
       {startWithComputer != null && (
         <label className="check mt-2!">
-          <input type="checkbox" checked={startWithComputer} onChange={(event) => background(keepRunning, event.target.checked)} />
+          <input
+            type="checkbox"
+            checked={startWithComputer}
+            disabled={!setup.setup || setup.bgBusy}
+            onChange={(event) => background(keepRunning, event.target.checked)}
+          />
           <span>Start with my computer</span>
         </label>
       )}
@@ -133,7 +256,7 @@ export function SettingsSheet({
       <h3>T3 Code</h3>
       <p>Entering a code sets this up for you. If borrowed limits don't show in T3 Code, open Settings, Providers, Usage providers there and add this as an HTTP source.</p>
       <div className="mt-2 flex items-center gap-2">
-        <p className="field path flex items-center">{data.quotasUrl}</p>
+        <p className="field path url-field flex items-center">{data.quotasUrl}</p>
         <CopyButton text={data.quotasUrl} className="btn h-10!" onError={setProblem}>
           Copy address
         </CopyButton>
@@ -162,7 +285,9 @@ export function SettingsSheet({
         </dl>
       )}
 
-      <Problem>{problem}</Problem>
+      <Problem agentGoal="both" onError={setProblem}>
+        {problem}
+      </Problem>
       <div className="actions justify-end">
         <button type="button" className="btn solid max-w-40" onClick={onClose}>
           Done
@@ -180,7 +305,7 @@ function ToolForm({
 }: {
   tool: LocalProvider | null;
   taken: string[];
-  onSave: (input: AddProviderInput) => Promise<void>;
+  onSave: (input: AddProviderInput) => Promise<LocalProvider>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(tool?.displayName ?? "");
@@ -239,7 +364,9 @@ function ToolForm({
           <input id="tool-args" className="field" autoComplete="off" spellCheck={false} placeholder="Optional" value={args} onChange={(e) => setArgs(e.target.value)} />
         </div>
       </div>
-      <Problem>{problem}</Problem>
+      <Problem agentGoal="share" onError={setProblem}>
+        {problem}
+      </Problem>
       <div className="mt-3 flex justify-end gap-2">
         <button type="button" className="btn" onClick={onClose}>
           Cancel

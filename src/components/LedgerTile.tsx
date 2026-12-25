@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { friendColor, signedUsd, usd, YOUR_COLOR } from "../lib/model";
 import type { MemberScore } from "../types";
 import { Avatar, Options } from "./ui";
@@ -10,11 +10,80 @@ const CUE_MS = 1400;
 export function LedgerTile({ members, nodeId }: { members: MemberScore[]; nodeId: string }) {
   const [sort, setSort] = useState<Sort>("netUsd");
   const order = [...members].sort((a, b) => b[sort] - a[sort] || a.displayName.localeCompare(b.displayName));
-  const climbed = useClimbers(order.map((m) => m.peerId));
-  const top = Math.max(0.01, ...members.map((m) => Math.max(m.donatedUsd, m.consumedUsd)));
+  const ids = order.map((m) => m.peerId);
+  const climbed = useClimbers(ids);
+  const rowRefs = useRef(new Map<string, HTMLLIElement>());
+  const prevRanks = useRef(new Map<string, number>());
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScroll, setCanScroll] = useState(false);
 
-  const last = members.reduce<MemberScore | null>((low, m) => (!low || m.netUsd < low.netUsd ? m : low), null);
-  const nudge = last && last.netUsd < -0.005 ? (last.peerId === nodeId ? "Your round." : `${last.displayName}, your round.`) : "";
+  const nonZero = members
+    .flatMap((m) => [m.donatedUsd, m.consumedUsd])
+    .filter((v) => v > 0.004)
+    .sort((a, b) => a - b);
+  const top = Math.max(0.01, nonZero[nonZero.length - 1] ?? 0);
+  const median = nonZero.length ? nonZero[Math.floor(nonZero.length / 2)] : 0;
+  // Use square-root scaling when one outlier dwarfs the rest so normal rows stay legible.
+  const useSqrt = median > 0 && top / median > 10;
+
+  let nudge = "";
+  if (members.length) {
+    const minNet = Math.min(...members.map((m) => m.netUsd));
+    if (minNet < -0.005) {
+      const losers = members.filter((m) => m.netUsd <= minNet + 0.005);
+      if (losers.length === 1) {
+        nudge = losers[0].peerId === nodeId ? "Your round." : `${losers[0].displayName}, your round.`;
+      } else if (losers.length === 2) {
+        nudge = `${losers.map((m) => (m.peerId === nodeId ? "You" : m.displayName)).join(" & ")}, tied for last.`;
+      } else {
+        nudge = "Tied for last.";
+      }
+    }
+  }
+
+  const orderKey = ids.join("|");
+  useLayoutEffect(() => {
+    const prev = prevRanks.current;
+    const next = new Map(ids.map((id, i) => [id, i]));
+    if (prev.size > 0) {
+      const moved: HTMLLIElement[] = [];
+      for (const [id, rank] of next) {
+        const before = prev.get(id);
+        const el = rowRefs.current.get(id);
+        if (el && before !== undefined && before !== rank) {
+          el.style.transition = "none";
+          el.style.transform = `translateY(${(before - rank) * ROW}px)`;
+          moved.push(el);
+        }
+      }
+      if (moved.length) {
+        // Force layout before animating back to natural rank position.
+        void moved[0].offsetHeight;
+        for (const el of moved) {
+          el.style.transition = "";
+          el.style.transform = "";
+        }
+      }
+    }
+    prevRanks.current = next;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderKey]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return setCanScroll(false);
+    const check = () => setCanScroll(el.scrollHeight > el.clientHeight + 2);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [order.length]);
+
+  const barStyle = (value: number): CSSProperties => {
+    if (value <= 0.004) return { width: 0 };
+    const ratio = useSqrt ? Math.sqrt(value / top) : value / top;
+    return { width: `calc((100% - 58px) * ${Math.min(1, ratio)})` };
+  };
 
   return (
     <section className="tile" style={{ gridArea: "ledger" }}>
@@ -45,47 +114,46 @@ export function LedgerTile({ members, nodeId }: { members: MemberScore[]; nodeId
               <div>Gave</div>
             </div>
           </div>
-          <div className="ledger-scroll">
-            {/* Stable DOM order, moved with transforms, so rows glide past each other. */}
-            <ol className="ledger" style={{ height: order.length * ROW }}>
-              {members
-                .map((m) => ({ m, rank: order.indexOf(m) }))
-                .sort((a, b) => a.m.peerId.localeCompare(b.m.peerId))
-                .map(({ m, rank }) => {
-                  const you = m.peerId === nodeId;
-                  const color = you ? YOUR_COLOR : friendColor(m.displayName);
-                  const bar = (value: number) => ({ width: `calc((100% - 58px) * ${value / top})` });
-                  return (
-                    <li
-                      key={m.peerId}
-                      className={`ledger-row ${climbed.has(m.peerId) ? "climbed" : ""}`}
-                      style={{ ...color, transform: `translateY(${rank * ROW}px)` } as CSSProperties}
-                    >
-                      <span className="fig muted">{rank + 1}</span>
-                      <Avatar name={m.displayName} color={color} />
-                      <span className="truncate text-sm" style={{ fontWeight: 600 }}>
-                        {you ? "You" : m.displayName}
-                      </span>
-                      <div className="versus">
-                        <div>
-                          <span>
-                            <span className="sr-only">Took </span>
-                            {usd(m.consumedUsd)}
-                          </span>
-                          <i style={bar(m.consumedUsd)} />
-                        </div>
-                        <div>
-                          <i style={bar(m.donatedUsd)} />
-                          <span>
-                            <span className="sr-only">Gave </span>
-                            {usd(m.donatedUsd)}
-                          </span>
-                        </div>
+          <div ref={scrollRef} className={`ledger-scroll ${canScroll ? "can-scroll" : ""}`}>
+            <ol className="ledger">
+              {order.map((m, rank) => {
+                const you = m.peerId === nodeId;
+                const color = you ? YOUR_COLOR : friendColor(m.displayName);
+                return (
+                  <li
+                    key={m.peerId}
+                    ref={(node) => {
+                      if (node) rowRefs.current.set(m.peerId, node);
+                      else rowRefs.current.delete(m.peerId);
+                    }}
+                    className={`ledger-row ${climbed.has(m.peerId) ? "climbed" : ""}`}
+                    style={color}
+                  >
+                    <span className="fig muted">{rank + 1}</span>
+                    <Avatar name={m.displayName} color={color} />
+                    <span className="truncate text-sm" style={{ fontWeight: 600 }}>
+                      {you ? "You" : m.displayName}
+                    </span>
+                    <div className="versus">
+                      <div>
+                        <span>
+                          <span className="sr-only">Took </span>
+                          {usd(m.consumedUsd)}
+                        </span>
+                        <i className={m.consumedUsd <= 0.004 ? "zero" : ""} style={barStyle(m.consumedUsd)} />
                       </div>
-                      <span className="fig text-right text-[15px]">{sort === "netUsd" ? signedUsd(m.netUsd) : usd(m[sort])}</span>
-                    </li>
-                  );
-                })}
+                      <div>
+                        <i className={m.donatedUsd <= 0.004 ? "zero" : ""} style={barStyle(m.donatedUsd)} />
+                        <span>
+                          <span className="sr-only">Gave </span>
+                          {usd(m.donatedUsd)}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="fig text-right text-[15px]">{sort === "netUsd" ? signedUsd(m.netUsd) : usd(m[sort])}</span>
+                  </li>
+                );
+              })}
             </ol>
           </div>
         </>

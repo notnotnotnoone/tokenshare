@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { countdown, floorRange, percentText, planWindow, quotaTools, readBy, remainingOn, windowName } from "../lib/model";
+import { countdown, floorRange, isQuotaStale, percentText, planWindow, quotaTools, readBy, readByShort, remainingOn, windowName } from "../lib/model";
 import type { DashboardSnapshot, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
 import { Options } from "./ui";
 
@@ -9,15 +9,19 @@ export function QuotaStrip({
   value,
   low,
   high,
+  unknown,
   onChange,
 }: {
   value: number;
   low: number;
   high: number;
+  /** True when the user hasn't set a manual value yet. */
+  unknown?: boolean;
   /** Left out when the value is measured, which makes the strip a plain meter. */
   onChange?: (value: number) => void;
 }) {
   const tone = (i: number) => {
+    if (unknown) return "";
     const at = (i * 100) / BARS;
     if (at >= value) return "";
     if (at < low) return "kept";
@@ -25,7 +29,7 @@ export function QuotaStrip({
   };
   return (
     <>
-      <div className="strip" style={{ "--p": value / 100 } as CSSProperties}>
+      <div className={`strip ${unknown ? "unknown" : ""}`} style={{ "--p": (unknown ? 50 : value) / 100 } as CSSProperties}>
         {Array.from({ length: BARS }, (_, i) => (
           <i key={i} className={tone(i)} style={{ "--i": i } as CSSProperties} />
         ))}
@@ -34,9 +38,9 @@ export function QuotaStrip({
             type="range"
             min={0}
             max={100}
-            value={value}
+            value={unknown ? 50 : value}
             aria-label="How much of your own plan is left"
-            aria-valuetext={`${value}% left`}
+            aria-valuetext={unknown ? "Not set yet" : `${value}% left`}
             onChange={(event) => onChange(Number(event.target.value))}
           />
         )}
@@ -62,68 +66,100 @@ function promisedIn(data: DashboardSnapshot, providerId: string, window: PlanWin
   }, 0);
 }
 
-function WindowRow({ window: w, name, promised, now, first }: { window: QuotaWindow; name: string; promised: number; now: number; first?: boolean }) {
+function windowLeft(w: QuotaWindow, stale: boolean, now: number): { left: number | null; fresh: boolean; pastReset: boolean; resetsAt: number | null } {
   const resetsAt = w.resetsAt ? Date.parse(w.resetsAt) : null;
-  // A window whose reset has passed is full again, whatever the last reading said.
-  const fresh = resetsAt !== null && resetsAt <= now;
-  const left = fresh ? 100 : Math.max(0, Math.round(100 - w.usedPercent));
-  const shared = Math.min(left, promised);
-  const reset = resetsAt === null ? "" : fresh ? "Just reset" : `Resets in ${countdown(resetsAt - now)}`;
+  const pastReset = resetsAt !== null && resetsAt <= now;
+  // Never assume 100% full from an old, unverified reading after a reset time has passed.
+  const fresh = !stale && pastReset;
+  const left = stale && pastReset ? null : fresh ? 100 : Math.max(0, Math.round(100 - w.usedPercent));
+  return { left, fresh, pastReset, resetsAt };
+}
+
+function WindowRow({ window: w, name, promised, stale, now, first }: { window: QuotaWindow; name: string; promised: number; stale: boolean; now: number; first?: boolean }) {
+  const { left, fresh, pastReset, resetsAt } = windowLeft(w, stale, now);
+  const shared = left === null ? 0 : Math.min(left, promised);
+  let reset = "";
+  if (stale && pastReset) reset = "Stale — refresh in T3 Code";
+  else if (resetsAt !== null) reset = fresh ? "Just reset" : `Resets in ${countdown(resetsAt - now)}`;
+
   return (
     <div className={`window-row ${first ? "first" : ""}`}>
-      <span className="num">
-        {left}
-        <small>%</small>
+      <span className={`num ${left === null ? "muted" : ""}`}>
+        {left === null ? "?" : left}
+        {left !== null && <small>%</small>}
       </span>
       <h3>{name} left</h3>
       <span className="muted">{reset}</span>
       <div className="meter" aria-hidden="true">
         {Array.from({ length: BARS }, (_, i) => {
           const at = (i * 100) / BARS;
+          if (left === null) return <i key={i} />;
           return <i key={i} className={at >= left ? (at < promised ? "short" : "") : at >= left - shared ? "promised" : "yours"} />;
         })}
       </div>
-      {promised > 0 && <span className="sr-only">{Math.round(shared)}% of it is promised to others.</span>}
+      {promised > 0 && left !== null && <span className="sr-only">{Math.round(shared)}% of it is promised to others.</span>}
     </div>
   );
 }
 
-/** Says so when your own use has eaten into what you told others they can have. */
-function drainedText(data: DashboardSnapshot, providerId: string, quota: ProviderQuota, promised: Record<PlanWindow, number>, now: number): string | null {
+/** Says so when you've promised more than is left or your own use has eaten into what you shared. */
+function drainedText(data: DashboardSnapshot, providerId: string, quota: ProviderQuota, promised: Record<PlanWindow, number>, stale: boolean, now: number): string | null {
   const kinds: PlanWindow[] = ["session", "weekly"];
   const limits = kinds.flatMap((kind) => {
     const w = planWindow(quota, kind);
     if (!w) return [];
-    const resetsAt = w.resetsAt ? Date.parse(w.resetsAt) : null;
-    const left = resetsAt !== null && resetsAt <= now ? 100 : Math.max(0, 100 - w.usedPercent);
+    const { left, resetsAt } = windowLeft(w, stale, now);
+    if (left === null) return [];
     return [{ left, resetsAt, given: promised[kind], name: windowName(kind) }];
   });
   const sharing = data.issuedGrants.some((g) => !g.revoked && g.localProviderId === providerId && !(g.policy.expiresAt && Date.parse(g.policy.expiresAt) <= now));
   // With two limits empty, it's the later reset that brings everything back.
   const empty = limits.filter((l) => l.left <= 0).sort((a, b) => (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
   if (empty && sharing) return `Your ${empty.name} is used up, so nothing you shared works ${empty.resetsAt ? `for another ${countdown(empty.resetsAt - now)}` : "until it resets"}.`;
-  const short = limits.find((l) => l.given - l.left >= 1);
-  return short ? `You're draining what you shared. You promised ${percentText(short.given)} of your ${short.name}, and only ${percentText(short.left)} is left.` : null;
+
+  const shorts = limits.filter((l) => l.given - l.left >= 1);
+  if (!shorts.length) return null;
+  const messages = shorts.map((s) =>
+    s.given > 100
+      ? `You've promised ${percentText(s.given)} of your ${s.name}, more than is left (${percentText(s.left)}).`
+      : `You're draining what you shared: ${percentText(s.given)} promised of your ${s.name}, ${percentText(s.left)} left.`,
+  );
+  return messages.join(" ");
 }
 
-function Windows({ data, providerId, quota, now }: { data: DashboardSnapshot; providerId: string; quota: ProviderQuota; now: number }) {
+function Windows({ data, providerId, quota, stale, now }: { data: DashboardSnapshot; providerId: string; quota: ProviderQuota; stale: boolean; now: number }) {
   const session = planWindow(quota, "session");
   const weekly = planWindow(quota, "weekly");
   const others = quota.windows.filter((w) => w !== session && w !== weekly);
   const promised = { session: promisedIn(data, providerId, "session", now), weekly: promisedIn(data, providerId, "weekly", now) };
-  const { high, guarded } = floorRange(data, providerId);
+  const { high, guarded } = floorRange(data, providerId, now);
   const amounts = [
     promised.session > 0 && `${Math.round(promised.session)}% of 5-hour`,
     promised.weekly > 0 && `${Math.round(promised.weekly)}% of weekly`,
   ].filter(Boolean);
-  const drained = drainedText(data, providerId, quota, promised, now);
+  const sessionLeft = session ? windowLeft(session, stale, now).left : null;
+  const weeklyLeft = weekly ? windowLeft(weekly, stale, now).left : null;
+  const hasShort = (sessionLeft !== null && promised.session > sessionLeft) || (weeklyLeft !== null && promised.weekly > weeklyLeft);
+  const drained = drainedText(data, providerId, quota, promised, stale, now);
+  const quotaError = data.quotaErrors?.[providerId];
+
   return (
     <div className="windows">
-      {session && <WindowRow first window={session} name="5-hour limit" promised={promised.session} now={now} />}
-      {weekly && <WindowRow first={!session} window={weekly} name="Weekly limit" promised={promised.weekly} now={now} />}
+      {session && <WindowRow first window={session} name="5-hour limit" promised={promised.session} stale={stale} now={now} />}
+      {weekly && <WindowRow first={!session} window={weekly} name="Weekly limit" promised={promised.weekly} stale={stale} now={now} />}
       {drained && (
         <p className="drained" role="status">
           {drained}
+        </p>
+      )}
+      {stale && !drained && (
+        <p className="muted text-[12px]" role="status">
+          Reading is stale — open T3 Code to refresh.
+        </p>
+      )}
+      {quotaError && (
+        <p className="muted text-[12px]" role="status">
+          Couldn't refresh quota: {quotaError}
         </p>
       )}
       <p className="legend">
@@ -135,6 +171,12 @@ function Windows({ data, providerId, quota, now }: { data: DashboardSnapshot; pr
           <i className="key promised" />
           {amounts.length ? `Shared: ${amounts.join(", ")}` : "Shared: none"}
         </span>
+        {hasShort && (
+          <span>
+            <i className="key short" />
+            Short
+          </span>
+        )}
         {others.map((w) => (
           <span key={w.id}>
             {w.label.replace(/^.*· /, "")} {Math.max(0, Math.round(100 - w.usedPercent))}% left
@@ -182,49 +224,67 @@ export function QuotaTile({
     timer.current = window.setTimeout(() => pending.current?.(), 350);
   }
 
-  const tools = quotaTools(data);
+  const tools = quotaTools(data, now);
   const tool = tools.find((t) => t.id === picked) ?? tools[0];
   if (!tool) return null;
   const quota = data.providerQuotas[tool.id];
+  const stale = quota ? isQuotaStale(quota, now) : false;
   const known = quota ? quota.remainingPct : (draft ?? remainingOn(data, tool.id));
-  const value = Math.round(known ?? 100);
-  const source = quota ? readBy(quota, tool.displayName, now) : "Set by you, not measured";
-  const { low, high, codes, guarded } = floorRange(data, tool.id);
+  const value = Math.round(known ?? 50);
+  const fullSource = quota ? readBy(quota, tool.displayName, now) : "Set by you, not measured";
+  const shortSource = quota ? `${readByShort(quota, tool.displayName, now)}${stale ? " (stale)" : ""}` : "Set by you";
+  const { low, high, codes, guarded } = floorRange(data, tool.id, now);
   const open = Math.max(0, value - low);
 
   let title = `${open}% open to friends`;
   if (known === null) title = "Drag to set what's left";
   else if (!data.lendingEnabled) title = "Sharing is paused";
-  else if (guarded && value <= low) title = "Friends are stopped";
-  else if (guarded && value <= high) title = "Some friends are stopped";
+  else if (!codes) title = "No active codes yet";
+  else if (!guarded) title = "No codes use this limit yet";
+  else if (value <= low) title = "Friends are stopped";
+  else if (value <= high) title = "Some friends are stopped";
 
   let note = `Friends stop at ${high}%`;
   if (!codes) note = `New codes stop at ${high}%`;
-  else if (!guarded) note = "Your codes don't stop on this";
+  else if (!guarded) note = "Your current codes don't stop on this";
   else if (guarded < codes) note = `${guarded} of ${codes} codes stop on this`;
   else if (low !== high) note = `Friends stop at ${low}% to ${high}%`;
 
   return (
     <section className="tile quota" style={{ gridArea: "quota" }}>
       <div className="head">
-        <h2 title={source}>
-          Your plan
-          <span className="muted ml-2 font-normal">{source}</span>
-        </h2>
-        {tools.length > 1 && (
-          <Options
-            className="seg -my-1 -mr-1"
-            label="Which plan to show"
-            value={tool.id}
-            onChange={setPicked}
-            options={tools.slice(0, 3).map((t) => ({ value: t.id, label: t.displayName }))}
-          />
-        )}
+        <div className="quota-title" title={fullSource}>
+          <h2>Your plan</h2>
+          <span className="muted quota-source">{shortSource}</span>
+        </div>
+        {tools.length > 1 &&
+          (tools.length <= 3 ? (
+            <Options
+              className="seg -my-1 -mr-1"
+              label="Which plan to show"
+              value={tool.id}
+              onChange={setPicked}
+              options={tools.map((t) => ({ value: t.id, label: t.displayName }))}
+            />
+          ) : (
+            <select
+              className="pick -my-1"
+              aria-label="Which plan to show"
+              value={tool.id}
+              onChange={(event) => setPicked(event.target.value)}
+            >
+              {tools.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.displayName}
+                </option>
+              ))}
+            </select>
+          ))}
       </div>
       {quota ? (
         <>
           {!data.lendingEnabled && <p className="muted mt-1">Sharing is paused, so nobody else can use this right now.</p>}
-          <Windows data={data} providerId={tool.id} quota={quota} now={now} />
+          <Windows data={data} providerId={tool.id} quota={quota} stale={stale} now={now} />
         </>
       ) : (
         <>
@@ -238,7 +298,7 @@ export function QuotaTile({
               <p className="muted">{note}</p>
             </div>
           </div>
-          <QuotaStrip value={value} low={low} high={high} onChange={change} />
+          <QuotaStrip value={value} low={low} high={high} unknown={known === null} onChange={change} />
         </>
       )}
     </section>

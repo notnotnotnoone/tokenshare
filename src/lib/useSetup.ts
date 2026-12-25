@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { LocalProvider, Setup, ToolCheck } from "../types";
 import { api, explain } from "./api";
 
@@ -18,38 +18,66 @@ export interface ToolState {
 /** What is ready to share, and the work of getting it ready. Lives above the sheets so closing one doesn't stop a download. */
 export function useSetup() {
   const [setup, setSetup] = useState<Setup | null>(null);
+  const [setupError, setSetupError] = useState<string | null>(null);
   const [stages, setStages] = useState<Record<string, ToolStage>>({});
   const [failures, setFailures] = useState<Record<string, string>>({});
+  const [bgBusy, setBgBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    setSetup(await api.setup());
+  const setupRef = useRef<Setup | null>(null);
+  const inFlight = useRef(new Map<string, Promise<boolean>>());
+  const bgQueue = useRef<Promise<void>>(Promise.resolve());
+
+  const load = useCallback(async (): Promise<Setup | null> => {
+    try {
+      const next = await api.setup();
+      setupRef.current = next;
+      setSetup(next);
+      setSetupError(null);
+      return next;
+    } catch (error) {
+      setSetupError(explain(error));
+      throw error;
+    }
   }, []);
 
   useEffect(() => {
     load().catch(() => {
-      /* The board already says so when the backend doesn't answer. */
+      /* Exposed via setupError for sheets that depend on setup state. */
     });
   }, [load]);
 
-  /** Downloads what a tool is missing, then starts it once. Resolves to whether friends can use it. */
+  /** Downloads what a tool is missing, then starts it once. Deduplicated per tool id. Resolves to whether friends can use it. */
   async function prepare(id: string): Promise<boolean> {
-    const stage = (next: ToolStage) => setStages((all) => ({ ...all, [id]: next }));
-    setFailures(({ [id]: _, ...rest }) => rest);
-    try {
-      if (setup?.tools.find((t) => t.id === id)?.needsDownload) {
-        stage("downloading");
-        await api.installClaudeHelper();
+    const existing = inFlight.current.get(id);
+    if (existing) return existing;
+
+    const run = (async (): Promise<boolean> => {
+      const stage = (next: ToolStage) => setStages((all) => ({ ...all, [id]: next }));
+      setFailures(({ [id]: _, ...rest }) => rest);
+      try {
+        let current = setupRef.current;
+        if (!current) {
+          current = await load().catch(() => null);
+        }
+        if (current?.tools.find((t) => t.id === id)?.needsDownload) {
+          stage("downloading");
+          await api.installClaudeHelper();
+        }
+        stage("testing");
+        const check = await api.testTool(id);
+        return check.status === "ready";
+      } catch (error) {
+        setFailures((all) => ({ ...all, [id]: explain(error) }));
+        return false;
+      } finally {
+        await load().catch(() => {});
+        setStages(({ [id]: _, ...rest }) => rest);
+        inFlight.current.delete(id);
       }
-      stage("testing");
-      const check = await api.testTool(id);
-      return check.status === "ready";
-    } catch (error) {
-      setFailures((all) => ({ ...all, [id]: explain(error) }));
-      return false;
-    } finally {
-      await load().catch(() => {});
-      setStages(({ [id]: _, ...rest }) => rest);
-    }
+    })();
+
+    inFlight.current.set(id, run);
+    return run;
   }
 
   function state(tool: LocalProvider): ToolState {
@@ -58,7 +86,7 @@ export function useSetup() {
     if (stages[tool.id] === "downloading") return at("Downloading. This takes a few minutes", { busy: true });
     if (stages[tool.id] === "testing") return at("Starting it to check", { busy: true });
     if (failures[tool.id]) return at("Didn't work", { fix: failures[tool.id] });
-    if (!known) return at("Checking");
+    if (!known) return at(setupError ? "Couldn't check" : "Checking");
     if (!known.found) return at("Not on this computer");
     if (known.needsDownload) return at(`Needs a ${DOWNLOAD} add-on`);
     return known.check ? afterCheck(tool, known.check, at) : at("Not tested yet");
@@ -69,14 +97,32 @@ export function useSetup() {
   const busy = Object.keys(stages).length > 0;
 
   async function setBackground(keepRunning: boolean, startWithComputer: boolean) {
-    try {
-      await api.setBackground(keepRunning, startWithComputer);
-    } finally {
-      await load().catch(() => {});
-    }
+    // Apply optimistically so rapid follow-up toggles never send stale sibling values.
+    setSetup((prev) => {
+      if (!prev) return prev;
+      const next: Setup = {
+        ...prev,
+        keepRunning,
+        startWithComputer: prev.startWithComputer == null ? null : startWithComputer,
+      };
+      setupRef.current = next;
+      return next;
+    });
+
+    const task = bgQueue.current.then(async () => {
+      setBgBusy(true);
+      try {
+        await api.setBackground(keepRunning, startWithComputer);
+      } finally {
+        await load().catch(() => {});
+        setBgBusy(false);
+      }
+    });
+    bgQueue.current = task.catch(() => {});
+    return task;
   }
 
-  return { setup, load, prepare, state, found, needsDownload, busy, setBackground };
+  return { setup, setupError, load, prepare, state, found, needsDownload, busy, bgBusy, setBackground };
 }
 
 export type SetupTools = ReturnType<typeof useSetup>;

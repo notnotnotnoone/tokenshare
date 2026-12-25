@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { AlertCircle } from "lucide-react";
-import { api, explain, type AgentPromptInput } from "../lib/api";
+import { agentCanHelp, api, explain, type AgentPromptInput } from "../lib/api";
 import type { Limit } from "../lib/model";
+import type { Goal } from "../types";
+
+/** Surfaces system-level warnings (like offline daemon) inside open top-layer dialogs. */
+export const SheetNoticeContext = createContext<string | null>(null);
 
 export function Line({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -60,44 +64,61 @@ export function CopyButton({
   text,
   children,
   className = "btn",
+  buttonRef,
   onError,
 }: {
   text: string | (() => Promise<string>);
   children: ReactNode;
   className?: string;
+  buttonRef?: Ref<HTMLButtonElement>;
   onError: (message: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
   const timer = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   async function copy() {
+    if (busy) return;
+    setBusy(true);
     let failure: unknown;
     try {
       if (typeof text === "string") {
         await navigator.clipboard.writeText(text);
       } else {
-        // Started right on the click, because a slow answer would outlast the browser's permission to copy.
-        const blob = text().then(
-          (value) => new Blob([value], { type: "text/plain" }),
-          (error: unknown) => {
-            failure = error;
-            throw error;
-          },
-        );
-        await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+        const valuePromise = text().catch((error: unknown) => {
+          failure = error;
+          throw error;
+        });
+        // Start ClipboardItem right on the click so a slow answer doesn't outlast user activation,
+        // falling back to writeText on WebViews where ClipboardItem isn't supported.
+        if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+          try {
+            const blob = valuePromise.then((value) => new Blob([value], { type: "text/plain" }));
+            await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+          } catch {
+            if (failure) throw failure;
+            const value = await valuePromise;
+            await navigator.clipboard.writeText(value);
+          }
+        } else {
+          const value = await valuePromise;
+          await navigator.clipboard.writeText(value);
+        }
       }
     } catch {
+      setBusy(false);
       return onError(failure ? explain(failure) : "Couldn't reach the clipboard. Click the window and try again.");
     }
+    setBusy(false);
     setCopied(true);
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setCopied(false), 1600);
   }
 
   return (
-    <button type="button" className={className} onClick={() => void copy()}>
-      <span aria-live="polite">{copied ? "Copied" : children}</span>
+    <button ref={buttonRef} type="button" className={className} disabled={busy} onClick={() => void copy()}>
+      <span aria-live="polite">{copied ? "Copied" : busy ? "Copying..." : children}</span>
     </button>
   );
 }
@@ -111,14 +132,29 @@ export function AgentPrompt({ className, onError, ...about }: AgentPromptInput &
   );
 }
 
-export function Problem({ children }: { children: ReactNode }) {
+export function Problem({
+  children,
+  agentGoal,
+  agentProblem,
+  grantId,
+  onError,
+}: {
+  children: ReactNode;
+  agentGoal?: Goal;
+  agentProblem?: string;
+  grantId?: string;
+  onError?: (message: string) => void;
+}) {
+  const text = agentProblem ?? (typeof children === "string" ? children : undefined);
+  const showAgent = !!(children && agentGoal && text && agentCanHelp(text));
   return (
     <div role="alert">
       {children && (
-        <p className="problem">
+        <div className="problem">
           <AlertCircle size={16} aria-hidden="true" />
-          <span>{children}</span>
-        </p>
+          <span className="problem-text">{children}</span>
+          {showAgent && <AgentPrompt goal={agentGoal} problem={text} grantId={grantId} onError={onError ?? (() => {})} />}
+        </div>
       )}
     </div>
   );
@@ -128,16 +164,20 @@ export function Sheet({
   title,
   small,
   split,
+  locked,
   onClose,
   children,
 }: {
   title: string;
   small?: boolean;
   split?: boolean;
+  /** Prevents dismissing via Escape or clicking outside while a submission is in flight. */
+  locked?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const notice = useContext(SheetNoticeContext);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -147,7 +187,9 @@ export function Sheet({
     dialog.querySelector<HTMLElement>("[data-first]")?.focus();
     return () => {
       dialog.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      if (opener instanceof HTMLElement && opener.isConnected && !opener.closest("dialog") && !document.querySelector("dialog[open]")) {
+        opener.focus();
+      }
     };
   }, []);
 
@@ -158,12 +200,18 @@ export function Sheet({
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (!locked) onClose();
       }}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget && !locked) onClose();
       }}
     >
+      {notice && (
+        <div className="sheet-notice" role="status">
+          <AlertCircle size={15} aria-hidden="true" />
+          <span>{notice}</span>
+        </div>
+      )}
       <div className={`sheet-body ${split ? "split" : ""}`}>{children}</div>
     </dialog>
   );

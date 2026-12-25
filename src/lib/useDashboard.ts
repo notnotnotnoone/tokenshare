@@ -3,12 +3,15 @@ import type { DashboardSnapshot } from "../types";
 import { api, explain } from "./api";
 
 const POLL_MS = 4000;
+const CLOCK_MS = 15_000;
 const KEEP_TURNS = 12;
 
 interface Seen {
   turns: number;
   cost: number;
   tokens: number;
+  windowStartedAt: string;
+  unit: "usd" | "tokens";
   sizes: number[];
 }
 
@@ -43,32 +46,65 @@ export function useDashboard() {
     }
   }, []);
 
+  // Chained polling so slow backend replies never stack overlapping requests.
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), POLL_MS);
-    return () => clearInterval(timer);
+    let stopped = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      await refresh();
+      if (!stopped) timer = window.setTimeout(() => void poll(), POLL_MS);
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [refresh]);
+
+  // Keep countdown timers ticking even when the backend is offline.
+  useEffect(() => {
+    const clock = window.setInterval(() => setNow(Date.now()), CLOCK_MS);
+    return () => clearInterval(clock);
+  }, []);
 
   return { data, now, history, offline, refresh };
 }
 
 function recordTurns(snapshot: DashboardSnapshot, seen: Map<string, Seen>): boolean {
   let changed = false;
+  const liveIds = new Set<string>();
   for (const { id, usage } of snapshot.issuedGrants) {
+    liveIds.add(id);
     const before = seen.get(id);
-    const next: Seen = { turns: usage.turns, cost: usage.usedCostUsd, tokens: usage.usedTokens, sizes: before?.sizes ?? [] };
+    const unit: "usd" | "tokens" = usage.usedCostUsd > 0 ? "usd" : "tokens";
+    const sameUnit = !before || before.unit === unit;
+    const next: Seen = {
+      turns: usage.turns,
+      cost: usage.usedCostUsd,
+      tokens: usage.usedTokens,
+      windowStartedAt: usage.windowStartedAt,
+      unit,
+      sizes: sameUnit ? (before?.sizes ?? []) : [],
+    };
     if (before) {
-      const reset = usage.turns < before.turns;
+      const reset = usage.windowStartedAt !== before.windowStartedAt || usage.turns < before.turns;
       const turns = usage.turns - (reset ? 0 : before.turns);
       const cost = usage.usedCostUsd - (reset ? 0 : before.cost);
       const tokens = usage.usedTokens - (reset ? 0 : before.tokens);
       if (turns > 0) {
-        const size = (cost > 0 ? cost : tokens / 1_000_000) / turns;
+        const delta = unit === "usd" ? Math.max(0, cost) : Math.max(0, tokens / 1_000_000);
+        const size = delta / turns;
         next.sizes = [...next.sizes, ...Array<number>(Math.min(turns, KEEP_TURNS)).fill(size)].slice(-KEEP_TURNS);
         changed = true;
       }
     }
     seen.set(id, next);
+  }
+  for (const id of [...seen.keys()]) {
+    if (!liveIds.has(id)) {
+      seen.delete(id);
+      changed = true;
+    }
   }
   return changed;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Check as Tick } from "lucide-react";
 import { api, explain } from "../lib/api";
 import type { SetupTools } from "../lib/useSetup";
@@ -61,10 +61,21 @@ export function Welcome({
   const [name, setName] = useState(data.displayName);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+
+  // Keep setup state fresh whenever polled checks report a change (e.g. agent installed a CLI).
+  const { load } = setup;
+  useEffect(() => {
+    if (report) void load().catch(() => {});
+  }, [report, load]);
 
   const go = useCallback(
     async (next: WelcomeNext) => {
-      if (!name.trim()) return setProblem("Add your name first. Friends see it on your codes.");
+      if (next !== "home" && !name.trim()) {
+        setProblem("Add your name first. Friends see it on your codes.");
+        nameRef.current?.focus();
+        return;
+      }
       setBusy(true);
       setProblem("");
       try {
@@ -140,18 +151,23 @@ export function Welcome({
               What friends call you
             </label>
             <input
+              ref={nameRef}
               id="welcome-name"
               className="field"
               maxLength={40}
               autoComplete="off"
               spellCheck={false}
+              aria-invalid={!!problem && !name.trim()}
               value={name}
               onChange={(event) => {
                 setName(event.target.value);
                 setProblem("");
               }}
             />
-            <Problem>{problem}</Problem>
+            <Problem agentGoal={goal ?? "both"} onError={setProblem}>
+              {problem}
+            </Problem>
+            {borrow && <p className="muted">Borrowed projects travel through their git remote, including uncommitted changes.</p>}
             {share && <p className="muted">Friends' prompts run on this computer, signed in as you. Only share with people you trust.</p>}
             {goal && report && (
               <div className="next">
@@ -210,16 +226,14 @@ function CheckRow({ check, cli, onError }: { check: Check; cli: string; onError:
       <div className="grow">
         <p style={{ fontWeight: 550 }}>{check.title}</p>
         {!fine && <p className="muted">{check.detail}</p>}
+        {!fine && fix && <p className="muted">{fix.what}</p>}
         {!fine && fix && command && (
-          <>
-            <p className="muted">{fix.what}</p>
-            <div className="command">
-              <code className="path">{command}</code>
-              <CopyButton text={command} onError={onError}>
-                Copy
-              </CopyButton>
-            </div>
-          </>
+          <div className="command">
+            <code className="path">{command}</code>
+            <CopyButton text={command} onError={onError}>
+              Copy
+            </CopyButton>
+          </div>
         )}
       </div>
       <span className={fine ? "muted" : ""} role="status">

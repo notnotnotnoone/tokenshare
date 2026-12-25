@@ -1,9 +1,10 @@
-import { useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { explain, type CreateGrantInput, FRIEND_SETUP_PROMPT } from "../lib/api";
 import {
   compactTokens,
   DEFAULT_FLOOR,
+  durationText,
   everyWindow,
   isOnce,
   joinNames,
@@ -17,13 +18,21 @@ import {
 } from "../lib/model";
 import { DOWNLOAD, type SetupTools } from "../lib/useSetup";
 import type { DashboardSnapshot, PlanWindow } from "../types";
-import { DAY, endsOf, endsText, fitLasts, HOUR, lastsFor, LastsPicker, resetsFor, type Lasts } from "./Lasts";
+import { DAY, endsError, endsOf, endsText, fitLasts, HOUR, lastsFor, LastsPicker, resetsFor, type Lasts } from "./Lasts";
 import { CopyButton, Options, Problem, Sheet, Units } from "./ui";
 
-/** Reads a typed amount. Blank is null; anything unusable is NaN. */
+const PLAIN_NUMBER = /^\d+(?:\.\d+)?$/;
+const MIN_DOLLARS = 0.01;
+const MAX_DOLLARS = 100_000;
+const MIN_PERCENT = 1;
+const MAX_PERCENT = 100;
+const MAX_TOKENS = 10_000_000_000;
+
+/** Reads a typed amount (plain decimal only, no scientific notation). Blank is null; unusable is NaN. */
 function amount(text: string): number | null {
   const clean = text.replace(/[$%,\s]/g, "");
   if (!clean) return null;
+  if (!PLAIN_NUMBER.test(clean)) return NaN;
   const value = Number(clean);
   return Number.isFinite(value) && value > 0 ? value : NaN;
 }
@@ -43,10 +52,20 @@ export function ShareSheet({
   onClose: () => void;
 }) {
   const providers = data.localProviders.filter((p) => p.enabled);
+  const ready = providers.filter((p) => setup.state(p).ready);
+  const fallback = providers.find((p) => setup.found(p.id)) ?? providers[0];
+  const defaults = ready.length ? ready : fallback ? [fallback] : [];
+
   const [name, setName] = useState("");
   /** Null until the choice is touched, so tools that turn out ready are still picked. */
   const [chosen, setChosen] = useState<string[] | null>(null);
-  const [unit, setUnit] = useState<PlanWindow | "usd">("session");
+  // Default to the first readable plan window, falling back to dollars on manual/unmeasured plans.
+  const [unit, setUnit] = useState<PlanWindow | "usd">(() => {
+    const ids = defaults.map((p) => p.id);
+    if (ids.length && ids.every((id) => planWindow(data.providerQuotas[id], "session"))) return "session";
+    if (ids.length && ids.every((id) => planWindow(data.providerQuotas[id], "weekly"))) return "weekly";
+    return "usd";
+  });
   const [percentTyped, setPercentTyped] = useState("20");
   const [cap, setCap] = useState<number | "other">(15);
   const [otherCap, setOtherCap] = useState("");
@@ -59,21 +78,26 @@ export function ShareSheet({
   const [problem, setProblem] = useState<{ field: "name" | "tools" | "amount" | "lasts" | "tokens" | "all"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<{ code: string; name: string } | null>(null);
+  const copyCodeRef = useRef<HTMLButtonElement>(null);
+  const toolStatusRefs = useRef<Record<string, HTMLElement | null>>({});
 
-  const ready = providers.filter((p) => setup.state(p).ready);
-  const fallback = providers.find((p) => setup.found(p.id)) ?? providers[0];
-  const defaults = ready.length ? ready : fallback ? [fallback] : [];
+  useEffect(() => {
+    if (made) copyCodeRef.current?.focus();
+  }, [made]);
+
   const picked = chosen ? providers.filter((p) => chosen.includes(p.id)) : defaults;
   const toolNames = joinNames(picked.map((p) => p.displayName));
 
   const inPlan = unit !== "usd";
   const typedPercent = amount(percentTyped);
-  const percent = usable(typedPercent) && typedPercent <= 100 ? typedPercent : null;
-  const dollars = cap === "other" ? amount(otherCap) : cap;
+  const percent = usable(typedPercent) && typedPercent >= MIN_PERCENT && typedPercent <= MAX_PERCENT ? typedPercent : null;
+  const rawDollars = cap === "other" ? amount(otherCap) : cap;
+  const dollars = usable(rawDollars) && rawDollars >= MIN_DOLLARS && rawDollars <= MAX_DOLLARS ? Math.round(rawDollars * 100) / 100 : null;
   const resets = resetsFor(data, picked.map((p) => p.id), unit);
   const lasts = fitLasts(lastsPicked, resets);
   const ends = endsOf(lasts);
   const tokens = amount(tokenCap);
+  const validTokens = usable(tokens) && Number.isInteger(tokens) && tokens >= 1 && tokens <= MAX_TOKENS ? tokens : null;
   const floor = ownFloor ?? (inPlan ? 0 : DEFAULT_FLOOR);
   const unreadable = inPlan ? picked.filter((p) => !planWindow(data.providerQuotas[p.id], unit)) : [];
   const preparing = picked.some((p) => setup.state(p).busy);
@@ -83,19 +107,31 @@ export function ShareSheet({
   const policy = {
     mode: floor ? ("combined" as const) : ("perFriendBudget" as const),
     planShare: inPlan ? { window: unit, percent: percent ?? 0 } : null,
-    maxCostUsd: !inPlan && usable(dollars) ? dollars : null,
-    maxTokens: usable(tokens) ? tokens : null,
+    maxCostUsd: !inPlan && dollars !== null ? dollars : null,
+    maxTokens: validTokens,
     windowSecs: inPlan ? null : refill || null,
   };
   const lastsText = endsText(ends, unit);
-  const big = inPlan ? (percent === null ? "?" : percentText(percent)) : usable(dollars) ? usdShort(dollars) : "$";
+  const big = inPlan ? (percent === null ? "?" : percentText(percent)) : dollars !== null ? usdShort(dollars) : "$";
   const once = inPlan && isOnce(ends, unit);
-  const unitText = inPlan ? `of ${once ? "your" : "every"} ${windowName(unit)}` : everyWindow(refill || null);
+  const dollarOverTime = !inPlan && !refill && ends?.kind === "after";
+  const unitText = inPlan
+    ? `of ${once ? "your" : "every"} ${windowName(unit)}`
+    : dollarOverTime
+      ? `over ${durationText(ends.secs)}`
+      : everyWindow(refill || null);
   const drawn: Limit = inPlan
     ? { kind: "plan", window: unit, cap: 100, left: percent ?? 0 }
-    : usable(dollars)
+    : dollars !== null
       ? { kind: "usd", cap: dollars, left: dollars }
       : { kind: "open" };
+
+  // Summarize active non-default settings inside collapsed "More limits".
+  const activeMore: string[] = [];
+  if (inPlan && floor > 0) activeMore.push(`${floor}% floor`);
+  if (!inPlan && ownFloor !== null && ownFloor !== DEFAULT_FLOOR) activeMore.push(floor > 0 ? `${floor}% floor` : "no floor");
+  if (!inPlan && refill > 0) activeMore.push(everyWindow(refill));
+  if (validTokens !== null) activeMore.push(`${compactTokens(validTokens)} tokens`);
 
   const clear = () => setProblem(null);
 
@@ -110,20 +146,25 @@ export function ShareSheet({
     if (busy) return;
     if (!name.trim()) return setProblem({ field: "name", text: "Add a name so you know whose code this is." });
     if (!picked.length) return setProblem({ field: "tools", text: "Pick at least one tool." });
-    if (inPlan && percent === null) return setProblem({ field: "amount", text: "Enter a percent above zero, up to 100." });
-    if (!inPlan && !usable(dollars)) return setProblem({ field: "amount", text: "Enter a dollar amount above zero." });
+    if (inPlan && percent === null) return setProblem({ field: "amount", text: "Enter a percent from 1 to 100." });
+    if (!inPlan && dollars === null) return setProblem({ field: "amount", text: "Enter a dollar amount between $0.01 and $100,000." });
     if (unreadable.length) return setProblem({ field: "amount", text: `Switch to dollars, or leave out ${joinNames(unreadable.map((p) => p.displayName))}.` });
-    if (!ends) return setProblem({ field: "lasts", text: "Enter how long the code should last." });
-    if (tokens !== null && !Number.isInteger(tokens)) {
+    const durationErr = endsError(lasts);
+    if (durationErr || !ends) return setProblem({ field: "lasts", text: durationErr ?? "Enter how long the code should last." });
+    if (tokens !== null && validTokens === null) {
       setMore(true);
-      return setProblem({ field: "tokens", text: "Enter tokens as a whole number, or leave it blank." });
+      return setProblem({ field: "tokens", text: "Enter a whole number of tokens up to 10,000,000,000, or leave it blank." });
     }
     clear();
     setBusy(true);
     try {
       // A code for a tool that doesn't start would only fail later, on the friend's side.
       for (const tool of picked) {
-        if (!setup.state(tool).ready && !(await setup.prepare(tool.id))) return;
+        if (!setup.state(tool).ready && !(await setup.prepare(tool.id))) {
+          setProblem({ field: "tools", text: `${tool.displayName} isn't ready yet — see the note above.` });
+          toolStatusRefs.current[tool.id]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          return;
+        }
       }
       const code = await onCreate({
         borrowerName: name.trim(),
@@ -142,11 +183,17 @@ export function ShareSheet({
     }
   }
 
-  const summary = `${shareText(policy, once)}${ends?.kind === "never" ? "" : `, ${endsText(ends, unit, "my")}`}`;
+  let summary: string;
+  if (dollarOverTime && ends?.kind === "after") {
+    const caps = [policy.maxCostUsd ? usdShort(policy.maxCostUsd) : null, policy.maxTokens ? `${compactTokens(policy.maxTokens)} tokens` : null].filter(Boolean);
+    summary = caps.length ? `${caps.join(" or ")} over ${durationText(ends.secs)}` : `${shareText(policy, once)}, ${endsText(ends, unit, "my")}`;
+  } else {
+    summary = `${shareText(policy, once)}${ends?.kind === "never" ? "" : `, ${endsText(ends, unit, "my")}`}`;
+  }
   const message = made && `Hey ${made.name}, you can use my ${toolNames}: ${summary}. Paste this into TokenShare:\n\n${made.code}`;
 
   return (
-    <Sheet title="Share with a friend" split onClose={onClose}>
+    <Sheet title="Share with a friend" split locked={busy || preparing} onClose={onClose}>
       <div className="card preview" style={color} aria-hidden="true">
         <span className="card-top">
           <span className="truncate">{(made?.name ?? name.trim()) || "Your friend"}</span>
@@ -156,12 +203,13 @@ export function ShareSheet({
         </span>
         <span className="text-[13px]" style={{ fontWeight: 500 }}>
           {unitText}
-          {lastsText && `, ${lastsText}`}
+          {!dollarOverTime && lastsText && `, ${lastsText}`}
         </span>
         <span className="mt-auto text-[13px]" style={{ fontWeight: 500 }}>
+          {inPlan && <span className="mb-1 block text-[11px] opacity-80">{percent === null ? "?%" : percentText(percent)} of your plan</span>}
           <Units limit={drawn} />
           {toolNames || "No tool picked"}
-          {usable(tokens) && `. At most ${compactTokens(tokens)} tokens`}
+          {validTokens !== null && `. At most ${compactTokens(validTokens)} tokens`}
           {floor > 0 && `. Stops if you hit ${floor}%`}
         </span>
       </div>
@@ -177,7 +225,7 @@ export function ShareSheet({
             <CopyButton text={message} onError={(text) => setProblem({ field: "all", text })}>
               Copy message
             </CopyButton>
-            <CopyButton text={made.code} className="btn solid" onError={(text) => setProblem({ field: "all", text })}>
+            <CopyButton buttonRef={copyCodeRef} text={made.code} className="btn solid" onError={(text) => setProblem({ field: "all", text })}>
               Copy code
             </CopyButton>
           </div>
@@ -187,7 +235,9 @@ export function ShareSheet({
               Copy setup instructions
             </CopyButton>
           </div>
-          <Problem>{problem?.text}</Problem>
+          <Problem agentGoal="share" onError={(text) => setProblem({ field: "all", text })}>
+            {problem?.text}
+          </Problem>
           <p className="mt-4">
             {setup.setup?.keepRunning
               ? "It works whenever this computer is on and awake, even with this window closed."
@@ -198,7 +248,7 @@ export function ShareSheet({
           </button>
         </div>
       ) : (
-        <form onSubmit={(event) => void submit(event)} noValidate>
+        <form className="share-form" onSubmit={(event) => void submit(event)} noValidate>
           <h2>Share with a friend</h2>
           <label className="label" htmlFor="friend-name">
             Who is it for?
@@ -233,13 +283,27 @@ export function ShareSheet({
             const at = setup.state(p);
             if (at.fix) {
               return (
-                <Problem key={p.id}>
-                  {p.displayName}: {at.text}. {at.fix}
-                </Problem>
+                <div
+                  key={p.id}
+                  ref={(node) => {
+                    toolStatusRefs.current[p.id] = node;
+                  }}
+                >
+                  <Problem agentGoal="share" onError={(text) => setProblem({ field: "all", text })}>
+                    {`${p.displayName}: ${at.text}. ${at.fix}`}
+                  </Problem>
+                </div>
               );
             }
             return at.ready ? null : (
-              <p key={p.id} className="muted mt-2 text-[13px]" role="status">
+              <p
+                key={p.id}
+                ref={(node) => {
+                  toolStatusRefs.current[p.id] = node;
+                }}
+                className="muted mt-2 text-[13px]"
+                role="status"
+              >
                 {setup.needsDownload(p.id) && !at.busy ? `${p.displayName} needs a ${DOWNLOAD} add-on before friends can use it.` : `${p.displayName}: ${at.text}.`}
               </p>
             );
@@ -319,7 +383,7 @@ export function ShareSheet({
                 </>
               ) : (
                 <p className="muted mt-2 text-[13px]">
-                  {ends?.kind === "reset" ? `They get this once. It doesn't refill.` : `Refills each time your ${windowName(unit)} resets.`}
+                  {once ? `They get this once. It doesn't refill.` : `Refills each time your ${windowName(unit)} resets.`}
                   {picked.length > 1 && " Counted separately per tool."}
                 </p>
               )}
@@ -373,7 +437,8 @@ export function ShareSheet({
 
           <button type="button" className="more" aria-expanded={more} onClick={() => setMore(!more)}>
             <ChevronRight size={15} aria-hidden="true" />
-            More limits
+            <span>More limits</span>
+            {!more && activeMore.length > 0 && <span className="muted font-normal">· {activeMore.join(" · ")}</span>}
           </button>
           {more && (
             <>
@@ -419,9 +484,11 @@ export function ShareSheet({
           )}
 
           <p className="mt-3">Prompts run on this computer as you. Only share with people you trust.</p>
-          <Problem>{problem?.text}</Problem>
-          <div className="actions">
-            <button type="button" className="btn" onClick={onClose}>
+          <Problem agentGoal="share" onError={(text) => setProblem({ field: "all", text })}>
+            {problem?.text}
+          </Problem>
+          <div className="actions sticky-actions">
+            <button type="button" className="btn" disabled={busy || preparing} onClick={onClose}>
               Cancel
             </button>
             <button type="submit" className="btn solid" disabled={busy || preparing}>
