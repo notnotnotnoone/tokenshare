@@ -53,12 +53,20 @@ function hasOwn(object: JsonObject, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(object, key);
 }
 
+/** Friends' tools use "ts-" ids and squad pools "squad-" ids. */
 function isOurs(id: string): boolean {
-  return id.startsWith("ts-");
+  return id.startsWith("ts-") || id.startsWith("squad-");
+}
+
+/** Guards "squad-" leftovers: a user could name their own provider that, so it must run our connector. */
+function runsOurConnector(entry: unknown): boolean {
+  const config = isObject(entry) ? entry.config : undefined;
+  const path = isObject(config) ? config.commandPath : undefined;
+  return typeof path === "string" && /(^|[\\/])tokenshare(-shim|-connector)?(\.cmd|\.exe)?$/i.test(path);
 }
 
 function assertOurs(id: string): void {
-  if (!isOurs(id)) throw new Error("Only TokenShare's providers (ids starting with ts-) can be changed");
+  if (!isOurs(id)) throw new Error("Only TokenShare's providers (ids starting with ts- or squad-) can be changed");
 }
 
 /** Resolves T3 Code's home folder from T3CODE_HOME, defaulting to ~/.t3. */
@@ -357,7 +365,8 @@ export async function repairT3(
     const instances = doc.value.providerInstances;
     if (isObject(instances)) {
       for (const key of Object.keys(instances)) {
-        if (isOurs(key) && !wanted.has(key)) {
+        const leftover = key.startsWith("ts-") || (isOurs(key) && runsOurConnector(instances[key]));
+        if (leftover && !wanted.has(key)) {
           doc = setPath(doc, ["providerInstances", key], undefined);
           changed.push(key);
         }
