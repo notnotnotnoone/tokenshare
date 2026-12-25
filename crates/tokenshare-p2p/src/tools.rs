@@ -21,7 +21,7 @@ const CLAUDE_HELPER: &str = "@agentclientprotocol/claude-agent-acp";
 const CLAUDE_HELPER_VERSION: &str = "0.118.1";
 /// The command new Claude Code entries use, which the helper provides.
 pub const CLAUDE_HELPER_COMMAND: &str = "claude-agent-acp";
-const MIN_NODE_MAJOR: u32 = 22;
+pub const MIN_NODE_MAJOR: u32 = 22;
 
 /// Long enough for a tool's first start after an install or a reboot.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
@@ -80,7 +80,7 @@ fn quiet_command(program: &Path) -> Command {
     cmd
 }
 
-fn uses_claude_helper(provider: &LocalProvider) -> bool {
+pub fn uses_claude_helper(provider: &LocalProvider) -> bool {
     provider.kind == ProviderKind::ClaudeCode && provider.command_path == CLAUDE_HELPER_COMMAND
 }
 
@@ -349,6 +349,19 @@ impl Talk {
     }
 }
 
+/// The first line a program prints for `--version`.
+pub async fn version_of(program: &Path) -> Option<String> {
+    let asked = quiet_command(program).arg("--version").stdin(Stdio::null()).kill_on_drop(true).output();
+    let out = tokio::time::timeout(Duration::from_secs(10), asked).await.ok()?.ok()?;
+    let said = String::from_utf8_lossy(&out.stdout);
+    said.lines().next().map(|l| clip(l.trim())).filter(|l| !l.is_empty())
+}
+
+pub fn node_is_new_enough(version: &str) -> bool {
+    let major = version.trim_start_matches('v').split('.').next();
+    major.and_then(|m| m.parse::<u32>().ok()).is_some_and(|m| m >= MIN_NODE_MAJOR)
+}
+
 /// Downloads the Claude helper into TokenShare's own folder, so nothing is installed globally.
 pub async fn install_claude_helper(data_dir: &Path) -> Result<()> {
     let need_node = || {
@@ -356,14 +369,7 @@ pub async fn install_claude_helper(data_dir: &Path) -> Result<()> {
     };
     let node = find_program("node").ok_or_else(need_node)?;
     let npm = find_program("npm").ok_or_else(need_node)?;
-    let version = quiet_command(&node).arg("--version").output().await?;
-    let major = String::from_utf8_lossy(&version.stdout)
-        .trim()
-        .trim_start_matches('v')
-        .split('.')
-        .next()
-        .and_then(|m| m.parse::<u32>().ok());
-    if major.map_or(true, |m| m < MIN_NODE_MAJOR) {
+    if !version_of(&node).await.is_some_and(|v| node_is_new_enough(&v)) {
         return Err(need_node());
     }
 

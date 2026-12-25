@@ -5987,6 +5987,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokenshare-cli"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde_json",
+ "tempfile",
+ "tokenshare-p2p",
+ "tokio",
+]
+
+[[package]]
 name = "tokenshare-core"
 version = "0.2.0"
 dependencies = [

@@ -2,7 +2,7 @@
   "bundle": {
     "active": true,
     "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
-    "externalBin": ["binaries/tokenshare-shim"],
+    "externalBin": ["binaries/tokenshare-shim", "binaries/tokenshare"],
     "shortDescription": "Share AI coding plans with friends",
     "macOS": {
       "minimumSystemVersion": "13.3",

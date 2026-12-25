@@ -1,3 +1,5 @@
+mod logs;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,10 +18,12 @@ use tokenshare_core::scoreboard::MemberScore;
 use tokenshare_core::t3_config::{default_t3_settings_path, remove_t3_acp_provider, t3_is_set_up};
 use tokenshare_p2p::codes::{self, CodePreview, CreateGrantInput, CreatedCode, Redeemed};
 use tokenshare_p2p::daemon::serve_daemon;
+use tokenshare_p2p::doctor::{self, Exam, Goal, Report};
+use tokenshare_p2p::local;
 use tokenshare_p2p::p2p::{spawn_background_sync, TokenShareNode};
 use tokenshare_p2p::quota_reader::{refresh_quotas, spawn_quota_reader};
 use tokenshare_p2p::squads::{self, ContributeInput, SquadView};
-use tokenshare_p2p::state::{ActiveSessionInfo, AppStore, BorrowedGrant};
+use tokenshare_p2p::state::{default_data_dir, ActiveSessionInfo, AppStore, BorrowedGrant};
 use tokenshare_p2p::tools::{self, ToolCheck};
 
 /// Passed when the app starts with the computer, so it goes to the tray without a window.
@@ -45,6 +49,8 @@ struct DashboardSnapshot {
     display_name: String,
     lending_enabled: bool,
     daemon_port: u16,
+    /// Why T3 Code can't reach TokenShare on this computer, while it can't.
+    port_problem: Option<String>,
     /// Typed in by the lender. Used only for tools missing from `provider_quotas`.
     lender_remaining_pct: Option<f64>,
     provider_quotas: HashMap<String, ProviderQuota>,
@@ -91,21 +97,14 @@ struct Setup {
     start_with_computer: Option<bool>,
 }
 
+/// The connector and the `tokenshare` command are installed next to the app.
+fn programs_folder() -> PathBuf {
+    let app = std::env::current_exe().ok();
+    app.and_then(|a| a.parent().map(PathBuf::from)).unwrap_or_default()
+}
+
 fn resolve_shim_path() -> PathBuf {
-    let exe_name = if cfg!(windows) {
-        "tokenshare-shim.exe"
-    } else {
-        "tokenshare-shim"
-    };
-    if let Ok(curr) = std::env::current_exe() {
-        if let Some(dir) = curr.parent() {
-            let sibling = dir.join(exe_name);
-            if sibling.exists() {
-                return sibling;
-            }
-        }
-    }
-    PathBuf::from(exe_name)
+    doctor::program(&programs_folder(), "tokenshare-shim")
 }
 
 fn quotas_url(port: u16) -> String {
@@ -153,16 +152,46 @@ async fn install_claude_helper(rt: State<'_, SharedRuntime>) -> Result<(), Strin
 /// Starts a tool the way a friend's session would, and remembers how it went.
 #[tauri::command]
 async fn test_tool(rt: State<'_, SharedRuntime>, provider_id: String) -> Result<ToolCheck, String> {
+    local::test_tool(&rt.node.store, &provider_id).await.map_err(told)
+}
+
+async fn examine(app: &AppHandle, rt: &SharedRuntime, goal: Goal, grant: Option<String>) -> Report {
     let store = &rt.node.store;
-    let provider = {
-        let state = store.inner.read().await;
-        let found = state.local_providers.iter().find(|p| p.id == provider_id);
-        found.cloned().ok_or("That tool was removed.")?
-    };
-    let check = tools::check_tool(&provider, &store.data_dir).await;
-    store.inner.write().await.tool_checks.insert(provider_id, check.clone());
-    store.save().await.map_err(|e| e.to_string())?;
-    Ok(check)
+    let state = store.inner.read().await.clone();
+    doctor::examine(Exam {
+        data_dir: store.data_dir.clone(),
+        programs: programs_folder(),
+        state: Ok(state),
+        goal,
+        grant,
+        deep: false,
+        start_with_computer: autostart_enabled(app),
+    })
+    .await
+}
+
+/// What is ready and what is in the way. Contacts a friend only when given their grant.
+#[tauri::command]
+async fn get_checks(
+    app: AppHandle,
+    rt: State<'_, SharedRuntime>,
+    goal: Goal,
+    grant_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    Ok(examine(&app, &rt, goal, grant_id).await.to_json())
+}
+
+/// A brief for the user's own agent, with what is wrong right now.
+#[tauri::command]
+async fn get_agent_prompt(
+    app: AppHandle,
+    rt: State<'_, SharedRuntime>,
+    goal: Goal,
+    problem: Option<String>,
+    grant_id: Option<String>,
+) -> Result<String, String> {
+    let report = examine(&app, &rt, goal, grant_id.clone()).await;
+    Ok(doctor::agent_prompt(&report, problem.as_deref(), grant_id.as_deref()))
 }
 
 #[tauri::command]
@@ -172,18 +201,18 @@ async fn set_background(
     keep_running: bool,
     start_with_computer: bool,
 ) -> Result<(), String> {
-    rt.node.store.inner.write().await.keep_running = keep_running;
-    rt.node.store.save().await.map_err(|e| e.to_string())?;
-    if autostart_enabled(&app).is_some_and(|on| on != start_with_computer) {
-        let autostart = app.autolaunch();
-        let changed = if start_with_computer {
-            autostart.enable()
-        } else {
-            autostart.disable()
-        };
-        changed.map_err(|e| e.to_string())?;
+    // Left alone where it can't be changed, such as in a development build.
+    let start = autostart_enabled(&app).map(|_| start_with_computer);
+    local::set_background(&rt.node.store, Some(keep_running), start).await.map_err(told)
+}
+
+fn change_autostart(app: &AppHandle, start: bool) -> Result<(), String> {
+    match autostart_enabled(app) {
+        None => Err("This build of TokenShare can't start with the computer.".into()),
+        Some(on) if on == start => Ok(()),
+        Some(_) if start => app.autolaunch().enable().map_err(|e| e.to_string()),
+        Some(_) => app.autolaunch().disable().map_err(|e| e.to_string()),
     }
-    Ok(())
 }
 
 fn show_window(app: &AppHandle) {
@@ -215,6 +244,7 @@ async fn get_dashboard(rt: State<'_, SharedRuntime>) -> Result<DashboardSnapshot
         display_name: guard.display_name.clone(),
         lending_enabled: guard.lending_enabled,
         daemon_port: port,
+        port_problem: rt.node.store.port_problem.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         lender_remaining_pct: guard.lender_remaining_pct,
         provider_quotas,
         quotas_url: quotas_url(port),
@@ -382,6 +412,8 @@ pub fn run() {
     tools::adopt_shell_path();
 
     let _ = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(logs::Log::open(&doctor::log_path(&default_data_dir())))
         .with_env_filter(EnvFilter::from_default_env().add_directive("info".parse().unwrap()))
         .try_init();
 
@@ -406,7 +438,17 @@ pub fn run() {
         })
         .setup(|app| {
             let store = AppStore::load(None)?;
+            if let Err(e) = store.hold() {
+                tracing::error!("{e:#}");
+            }
             let _ = store.shim_path.set(resolve_shim_path());
+            let handle = app.handle().clone();
+            let _ = store.autostart.set(Box::new(move |start| {
+                if let Some(start) = start {
+                    change_autostart(&handle, start)?;
+                }
+                Ok(autostart_enabled(&handle))
+            }));
             let daemon_port = tauri::async_runtime::block_on(async {
                 store.inner.read().await.daemon_port
             });
@@ -486,6 +528,8 @@ pub fn run() {
             get_setup,
             install_claude_helper,
             test_tool,
+            get_checks,
+            get_agent_prompt,
             set_background,
         ])
         .build(tauri::generate_context!())

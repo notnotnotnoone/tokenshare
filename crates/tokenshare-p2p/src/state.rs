@@ -95,7 +95,11 @@ impl Default for PersistedState {
     }
 }
 
+/// `TOKENSHARE_HOME` moves it, for trying things without touching the real one.
 pub fn default_data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("TOKENSHARE_HOME") {
+        return dir.into();
+    }
     dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".tokenshare")
@@ -146,6 +150,15 @@ impl Drop for UsingShare {
     }
 }
 
+/// Reads whether the app starts with the computer, after changing it when given a value.
+pub type Autostart = Box<dyn Fn(Option<bool>) -> Result<Option<bool>, String> + Send + Sync>;
+
+/// Whether the app has this folder open, even if its local port doesn't answer.
+pub fn is_held(data_dir: &Path) -> bool {
+    fs::File::open(data_dir.join("app.lock"))
+        .is_ok_and(|file| matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)))
+}
+
 #[derive(Clone)]
 pub struct AppStore {
     pub data_dir: PathBuf,
@@ -167,6 +180,11 @@ pub struct AppStore {
     pub(crate) refreshing: Arc<tokio::sync::Mutex<()>>,
     pub(crate) next_refresh: Arc<Mutex<Option<tokio::time::Instant>>>,
     saving: Arc<tokio::sync::Mutex<()>>,
+    /// Why T3 Code can't reach TokenShare on its local port, while it can't.
+    pub port_problem: Arc<Mutex<Option<String>>>,
+    /// Set by the desktop app, the only one that can change it.
+    pub autostart: Arc<OnceLock<Autostart>>,
+    held: Arc<OnceLock<fs::File>>,
 }
 
 impl AppStore {
@@ -199,7 +217,20 @@ impl AppStore {
             refreshing: Arc::default(),
             next_refresh: Arc::default(),
             saving: Arc::default(),
+            port_problem: Arc::default(),
+            autostart: Arc::default(),
+            held: Arc::default(),
         })
+    }
+
+    /// Claims the folder until this store is dropped, so the app and the command never overwrite
+    /// each other's saved state.
+    pub fn hold(&self) -> Result<()> {
+        let mut options = fs::OpenOptions::new();
+        let file = options.read(true).write(true).create(true).truncate(false).open(self.data_dir.join("app.lock"))?;
+        file.try_lock().context("Another TokenShare is using this folder")?;
+        let _ = self.held.set(file);
+        Ok(())
     }
 
     pub fn quota_readings(&self) -> HashMap<String, QuotaReading> {

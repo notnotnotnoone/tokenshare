@@ -62,6 +62,7 @@ struct Shim {
     from_lender: SplitStream<Socket>,
     stdout: Stdout,
     session_id: String,
+    grant: String,
     shadow_ref: String,
     git_sync: bool,
     project: Option<Project>,
@@ -102,6 +103,17 @@ async fn explain_and_exit(stdin: &mut Lines<BufReader<Stdin>>, why: &str) -> Res
     std::process::exit(1);
 }
 
+/// The error shows in a T3 Code thread, where any agent can pick it up from here.
+fn how_to_diagnose(grant: &str) -> String {
+    let name = if cfg!(windows) { "tokenshare.exe" } else { "tokenshare" };
+    let command = std::env::current_exe().ok().and_then(|own| Some(own.parent()?.join(name)));
+    let Some(command) = command.filter(|c| c.exists()) else {
+        return String::new();
+    };
+    let call = if cfg!(windows) { "& " } else { "" };
+    format!("\n\nTo diagnose: {call}\"{}\" doctor --grant {grant}", command.display())
+}
+
 async fn write_line(stdout: &mut Stdout, line: &str) -> Result<()> {
     stdout.write_all(line.as_bytes()).await?;
     stdout.write_all(b"\n").await?;
@@ -118,19 +130,20 @@ impl Shim {
         let url = format!("{}/ws/acp/{}", base.trim_end_matches('/'), args.grant);
         let (socket, _) = tokio_tungstenite::connect_async(&url)
             .await
-            .map_err(|_| anyhow!("TokenShare isn't running on this computer. Open it, then try again."))?;
+            .map_err(|_| anyhow!("TokenShare isn't running on this computer. Open it, then try again.{}", how_to_diagnose(&args.grant)))?;
         let (to_lender, mut from_lender) = socket.split();
 
         let session_id = loop {
             match from_lender.next().await {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str(&text)? {
                     LenderToBorrowerFrame::Ready { session_id, .. } => break session_id,
-                    LenderToBorrowerFrame::Denied { message, .. }
-                    | LenderToBorrowerFrame::Error { message } => bail!(message),
+                    // A limit that was reached is an answer, not something to repair.
+                    LenderToBorrowerFrame::Denied { message, .. } => bail!(message),
+                    LenderToBorrowerFrame::Error { message } => bail!("{message}{}", how_to_diagnose(&args.grant)),
                     _ => bail!("Your friend's TokenShare gave an unexpected answer. Update both apps."),
                 },
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-                _ => bail!("The connection to your friend's computer closed."),
+                _ => bail!("The connection to your friend's computer closed.{}", how_to_diagnose(&args.grant)),
             }
         };
         Ok(Self {
@@ -139,6 +152,7 @@ impl Shim {
             stdout: tokio::io::stdout(),
             shadow_ref: git_sync::shadow_ref_name(&session_id),
             session_id,
+            grant: args.grant.clone(),
             git_sync: !args.no_git_sync,
             project: None,
             notice: None,
@@ -268,15 +282,15 @@ impl Shim {
     ) -> Result<Option<LenderToBorrowerFrame>> {
         let why = match message {
             Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
-                Ok(LenderToBorrowerFrame::Denied { message, .. })
-                | Ok(LenderToBorrowerFrame::Error { message }) => message,
+                Ok(LenderToBorrowerFrame::Denied { message, .. }) => message,
+                Ok(LenderToBorrowerFrame::Error { message }) => format!("{message}{}", how_to_diagnose(&self.grant)),
                 Ok(frame) => return Ok(Some(frame)),
                 Err(_) => return Ok(None),
             },
             Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Binary(_) | Message::Frame(_))) => {
                 return Ok(None)
             }
-            _ => "The connection to your friend's computer closed.".to_string(),
+            _ => format!("The connection to your friend's computer closed.{}", how_to_diagnose(&self.grant)),
         };
         for id in std::mem::take(&mut self.pending).into_keys() {
             let reply = acp::error_reply(&id, FAILED, &why).to_string();

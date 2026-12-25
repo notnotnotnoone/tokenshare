@@ -28,43 +28,182 @@ fn one_at_a_time() -> MutexGuard<'static, ()> {
     EDITING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Reads T3 Code's settings, lets `change` edit one of its maps, and saves them atomically.
+/// Reads T3 Code's settings, lets `change` edit them, and saves them atomically if it did.
 /// Preserves everything else and writes a `.tokenshare.bak` backup before modifying.
-fn edit_t3_map(
+fn edit_t3(
     settings_path: &Path,
-    key: &str,
-    change: impl FnOnce(&mut Map<String, Value>),
+    change: impl FnOnce(&mut Map<String, Value>) -> Result<()>,
 ) -> Result<()> {
     let _editing = one_at_a_time();
-    let mut root: Value = if settings_path.exists() {
+    let (raw, before) = if settings_path.exists() {
         let raw = fs::read_to_string(settings_path)
             .with_context(|| format!("read T3 settings at {}", settings_path.display()))?;
-        let backup_path = settings_path.with_extension("json.tokenshare.bak");
-        let _ = fs::write(&backup_path, &raw);
-        serde_json::from_str(&raw).context("parse T3 settings.json")?
+        let before = serde_json::from_str(&raw).context("parse T3 settings.json")?;
+        (Some(raw), before)
     } else if settings_path.parent().is_some_and(Path::exists) {
-        json!({})
+        (None, json!({}))
     } else {
         // Creating the folder would report success with no T3 Code there to read it.
         anyhow::bail!("T3 Code is not set up on this computer");
     };
 
+    let mut root: Value = before.clone();
     let obj = root
         .as_object_mut()
         .ok_or_else(|| anyhow::anyhow!("T3 settings.json root must be a JSON object"))?;
+    change(obj)?;
+    if root == before {
+        return Ok(());
+    }
 
-    let map = obj
-        .entry(key)
-        .or_insert_with(|| Value::Object(Map::new()))
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("{key} must be a JSON object"))?;
-    change(map);
-
+    if let Some(raw) = raw {
+        fs::write(settings_path.with_extension("json.tokenshare.bak"), raw)
+            .context("back up T3 settings.json")?;
+    }
     let serialized = serde_json::to_string_pretty(&root)?;
     let tmp_path = settings_path.with_extension("json.tokenshare.tmp");
     fs::write(&tmp_path, serialized)?;
     fs::rename(&tmp_path, settings_path)?;
     Ok(())
+}
+
+fn map_in<'a>(root: &'a mut Map<String, Value>, key: &str) -> Result<&'a mut Map<String, Value>> {
+    root.entry(key)
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("{key} must be a JSON object"))
+}
+
+fn edit_t3_map(
+    settings_path: &Path,
+    key: &str,
+    change: impl FnOnce(&mut Map<String, Value>),
+) -> Result<()> {
+    edit_t3(settings_path, |root| {
+        change(map_in(root, key)?);
+        Ok(())
+    })
+}
+
+/// A borrowed tool that belongs in T3 Code.
+#[derive(Debug, Clone, PartialEq)]
+pub struct T3Entry {
+    pub provider_id: String,
+    pub display_name: String,
+    /// What the connector is started with: a grant or a squad's pool.
+    pub grant_id: String,
+}
+
+/// What T3 Code has for TokenShare, compared with what it should have.
+#[derive(Debug, Default, PartialEq)]
+pub struct T3Match {
+    /// Provider ids that aren't there.
+    pub missing: Vec<String>,
+    /// Provider ids that start the wrong program, or start it with the wrong arguments.
+    pub outdated: Vec<String>,
+    /// Provider ids switched off in T3 Code.
+    pub switched_off: Vec<String>,
+    pub usage_connected: bool,
+}
+
+fn quotas_url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/quotas")
+}
+
+fn has_usage_source(root: &Map<String, Value>, url: &str) -> bool {
+    let sources = root.get("usageLimitSources").and_then(Value::as_object);
+    sources.is_some_and(|s| s.values().any(|v| v.get("url").and_then(Value::as_str) == Some(url)))
+}
+
+fn starts_connector(entry: &Value, shim: &Path, grant_id: &str, port: u16) -> bool {
+    entry["driver"] == "acpRegistry" && entry["config"] == connector_config(shim, grant_id, port)
+}
+
+/// Compares T3 Code's settings with what TokenShare needs there. Changes nothing.
+pub fn inspect_t3(settings_path: &Path, entries: &[T3Entry], shim: &Path, port: u16) -> Result<T3Match> {
+    let root: Value = if settings_path.exists() {
+        let raw = fs::read_to_string(settings_path).context("T3 Code's settings can't be read")?;
+        serde_json::from_str(&raw).context("T3 Code's settings.json isn't valid JSON")?
+    } else {
+        json!({})
+    };
+    let root = root.as_object().context("T3 Code's settings.json isn't a JSON object")?;
+    let mut found = T3Match {
+        usage_connected: has_usage_source(root, &quotas_url(port)),
+        ..Default::default()
+    };
+    for entry in entries {
+        let id = sanitize_t3_id(&entry.provider_id);
+        match root.get("providerInstances").and_then(|p| p.get(&id)) {
+            None => found.missing.push(id),
+            Some(at) => {
+                if !starts_connector(at, shim, &entry.grant_id, port) {
+                    found.outdated.push(id.clone());
+                }
+                if at["enabled"] == json!(false) {
+                    found.switched_off.push(id);
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Adds or corrects TokenShare's own entries, in one edit with one backup. Names and switches the
+/// user changed in T3 Code stay as they are. Returns the provider ids it changed.
+pub fn repair_t3(settings_path: &Path, entries: &[T3Entry], shim: &Path, port: u16) -> Result<Vec<String>> {
+    let mut changed = Vec::new();
+    edit_t3(settings_path, |root| {
+        let instances = map_in(root, "providerInstances")?;
+        for entry in entries {
+            let id = sanitize_t3_id(&entry.provider_id);
+            match instances.get_mut(&id).and_then(Value::as_object_mut) {
+                Some(at) => {
+                    if starts_connector(&Value::Object(at.clone()), shim, &entry.grant_id, port) {
+                        continue;
+                    }
+                    at.insert("driver".into(), "acpRegistry".into());
+                    at.insert("config".into(), connector_config(shim, &entry.grant_id, port));
+                }
+                None => {
+                    let new = provider_instance(&entry.display_name, shim, &entry.grant_id, port);
+                    instances.insert(id.clone(), new);
+                }
+            }
+            changed.push(id);
+        }
+        if !entries.is_empty() {
+            let url = quotas_url(port);
+            if !has_usage_source(root, &url) {
+                map_in(root, "usageLimitSources")?.insert("tokenshare".into(), usage_source(&url));
+            }
+        }
+        Ok(())
+    })?;
+    Ok(changed)
+}
+
+fn usage_source(url: &str) -> Value {
+    json!({ "kind": "http", "label": "TokenShare", "url": url, "enabled": true })
+}
+
+fn connector_config(shim: &Path, grant_id: &str, port: u16) -> Value {
+    let mut args = vec!["--grant".to_string(), grant_id.to_string()];
+    if port != 4242 {
+        args.push("--daemon-url".to_string());
+        args.push(format!("http://127.0.0.1:{port}"));
+    }
+    json!({ "source": "local", "commandPath": shim.to_string_lossy(), "commandArgs": args })
+}
+
+fn provider_instance(display_name: &str, shim: &Path, grant_id: &str, port: u16) -> Value {
+    json!({
+        "driver": "acpRegistry",
+        "displayName": display_name,
+        "enabled": true,
+        "usageAccess": "allowed",
+        "config": connector_config(shim, grant_id, port)
+    })
 }
 
 /// Adds TokenShare to T3 Code's usage providers, so borrowed limits show up there.
@@ -74,10 +213,7 @@ pub fn upsert_t3_usage_source(settings_path: &Path, quotas_url: &str) -> Result<
         if sources.values().any(|s| s.get("url").and_then(Value::as_str) == Some(quotas_url)) {
             return;
         }
-        sources.insert(
-            "tokenshare".into(),
-            json!({ "kind": "http", "label": "TokenShare", "url": quotas_url, "enabled": true }),
-        );
+        sources.insert("tokenshare".into(), usage_source(quotas_url));
     })
 }
 
@@ -91,23 +227,7 @@ pub fn upsert_t3_acp_provider(
     daemon_port: u16,
 ) -> Result<()> {
     let safe_id = sanitize_t3_id(provider_instance_id);
-    let mut args = vec!["--grant".to_string(), grant_id.to_string()];
-    if daemon_port != 4242 {
-        args.push("--daemon-url".to_string());
-        args.push(format!("http://127.0.0.1:{}", daemon_port));
-    }
-
-    let instance = json!({
-        "driver": "acpRegistry",
-        "displayName": display_name,
-        "enabled": true,
-        "usageAccess": "allowed",
-        "config": {
-            "source": "local",
-            "commandPath": shim_command_path.to_string_lossy(),
-            "commandArgs": args
-        }
-    });
+    let instance = provider_instance(display_name, shim_command_path, grant_id, daemon_port);
     edit_t3_map(settings_path, "providerInstances", |instances| {
         instances.insert(safe_id, instance);
     })
@@ -162,6 +282,48 @@ mod tests {
         upsert_t3_usage_source(&path, url).unwrap();
         assert!(sources().get("tokenshare").is_none());
         assert_eq!(sources()["mine"]["enabled"], json!(false));
+    }
+
+    #[test]
+    fn repairs_only_its_own_entries_and_backs_up_once() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("settings.json");
+        let shim = Path::new("/new/tokenshare-shim");
+        let entry = |id: &str| T3Entry {
+            provider_id: id.into(),
+            display_name: format!("{id} name"),
+            grant_id: format!("{id}-grant"),
+        };
+        let entries = [entry("ts-moved"), entry("ts-gone")];
+        let original = r#"{"providerInstances":{
+            "codex":{"driver":"codex"},
+            "ts-moved":{"driver":"acpRegistry","displayName":"Mine","enabled":false,
+              "config":{"source":"local","commandPath":"/old/tokenshare-shim","commandArgs":["--grant","ts-moved-grant"]}}}}"#;
+        fs::write(&path, original).unwrap();
+
+        let found = inspect_t3(&path, &entries, shim, 4242).unwrap();
+        assert_eq!(found.missing, ["ts-gone"]);
+        assert_eq!(found.outdated, ["ts-moved"]);
+        assert_eq!(found.switched_off, ["ts-moved"]);
+        assert!(!found.usage_connected);
+
+        assert_eq!(repair_t3(&path, &entries, shim, 4242).unwrap(), ["ts-moved", "ts-gone"]);
+        let found = inspect_t3(&path, &entries, shim, 4242).unwrap();
+        assert!(found.missing.is_empty() && found.outdated.is_empty() && found.usage_connected);
+        let after: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(after["providerInstances"]["codex"], json!({ "driver": "codex" }));
+        assert_eq!(after["providerInstances"]["ts-moved"]["displayName"], "Mine");
+        assert_eq!(after["providerInstances"]["ts-moved"]["enabled"], json!(false));
+
+        // A second run has nothing to do, so the backup still holds the original.
+        assert!(repair_t3(&path, &entries, shim, 4242).unwrap().is_empty());
+        let backup = fs::read_to_string(path.with_extension("json.tokenshare.bak")).unwrap();
+        assert_eq!(backup, original);
+
+        fs::write(&path, "{ not json").unwrap();
+        assert!(inspect_t3(&path, &entries, shim, 4242).is_err());
+        assert!(repair_t3(&path, &entries, shim, 4242).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
     }
 
     #[test]

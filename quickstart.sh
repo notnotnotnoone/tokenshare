@@ -24,8 +24,8 @@ else
   echo "[1/3] Frontend dependencies already installed."
 fi
 
-echo "[2/3] Building tokenshare-shim (Local ACP bridge for T3 Code)..."
-cargo build -p tokenshare-shim
+echo "[2/3] Building the T3 Code connector and the tokenshare command..."
+cargo build -p tokenshare-shim -p tokenshare-cli
 
 echo "[3/3] Launching TokenShare desktop app..."
 echo "      T3 Code HTTP Quota Source: http://127.0.0.1:4242/quotas"

@@ -27,8 +27,8 @@ if (-not (Test-Path "node_modules")) {
     Write-Host "[1/3] Frontend dependencies already installed." -ForegroundColor DarkGray
 }
 
-Write-Host "[2/3] Building tokenshare-shim (Local ACP bridge for T3 Code)..." -ForegroundColor Cyan
-cargo build -p tokenshare-shim
+Write-Host "[2/3] Building the T3 Code connector and the tokenshare command..." -ForegroundColor Cyan
+cargo build -p tokenshare-shim -p tokenshare-cli
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "[3/3] Launching TokenShare desktop app..." -ForegroundColor Cyan

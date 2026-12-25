@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/tokenshare-cli",
     "crates/tokenshare-core",
     "crates/tokenshare-p2p",
     "crates/tokenshare-shim",

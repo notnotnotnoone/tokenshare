@@ -14,6 +14,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokenshare_core::grant::{Grant, GrantPolicy, LocalProvider, PolicyMode, ProviderKind};
 use tokenshare_core::ticket::GrantTicket;
 use tokenshare_p2p::daemon::build_router;
+use tokenshare_p2p::doctor::{try_borrowed, Status};
 use tokenshare_p2p::p2p::{judge_grant, TokenShareNode};
 use tokenshare_p2p::state::{AppStore, BorrowedGrant};
 
@@ -268,11 +269,20 @@ async fn problems_are_explained_in_t3_code() {
     t3.close().await;
     pair.settled().await;
 
+    // Trying the borrowed tool opens a session the same way, and costs nothing.
+    let connector = Path::new(env!("CARGO_BIN_EXE_tokenshare-shim"));
+    let checks = pair.root.path().join("checks");
+    let tried = try_borrowed(connector, &checks, &pair.grant.id, pair.port).await;
+    assert_eq!(tried.status, Status::Ok, "{tried:?}");
+    pair.settled().await;
+
     // A tool that isn't there fails the first request with what to do.
     pair.lender.store.inner.write().await.local_providers[0].command_path = "no-such-tool".into();
     let (_, hello) = pair.t3().ask("initialize", json!({ "protocolVersion": 1 })).await;
     let message = hello["error"]["message"].as_str().unwrap();
     assert!(message.contains("Set up and test"), "{message}");
+    let tried = try_borrowed(connector, &checks, &pair.grant.id, pair.port).await;
+    assert!(tried.status == Status::Friend && tried.message_for_friend.is_some() && tried.detail.contains("Set up and test"), "{tried:?}");
 
     // So does TokenShare not running.
     let (_, hello) = T3::start(&pair.grant.id, 1).ask("initialize", json!({})).await;
