@@ -4,6 +4,10 @@ import { Options } from "./ui";
 
 export const HOUR = 3600;
 export const DAY = 24 * HOUR;
+export const MIN_DURATION_SECS = 60;
+export const MAX_DURATION_SECS = 365 * DAY;
+
+const PLAIN_NUMBER = /^\d+(?:\.\d+)?$/;
 
 type Pick = "reset-session" | "reset-weekly" | "never" | "custom" | number;
 
@@ -29,13 +33,30 @@ export function fitLasts(value: Lasts, resets: PlanWindow[]): Lasts {
   return { ...value, pick: resets.length ? `reset-${resets[0]}` : 7 * DAY };
 }
 
-/** Null when a typed length makes no sense. */
-export function endsOf({ pick, count, unit }: Lasts): Ends | null {
+/** Plain-English validation message for custom durations, or null when valid. */
+export function endsError({ pick, count, unit }: Lasts): string | null {
+  if (pick !== "custom") return null;
+  const clean = count.trim();
+  if (!clean || !PLAIN_NUMBER.test(clean)) return "Enter how long it should last as a plain number.";
+  const value = Number(clean);
+  const secs = Math.round(value * unit);
+  if (!Number.isFinite(secs) || secs < MIN_DURATION_SECS) return "Duration must be at least 1 minute.";
+  if (secs > MAX_DURATION_SECS) return "Duration can be at most 365 days.";
+  return null;
+}
+
+/** Null when a typed length makes no sense or is out of bounds (1 minute to 365 days). */
+export function endsOf(value: Lasts): Ends | null {
+  const { pick, count, unit } = value;
   if (pick === "never") return { kind: "never" };
   if (pick === "reset-session") return { kind: "reset", window: "session" };
   if (pick === "reset-weekly") return { kind: "reset", window: "weekly" };
-  const secs = pick === "custom" ? Math.round(Number(count.trim() || NaN) * unit) : pick;
-  return secs >= 60 && Number.isFinite(secs) ? { kind: "after", secs } : null;
+  if (pick === "custom") {
+    if (endsError(value)) return null;
+    const secs = Math.round(Number(count.trim()) * unit);
+    return { kind: "after", secs };
+  }
+  return pick >= MIN_DURATION_SECS && pick <= MAX_DURATION_SECS && Number.isFinite(pick) ? { kind: "after", secs: pick } : null;
 }
 
 /** "for 7 days", "until your weekly limit resets". `shared` is the limit already named beside it. */

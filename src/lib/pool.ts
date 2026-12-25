@@ -77,20 +77,25 @@ export function poolRows(data: DashboardSnapshot, squad: Squad, now: number): Po
         const amount = (size * (left ?? 0)) / 100;
 
         let status = "Nobody's on it";
+        const drainedPct = Math.round(share.ownerUsedPercent);
         if (stopped) status = stopped;
-        else if (share.ownerUsedPercent >= 1) status = yours ? "You're draining this yourself" : `${owner.name} is using into it`;
-        else if (next.has(share.grantId)) status = "Your next thread runs here";
+        else if (share.ownerUsedPercent >= 1) {
+          status = yours ? `You used ${drainedPct}% of this yourself` : `${owner.name} is eating into this (${drainedPct}%)`;
+        } else if (next.has(share.grantId)) {
+          status = "Your next thread runs here";
+        }
         if (users.length) {
           const on = `${joinNames(users)} ${users.length > 1 || youOn ? "are" : "is"} on it now`;
           status = stopped || share.ownerUsedPercent >= 1 ? `${on}. ${status}` : on;
         }
+        const suffix = owner.online ? "left" : "last seen";
         return {
           share,
           owner,
           yours,
           name: `${yours ? "Your" : `${owner.name}'s`} ${share.tool}`,
           left,
-          leftText: left === null ? "?" : share.planShare ? `${tidy(amount)}% left` : `${usdShort(Math.round(amount * 100) / 100)} left`,
+          leftText: left === null ? "?" : share.planShare ? `${tidy(amount)}% ${suffix}` : `${usdShort(Math.round(amount * 100) / 100)} ${suffix}`,
           usable: !stopped,
           users,
           youOn,
@@ -106,13 +111,16 @@ export function poolRows(data: DashboardSnapshot, squad: Squad, now: number): Po
 /** Who is on whose plan now, in one sentence. */
 export function poolHeadline(rows: PoolRow[]): string {
   if (!rows.length) return "Nothing in the pool yet. Go first.";
-  const you = rows.find((r) => r.youOn);
-  const onYours = rows.find((r) => r.yours && r.users.some((u) => u !== "You"));
+  const youOnRows = rows.filter((r) => r.youOn);
+  const onYours = rows.find((r) => r.yours && r.users.some((u) => u !== "You") && !youOnRows.includes(r));
   const lower = (name: string) => name.replace(/^Your /, "your ");
   const visitors = (r: PoolRow) => r.users.filter((u) => u !== "You");
   const say = (r: PoolRow) => `${joinNames(visitors(r))} ${visitors(r).length > 1 ? "are" : "is"} on ${lower(r.name)}`;
-  if (you) return `You're on ${lower(you.name)}${onYours && onYours !== you ? `, and ${say(onYours)}` : ""}`;
-  const busy = onYours ?? rows.find((r) => r.users.length);
+  if (youOnRows.length) {
+    const names = joinNames(youOnRows.map((r) => lower(r.name)));
+    return `You're on ${names}${onYours ? `, and ${say(onYours)}` : ""}`;
+  }
+  const busy = rows.find((r) => r.yours && r.users.some((u) => u !== "You")) ?? rows.find((r) => r.users.length);
   if (busy) return say(busy);
   return rows.some((r) => r.usable) ? "Nobody's using the pool right now" : "Nothing in the pool can be used right now";
 }

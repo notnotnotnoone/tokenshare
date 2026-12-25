@@ -1,10 +1,26 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { CodePreview, DashboardSnapshot, Ends, Goal, Grant, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck } from "../types";
 
-export const inDesktopApp = isTauri();
+/** What the Electron preload script puts on the window. Errors come back as text, not thrown. */
+export interface DesktopBridge {
+  invoke(command: string, args?: Record<string, unknown>): Promise<{ ok: true; result: unknown } | { ok: false; error: string }>;
+}
+
+declare global {
+  interface Window {
+    tokenshare?: DesktopBridge;
+  }
+}
+
+const bridge = typeof window === "undefined" ? undefined : window.tokenshare;
+
+export const inDesktopApp = !!bridge;
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  if (inDesktopApp) return invoke<T>(command, args);
+  if (bridge) {
+    const reply = await bridge.invoke(command, args);
+    if (!reply.ok) throw reply.error;
+    return reply.result as T;
+  }
   if (import.meta.env.DEV) {
     const { sampleInvoke } = await import("./sample");
     return (await sampleInvoke(command, args ?? {})) as T;
@@ -70,9 +86,11 @@ Its own window couldn't gather more. The \`tokenshare\` command next to the app 
 
 Ask me before installing anything. Never ask me to paste a TS- or SQ- code here.`;
 
-/** Whether an agent could do something about an error, unlike a mistyped code or a missing name. */
+/** Whether an agent could do something about an error, unlike a mistyped code, expired invite, or missing input. */
 export function agentCanHelp(message: string) {
-  return !/^(That code|This code|This is your own code|That squad|Add |Enter |Pick |Limits have|Couldn't reach the clipboard)|no longer exists/.test(message);
+  return !/^(That code|This code|This is your own code|That squad|That duration|This page only works|There's no code|You're already in|You already have|Someone has already started|TokenShare can't read|Add |Enter |Pick |Give |Switch to dollars|Duration |Limits have|Couldn't reach the clipboard)|no longer exists|isn't ready to share yet\. Open Settings/.test(
+    message,
+  );
 }
 
 export const api = {
@@ -82,6 +100,7 @@ export const api = {
     call<void>("set_profile", { displayName, lenderRemainingPct }),
   setLending: (enabled: boolean) => call<void>("set_lending_enabled", { enabled }),
   addProvider: (input: AddProviderInput) => call<LocalProvider>("add_local_provider", { input }),
+  removeProvider: (providerId: string) => call<void>("remove_local_provider", { providerId }),
   createGrant: (input: CreateGrantInput) => call<{ grants: Grant[]; ticketCode: string }>("create_grant", { input }),
   grantCode: (grantId: string) => call<string>("get_grant_ticket", { grantId }),
   /** Ends the whole code, so every tool it covers. */
@@ -92,6 +111,8 @@ export const api = {
   createSquad: (name: string) => call<Squad>("create_squad", { name }),
   squadCode: (squadId: string) => call<string>("get_squad_code", { squadId }),
   contribute: (input: ContributeInput) => call<void>("contribute_to_squad", { input }),
+  undoContribution: (squadId: string, grantId: string, previousPercent: number | null) =>
+    call<void>("undo_squad_contribution", { squadId, grantId, previousPercent }),
   /** Takes back one share, or everything you put in when `grantId` is null. */
   takeBack: (squadId: string, grantId: string | null) => call<void>("take_back_from_squad", { squadId, grantId }),
   leaveSquad: (squadId: string) => call<void>("leave_squad", { squadId }),
@@ -106,6 +127,7 @@ export const api = {
     call<string>("get_agent_prompt", { goal, problem: problem ?? null, grantId: grantId ?? null }).catch(() => fallbackPrompt(problem)),
   setBackground: (keepRunning: boolean, startWithComputer: boolean) =>
     call<void>("set_background", { keepRunning, startWithComputer }),
+  acknowledgeStateRecovery: () => call<void>("acknowledge_state_recovery"),
 };
 
 /** Turns backend errors into something a person can act on. */
@@ -117,7 +139,34 @@ export function explain(error: unknown): string {
   if (/unsupported ticket version/i.test(raw)) {
     return "This code came from a different version of TokenShare. You both need the same one.";
   }
+  if (/own (code|ticket|grant)|cannot redeem your own|self[- ]?redeem/i.test(raw)) {
+    return "This is your own code. Send it to a friend instead.";
+  }
+  if (/already (a member|in (this|that) squad)/i.test(raw)) {
+    return "You're already in that squad.";
+  }
+  if (/(grant|ticket|code).*(expired|has expired)/i.test(raw)) {
+    return "This code has expired. Ask your friend for a new one.";
+  }
+  if (/(grant|ticket|code).*(revoked|already ended)/i.test(raw)) {
+    return "This code has been ended. Ask your friend for a new one.";
+  }
   if (/Grant not found/i.test(raw)) return "That code no longer exists.";
   if (/Local provider .* not found/i.test(raw)) return "That tool isn't set up on this computer any more.";
+  if (/invalid time value/i.test(raw)) {
+    return "That duration is out of range. Pick something between 1 minute and 365 days.";
+  }
+  if (/already used|cannot undo.*used|usedPercent/i.test(raw)) {
+    return "Someone has already started using that share, so it can't be undone.";
+  }
+  if (/address already in use|eaddrinuse|port \d+.*in use/i.test(raw)) {
+    return "Another program is already using TokenShare's local port.";
+  }
+  if (/timed?\s*out|connection refused|econnrefused|quic|iroh|relay|unreachable|network is down|failed to connect/i.test(raw)) {
+    return "Couldn't reach the other computer. Check that both are online and TokenShare is open.";
+  }
+  if (/sqlite|database is locked|permission denied|access is denied|disk full|no space left/i.test(raw)) {
+    return "TokenShare couldn't save its local data. Check disk space and folder permissions.";
+  }
   return raw;
 }

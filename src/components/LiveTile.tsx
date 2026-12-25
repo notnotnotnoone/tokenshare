@@ -16,12 +16,14 @@ export function LiveTile({
   friends,
   history,
   lending,
+  lendingBusy,
   now,
   onLending,
 }: {
   friends: Friend[];
   history: TurnHistory;
   lending: boolean;
+  lendingBusy?: boolean;
   now: number;
   onLending: (enabled: boolean) => void;
 }) {
@@ -59,8 +61,8 @@ export function LiveTile({
           </div>
         </div>
         {!lending && (
-          <button type="button" className="go" onClick={() => onLending(true)}>
-            Resume sharing
+          <button type="button" className="go" disabled={lendingBusy} onClick={() => onLending(true)}>
+            {lendingBusy ? "Resuming..." : "Resume sharing"}
           </button>
         )}
       </section>
@@ -72,7 +74,7 @@ export function LiveTile({
   const sizes = history[friend.session.grantId] ?? [];
   const biggest = Math.max(...sizes, 0);
   const windowMs = (friend.windowSecs ?? 0) * 1000;
-  const gone = friend.resetsAt && windowMs ? Math.min(1, 1 - (friend.resetsAt - now) / windowMs) : 0;
+  const gone = friend.resetsAt && windowMs ? Math.max(0, Math.min(1, 1 - (friend.resetsAt - now) / windowMs)) : 0;
 
   return (
     <section key={friend.id} className="tile live on" style={friend.color}>
@@ -82,11 +84,26 @@ export function LiveTile({
       </div>
       {live.length > 1 && (
         <div className="who" role="group" aria-label="Who to show">
-          {live.slice(0, 3).map((f) => (
-            <button key={f.id} type="button" aria-pressed={f === friend} onClick={() => setFocus(f.id)}>
-              {f.name}
-            </button>
-          ))}
+          {live.length <= 3 ? (
+            live.map((f) => (
+              <button key={f.id} type="button" aria-pressed={f === friend} title={f.name} onClick={() => setFocus(f.id)}>
+                {f.name}
+              </button>
+            ))
+          ) : (
+            <select
+              className="who-select"
+              aria-label={`Choose from ${live.length} active friends`}
+              value={friend.id}
+              onChange={(event) => setFocus(event.target.value)}
+            >
+              {live.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name} · {f.session?.providerLabel} ({live.length} live)
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       )}
       <div className="num" style={{ "--len": Math.max(5, value.length) } as CSSProperties}>
@@ -113,7 +130,7 @@ export function LiveTile({
           <i style={{ width: `${gone * 100}%` }} />
         </div>
       </div>
-      {friend.squad && <p className="mt-2 text-[12px]">Everyone in {friend.squad}, this window</p>}
+      {friend.squad && <p className="mt-1.5 text-[12px]">Everyone in {friend.squad}, this window</p>}
       <div className="stats">
         <span>
           Turns<b>{friend.turns.toLocaleString("en-US")}</b>
@@ -126,12 +143,27 @@ export function LiveTile({
         </span>
       </div>
       {friend.stopped && (
-        <p className="mt-2" style={{ fontWeight: 550 }}>
+        <p className="mt-1.5 text-[12.5px]" style={{ fontWeight: 550 }}>
           {friend.status}. This turn can finish.
         </p>
       )}
-      <button type="button" className="go" onClick={() => onLending(!lending)}>
-        {lending ? "Pause sharing with everyone" : "Resume sharing"}
+      <button
+        type="button"
+        className="go"
+        disabled={lendingBusy}
+        aria-label={lending ? "Pause sharing with everyone" : "Resume sharing"}
+        onClick={() => onLending(!lending)}
+      >
+        {lendingBusy ? (
+          lending ? "Pausing..." : "Resuming..."
+        ) : lending ? (
+          <>
+            <span className="go-full">Pause sharing with everyone</span>
+            <span className="go-short">Pause all sharing</span>
+          </>
+        ) : (
+          "Resume sharing"
+        )}
       </button>
     </section>
   );

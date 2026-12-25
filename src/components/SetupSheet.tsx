@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { explain } from "../lib/api";
+import { joinNames } from "../lib/model";
 import type { SetupTools } from "../lib/useSetup";
 import type { LocalProvider } from "../types";
 import { AgentPrompt, Problem, Sheet } from "./ui";
@@ -9,19 +10,29 @@ export function SetupSheet({
   tools,
   setup: s,
   onShare,
+  onDone,
   onClose,
 }: {
   tools: LocalProvider[];
   setup: SetupTools;
   onShare: () => void;
+  onDone: () => void;
   onClose: () => void;
 }) {
   const [skipped, setSkipped] = useState<string[]>([]);
-  const [keepRunning, setKeepRunning] = useState(true);
-  const [startWithComputer, setStartWithComputer] = useState(true);
+  const [keepRunning, setKeepRunning] = useState(() => s.setup?.keepRunning ?? true);
+  const [startWithComputer, setStartWithComputer] = useState(() => s.setup?.startWithComputer ?? true);
+  const [bgTouched, setBgTouched] = useState(false);
   const [finished, setFinished] = useState(false);
   const [problem, setProblem] = useState("");
   const [working, setWorking] = useState(false);
+
+  useEffect(() => {
+    if (s.setup && !bgTouched) {
+      setKeepRunning(s.setup.keepRunning);
+      if (s.setup.startWithComputer != null) setStartWithComputer(s.setup.startWithComputer);
+    }
+  }, [s.setup, bgTouched]);
 
   const found = tools.filter((t) => s.found(t.id));
   const chosen = found.filter((t) => !skipped.includes(t.id));
@@ -29,8 +40,11 @@ export function SetupSheet({
   const ready = found.filter((t) => s.state(t).ready);
   const downloads = waiting.some((t) => s.needsDownload(t.id));
   const canStart = s.setup?.startWithComputer != null;
+  const bgChanged = !!s.setup && (keepRunning !== s.setup.keepRunning || (canStart && startWithComputer !== !!s.setup.startWithComputer));
+  const nothingPending = waiting.length === 0 && !bgChanged;
 
   async function start() {
+    if (working || nothingPending) return;
     setWorking(true);
     setProblem("");
     try {
@@ -44,17 +58,34 @@ export function SetupSheet({
     setWorking(false);
   }
 
-  const stuck = finished && !working ? waiting.filter((t) => s.state(t).fix) : [];
+  const stuck =
+    finished && !working
+      ? waiting.filter((t) => {
+          const checkStatus = s.setup?.tools.find((x) => x.id === t.id)?.check?.status;
+          return !!(s.state(t).fix || checkStatus === "missing" || !s.state(t).ready);
+        })
+      : [];
   const done = finished && !working && waiting.length === 0;
   const heading = !done ? "Set up TokenShare" : ready.length ? "You're ready to share" : "Setup is done";
 
   return (
-    <Sheet title="Set up TokenShare" onClose={onClose}>
+    <Sheet title="Set up TokenShare" locked={working} onClose={done ? onDone : onClose}>
       <h2 aria-live="polite">{heading}</h2>
       <p>
         When you share, your friend's prompts run on this computer, signed in as you. They can have the tool read and change files here, so only share
         with people you trust.
       </p>
+
+      {s.setupError && (
+        <div className="mt-2">
+          <Problem agentGoal="share" onError={setProblem}>
+            {`Couldn't check setup status: ${s.setupError}`}
+          </Problem>
+          <button type="button" className="btn mt-2" onClick={() => void s.load().catch(() => {})}>
+            Try again
+          </button>
+        </div>
+      )}
 
       <h3>Tools to share</h3>
       <div className="rows">
@@ -101,34 +132,65 @@ export function SetupSheet({
 
       <h3>So friends aren't cut off</h3>
       <label className="check mt-1!">
-        <input type="checkbox" checked={keepRunning} disabled={working} onChange={(event) => setKeepRunning(event.target.checked)} />
+        <input
+          type="checkbox"
+          checked={keepRunning}
+          disabled={working || !s.setup}
+          onChange={(event) => {
+            setBgTouched(true);
+            setKeepRunning(event.target.checked);
+          }}
+        />
         <span>Keep running when I close the window</span>
       </label>
       {canStart && (
         <label className="check mt-2!">
-          <input type="checkbox" checked={startWithComputer} disabled={working} onChange={(event) => setStartWithComputer(event.target.checked)} />
+          <input
+            type="checkbox"
+            checked={startWithComputer}
+            disabled={working || !s.setup}
+            onChange={(event) => {
+              setBgTouched(true);
+              setStartWithComputer(event.target.checked);
+            }}
+          />
           <span>Start with my computer</span>
         </label>
       )}
 
-      <Problem>{problem}</Problem>
+      <Problem agentGoal="share" onError={setProblem}>
+        {problem}
+      </Problem>
       {(stuck.length > 0 || problem) && (
         <div className="help">
           <p className="muted">Your own agent can look into it.</p>
-          <AgentPrompt goal="share" problem={problem || stuck.map((t) => `${t.displayName}: ${s.state(t).text}. ${s.state(t).fix}`).join("\n")} onError={setProblem} />
+          <AgentPrompt
+            goal="share"
+            problem={problem || stuck.map((t) => `${t.displayName}: ${s.state(t).text}.${s.state(t).fix ? ` ${s.state(t).fix}` : ""}`).join("\n")}
+            onError={setProblem}
+          />
         </div>
       )}
       <div className="actions">
-        <button type="button" className="btn" onClick={onClose}>
+        <button type="button" className="btn" onClick={done ? onDone : onClose}>
           {working ? "Hide" : done ? "Done" : "Not now"}
         </button>
         {done && ready.length ? (
-          <button type="button" className="btn solid" onClick={onShare}>
+          <button type="button" className="btn solid" data-first onClick={onShare}>
             Share with a friend
           </button>
+        ) : finished && !working && ready.length > 0 && waiting.length > 0 ? (
+          <>
+            <button type="button" className="btn" disabled={working || !s.setup} onClick={() => void start()}>
+              Try again
+            </button>
+            <button type="button" className="btn solid" data-first onClick={onShare}>
+              Continue with {ready.length === 1 ? ready[0].displayName : joinNames(ready.map((t) => t.displayName))}
+            </button>
+          </>
         ) : (
           !done && (
-            <button type="button" className="btn solid" disabled={working || !s.setup} onClick={() => void start()}>
+            <button type="button" className="btn solid" data-first disabled={working || !s.setup || nothingPending} onClick={() => void start()}>
               {working ? "Setting up" : finished ? "Try again" : downloads ? "Download and set up" : "Set up"}
             </button>
           )

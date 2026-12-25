@@ -8,14 +8,28 @@ interface Share {
   color?: CSSProperties;
 }
 
-export function LentTile({ friends }: { friends: Friend[] }) {
+export function LentTile({ data, friends, now }: { data: DashboardSnapshot; friends: Friend[]; now: number }) {
   const byName = new Map<string, Share>();
   for (const f of friends) {
     if (f.spent <= 0) continue;
-    const key = f.name.trim().toLowerCase();
+    const key = `friend:${f.name.trim().toLowerCase()}`;
     const share = byName.get(key) ?? { name: f.name, spent: 0, color: f.color };
     byName.set(key, { ...share, spent: share.spent + f.spent });
   }
+  // Include current-window spend on your squad pool grants so totals reconcile with Live now and Squad ledger.
+  for (const g of data.issuedGrants) {
+    if (!g.squadId) continue;
+    const windowMs = (g.policy.windowSecs ?? 0) * 1000;
+    const over = windowMs > 0 && Date.parse(g.usage.windowStartedAt) + windowMs <= now;
+    const spent = over ? 0 : g.usage.usedCostUsd;
+    if (spent <= 0) continue;
+    const squad = data.squads.find((s) => s.id === g.squadId);
+    const label = squad ? `${squad.name} pool` : "Squad pool";
+    const key = `squad:${g.squadId}`;
+    const share = byName.get(key) ?? { name: label, spent: 0 };
+    byName.set(key, { ...share, spent: share.spent + spent });
+  }
+
   const sorted = [...byName.values()].sort((a, b) => b.spent - a.spent);
   const total = sorted.reduce((sum, s) => sum + s.spent, 0);
 
@@ -26,11 +40,13 @@ export function LentTile({ friends }: { friends: Friend[] }) {
     column.push({ name: `+${rest.length}`, spent: rest.reduce((sum, s) => sum + s.spent, 0) });
   }
   const columnTotal = total - (first?.spent ?? 0);
+  const firstPct = total > 0 && first ? Math.min(72, Math.max(30, (first.spent / total) * 100)) : 100;
 
-  // Only comparable when every code counted here has a dollar limit.
+  // Only comparable when every code counted here has a dollar limit and no squad pool spend is mixed in.
+  const hasSquadSpend = [...byName.keys()].some((k) => k.startsWith("squad:"));
   const counted = friends.filter((f) => !f.revoked || f.spent > 0);
   const caps = counted.map((f) => (f.limit.kind === "usd" && !f.revoked ? f.limit.cap : null));
-  const cap = caps.length && caps.every((c) => c !== null) ? caps.reduce<number>((sum, c) => sum + (c ?? 0), 0) : null;
+  const cap = !hasSquadSpend && caps.length && caps.every((c) => c !== null) ? caps.reduce<number>((sum, c) => sum + (c ?? 0), 0) : null;
 
   return (
     <section className="tile" style={{ gridArea: "lent" }}>
@@ -44,13 +60,13 @@ export function LentTile({ friends }: { friends: Friend[] }) {
       </div>
       {first ? (
         <div className="treemap">
-          <div style={{ flex: first.spent }}>
+          <div style={column.length > 0 ? { flex: `0 0 ${firstPct}%` } : { flex: 1 }}>
             <Block share={first} />
           </div>
           {column.length > 0 && (
-            <div style={{ flex: columnTotal }}>
+            <div style={{ flex: "1 1 0" }}>
               {column.map((s) => (
-                <Block key={s.name} share={s} small={column.length > 2 || s.spent / columnTotal < 0.35} />
+                <Block key={s.name} share={s} small={column.length > 2 || s.spent / Math.max(0.01, columnTotal) < 0.35} />
               ))}
             </div>
           )}
@@ -64,7 +80,11 @@ export function LentTile({ friends }: { friends: Friend[] }) {
 
 function Block({ share, small }: { share: Share; small?: boolean }) {
   return (
-    <div className={`slab ${small ? "small" : ""} ${share.color ? "" : "rest"}`} style={{ ...share.color, flexGrow: share.spent }}>
+    <div
+      className={`slab ${small ? "small" : ""} ${share.color ? "" : "rest"}`}
+      style={{ ...share.color, flexGrow: share.spent }}
+      title={`${share.name}: ${usd(share.spent)}`}
+    >
       <span className="truncate">{share.name}</span>
       <span>{usd(share.spent)}</span>
     </div>
@@ -85,8 +105,14 @@ export function ResetsTile({
   now: number;
 }) {
   // Your own short limit on the plan friends lean on most. Weekly ones would flatten the timeline.
-  const [tool] = quotaTools(data).filter((t) => data.providerQuotas[t.id]);
-  const own = tool ? data.providerQuotas[tool.id].windows.find((w) => w.resetsAt && Date.parse(w.resetsAt) - now < 24 * HOUR) : undefined;
+  const [tool] = quotaTools(data, now).filter((t) => data.providerQuotas[t.id]);
+  const own = tool
+    ? data.providerQuotas[tool.id].windows.find((w) => {
+        if (!w.resetsAt) return false;
+        const at = Date.parse(w.resetsAt);
+        return at > now && at - now < 24 * HOUR;
+      })
+    : undefined;
 
   const upcoming = [
     ...(own?.resetsAt ? [{ id: "you", name: "You", color: YOUR_COLOR, at: Date.parse(own.resetsAt) }] : []),
@@ -105,32 +131,46 @@ export function ResetsTile({
       <div className="head">
         <h2>Next resets</h2>
       </div>
-      {!upcoming.length && <p className="muted mt-1">No limits are counting down.</p>}
+      {upcoming.length ? (
         <div className="timeline">
           {upcoming.map((r) => {
             const part = (r.at - now) / scale;
+            const timeText = countdown(r.at - now);
             const label = (
               <>
                 <span className="truncate">{r.name}</span>
-                <span className="fig">{countdown(r.at - now)}</span>
+                <span className="fig">{timeText}</span>
               </>
             );
-            // Labels sit inside long bars and beside short ones.
+            // Labels sit inside long bars and beside short ones in a full-width flex row.
             return part >= 0.55 ? (
-              <div key={r.id} style={{ ...r.color, width: `${part * 100}%` }}>
-                {label}
+              <div key={r.id} className="timeline-row" title={`${r.name}: ${timeText}`}>
+                <div className="timeline-bar" style={{ ...r.color, width: `${part * 100}%` }}>
+                  {label}
+                </div>
               </div>
             ) : (
-              <div key={r.id} className="out" style={{ ...r.color, width: `${part * 100}%` }}>
-                <span style={{ maxWidth: `calc(${(1 - part) / part} * 100% - 8px)` }}>{label}</span>
+              <div key={r.id} className="timeline-row" title={`${r.name}: ${timeText}`}>
+                <div className="timeline-bar" style={{ ...r.color, width: `${part * 100}%` }} />
+                <span className="timeline-out">{label}</span>
               </div>
             );
           })}
-          <p>
+          <p className="timeline-axis">
             <span>Now</span>
             <span>{end}</span>
           </p>
         </div>
+      ) : (
+        <div className="mt-1 flex flex-1 flex-col">
+          <p className="muted">No limits are counting down.</p>
+          <div className="ghost-timeline" aria-hidden="true">
+            <i style={{ width: "38%" }} />
+            <i style={{ width: "64%" }} />
+            <i style={{ width: "26%" }} />
+          </div>
+        </div>
+      )}
     </section>
   );
 }

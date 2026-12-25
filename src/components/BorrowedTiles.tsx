@@ -58,7 +58,7 @@ export function BorrowedTiles({
                 <span className="two">
                   <span style={{ fontWeight: 600 }}>{b.name}</span>
                   <span className="muted text-xs">
-                    {b.tool}. {b.status}
+                    {b.tool}. {b.ready && !b.source.t3Configured ? "Not in T3 Code" : b.status}
                   </span>
                 </span>
                 <span className="ticks" aria-hidden="true" style={{ opacity: b.ready ? 1 : 0.45 }}>
@@ -93,7 +93,15 @@ export function BorrowedTiles({
           </div>
           <p className="muted mt-px text-center">{b.caption}</p>
           <div className="facts">
-            {b.status === "Ready to use" && b.source.t3Configured ? <Line label="To use it">Pick it in T3 Code</Line> : <Line label="Status">{b.status}</Line>}
+            {b.status === "Ready to use" ? (
+              b.source.t3Configured ? (
+                <Line label="To use it">Pick it in T3 Code</Line>
+              ) : (
+                <Line label="Status">Not in T3 Code</Line>
+              )
+            ) : (
+              <Line label="Status">{b.status}</Line>
+            )}
             <Line label="Resets in">{borrowedReset(b, now)}</Line>
             <Line label="Code ends">{expiryText(b.expiresAt, now)}</Line>
           </div>
@@ -146,8 +154,17 @@ export function BorrowedSheet({
     ...(data.daemonPort === 4242 ? [] : [`--daemon-url http://127.0.0.1:${data.daemonPort}`]),
   ].join(" ");
 
+  const leftDisplay =
+    b.left === null
+      ? "Unknown"
+      : b.source.quota.paused
+        ? `${b.left}% (when paused)`
+        : !b.source.quota.online
+          ? `${b.left}% (when last seen)`
+          : `${b.left}%`;
+
   return (
-    <Sheet title={`${b.name}'s ${b.tool}`} small onClose={onClose}>
+    <Sheet title={`${b.name}'s ${b.tool}`} small locked={busy} onClose={onClose}>
       <div style={b.color}>
         <div className="mb-3 flex items-center gap-3">
           <Avatar name={b.name} color={b.color} />
@@ -158,14 +175,14 @@ export function BorrowedSheet({
         <div className="grid gap-1">
           <Line label="Status">{b.status}</Line>
           <Line label="You get">{b.share}</Line>
-          <Line label="Left for you">{b.left === null ? "Unknown" : `${b.left}%`}</Line>
+          <Line label="Left for you">{leftDisplay}</Line>
           <Line label="Resets in">{borrowedReset(b, now)}</Line>
           <Line label="Code ends">{expiryText(b.expiresAt, now)}</Line>
           <Line label="Left on their plan">{b.theirQuota}</Line>
           <Line label="In T3 Code">{t3Configured ? "Added" : "Not added"}</Line>
         </div>
 
-        <BorrowedHelp borrowed={b} onError={setProblem} />
+        <BorrowedHelp borrowed={b} now={now} onError={setProblem} />
         {t3Configured && b.ready && <p className="mt-3">In T3 Code, pick "{ticket.displayName}" as the provider.</p>}
 
         <div>
@@ -202,7 +219,9 @@ export function BorrowedSheet({
           </dl>
         )}
 
-        <Problem>{problem}</Problem>
+        <Problem agentGoal="borrow" grantId={ticket.grantId} onError={setProblem}>
+          {problem}
+        </Problem>
         {asking ? (
           <>
             <p className="mt-4" style={{ fontWeight: 600 }}>
@@ -247,22 +266,32 @@ export function BorrowedSheet({
 }
 
 /** What to do when a friend's tool can't be used: ask the friend, or have an agent look here. */
-function BorrowedHelp({ borrowed: b, onError }: { borrowed: Borrowed; onError: (message: string) => void }) {
+function BorrowedHelp({ borrowed: b, now, onError }: { borrowed: Borrowed; now: number; onError: (message: string) => void }) {
   const { ticket, quota, t3Configured } = b.source;
   const [friend, setFriend] = useState<Check | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
-  const away = !quota.online && !quota.revoked;
+  const expired = b.expiresAt !== null && b.expiresAt <= now;
+  const paused = quota.paused === true;
+  const away = !quota.online && !quota.revoked && !expired && !paused;
 
   useEffect(() => {
-    if (!away) return setFriend(null);
+    if (!away) {
+      setFriend(null);
+      setCheckError(null);
+      return;
+    }
     let closed = false;
     setLooking(true);
+    setCheckError(null);
     api
       .checks("borrow", ticket.grantId)
       .then((report) => {
         if (!closed) setFriend(report.checks.find((c) => c.id === `friend:${ticket.grantId}`) ?? null);
       })
-      .catch(() => {})
+      .catch((error: unknown) => {
+        if (!closed) setCheckError(explain(error));
+      })
       .finally(() => {
         if (!closed) setLooking(false);
       });
@@ -271,7 +300,23 @@ function BorrowedHelp({ borrowed: b, onError }: { borrowed: Borrowed; onError: (
     };
   }, [away, ticket.grantId]);
 
+  if (paused && t3Configured) {
+    return (
+      <div className="help">
+        <p className="muted" role="status">
+          {b.name} paused sharing right now. Your code stays ready for when they turn sharing back on.
+        </p>
+      </div>
+    );
+  }
   if (!away && t3Configured) return null;
+  if (checkError) {
+    return (
+      <Problem agentGoal="borrow" grantId={ticket.grantId} onError={onError}>
+        {`Couldn't check connection: ${checkError}`}
+      </Problem>
+    );
+  }
   const problem = away ? `${ticket.displayName} isn't working. ${friend?.detail ?? b.status}` : `${ticket.displayName} isn't in T3 Code yet.`;
   return (
     <div className="help" aria-busy={looking}>

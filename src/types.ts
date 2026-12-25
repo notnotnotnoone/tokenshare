@@ -72,6 +72,8 @@ export interface BorrowedGrantQuotaState {
   /** For a plan share this is when that plan window resets. */
   resetsAt?: string | null;
   online: boolean;
+  /** True when the lender explicitly paused sharing (distinct from unreachable/offline). */
+  paused?: boolean;
   revoked: boolean;
   planShare?: PlanShare | null;
   expiresAt?: string | null;
@@ -240,6 +242,10 @@ export interface DashboardSnapshot {
   daemonPort: number;
   /** Why T3 Code can't reach TokenShare on this computer, while it can't. */
   portProblem?: string | null;
+  /** Present when saved state could not be read and TokenShare recovered with a clean state. */
+  stateLoadError?: string | null;
+  /** Per-provider errors encountered while refreshing quota readings. */
+  quotaErrors?: Record<string, string>;
   /** Typed in by the lender. Used only for tools missing from `providerQuotas`. */
   lenderRemainingPct?: number | null;
   providerQuotas: Record<string, ProviderQuota>;

@@ -139,6 +139,7 @@ const state: DashboardSnapshot = {
   lendingEnabled: scenario !== "paused",
   daemonPort: 4242,
   portProblem: scenario === "port" ? "TokenShare can't use port 4242 on this computer (it is already in use)." : null,
+  stateLoadError: scenario === "recovery" ? "TokenShare couldn't read your previous state file and started with a fresh backup." : null,
   lenderRemainingPct: 62,
   providerQuotas: {
     "claude-code": {
@@ -330,7 +331,9 @@ const CODE = "x7Kq2mXr91Tb".repeat(24);
 const newPolicy = () => planPolicy("session", 30, 7 * DAY);
 
 function preview(code: string): CodePreview {
+  if (code.length < 11) throw new Error("invalid base64url ticket payload");
   if (code.startsWith("SQ-SAMPLE")) return { kind: "squad", squadName: "Weekend Builders", invitedBy: "Maya", members: 3 };
+  if (code.startsWith("TS-EXPIRED")) return { kind: "friend", lenderName: "Lena", tools: ["Claude Code"], policy: planPolicy("session", 20, -60) };
   if (code.startsWith("TS-SAMPLE")) return { kind: "friend", lenderName: "Lena", tools: ["Claude Code", "OpenCode"], policy: newPolicy() };
   throw new Error("invalid base64url ticket payload");
 }
@@ -417,6 +420,15 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
       setup.tools = [...setup.tools.filter((t) => t.id !== provider.id), { id: provider.id, found: true, needsDownload: false }];
       return provider;
     }
+    case "remove_local_provider": {
+      const providerId = String(args.providerId);
+      const target = state.localProviders.find((p) => p.id === providerId);
+      if (!target) throw new Error(`Local provider ${providerId} not found`);
+      if (target.kind !== "customAcp") throw new Error("Built-in tools cannot be removed.");
+      state.localProviders = state.localProviders.filter((p) => p.id !== providerId);
+      setup.tools = setup.tools.filter((t) => t.id !== providerId);
+      return;
+    }
     case "create_grant": {
       const { borrowerName, localProviderIds, ends, ...rest } = args.input as CreateGrantInput;
       const made = Date.now();
@@ -453,6 +465,22 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
       return `SQ-SAMPLE-${CODE}`;
     case "contribute_to_squad":
       return contribute(args.input as ContributeInput);
+    case "undo_squad_contribution": {
+      const me = mine(squadOf(args.squadId));
+      const grantId = String(args.grantId);
+      const previousPercent = args.previousPercent as number | null | undefined;
+      const share = me.shares.find((s) => s.grantId === grantId);
+      if (!share) return;
+      if (share.usedPercent > 0 || share.users.length > 0) {
+        throw new Error("Someone has already started using that share, so it can't be undone.");
+      }
+      if (previousPercent == null || previousPercent <= 0) {
+        me.shares = me.shares.filter((s) => s.grantId !== grantId);
+      } else if (share.planShare) {
+        share.planShare.percent = previousPercent;
+      }
+      return;
+    }
     case "take_back_from_squad": {
       const me = mine(squadOf(args.squadId));
       me.shares = args.grantId ? me.shares.filter((s) => s.grantId !== args.grantId) : [];
@@ -488,6 +516,9 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
       return;
     case "sync_all_peers":
       await wait(600);
+      return;
+    case "acknowledge_state_recovery":
+      state.stateLoadError = null;
       return;
     default:
       throw new Error(`No sample answer for ${command}`);

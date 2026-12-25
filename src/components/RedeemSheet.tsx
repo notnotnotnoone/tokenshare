@@ -1,24 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronRight } from "lucide-react";
 import { api, explain } from "../lib/api";
+import { extractCodes } from "../lib/codes";
 import { countdown, joinNames, ownedLabel, plural, previewColor, shareText } from "../lib/model";
 import type { CodePreview, Redeemed } from "../types";
 import { AgentPrompt, CopyButton, Problem, Sheet } from "./ui";
 
 const NO_CODE = "There's no code in that. Codes start with TS- or SQ-.";
-
-/** Finds the code in a pasted message. Chat apps may have wrapped it, so the second guess ignores spaces. */
-function codesIn(text: string): string[] {
-  const clean = text.replace(/`/g, "");
-  const at = clean.search(/\b(?:TS|SQ)-/);
-  if (at < 0) return [];
-  const rest = clean.slice(at);
-  return [...new Set([rest, rest.replace(/\s/g, "")].map((t) => t.match(/^[\w-]+/)![0]))];
-}
+const PASTE_SHORTCUT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "Cmd+V" : "Ctrl+V";
 
 async function readCode(text: string): Promise<{ code: string; preview: CodePreview }> {
   let reason: unknown = new Error(NO_CODE);
-  for (const code of codesIn(text)) {
+  for (const code of extractCodes(text)) {
     try {
       return { code, preview: await api.previewCode(code) };
     } catch (error) {
@@ -27,6 +20,9 @@ async function readCode(text: string): Promise<{ code: string; preview: CodePrev
   }
   throw reason;
 }
+
+const isExpiredPreview = (preview: CodePreview | undefined) =>
+  preview?.kind === "friend" && !!preview.policy.expiresAt && Date.parse(preview.policy.expiresAt) <= Date.now();
 
 export function RedeemSheet({
   quotasUrl,
@@ -44,6 +40,7 @@ export function RedeemSheet({
 }) {
   const [text, setText] = useState(initialCode ?? "");
   const [found, setFound] = useState<{ code: string; preview: CodePreview } | null>(null);
+  const [checking, setChecking] = useState(false);
   const [addToT3, setAddToT3] = useState(true);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,7 +56,7 @@ export function RedeemSheet({
         const allowed = await navigator.permissions.query({ name: "clipboard-read" as PermissionName });
         if (allowed.state !== "granted") return;
         const copied = await navigator.clipboard.readText();
-        if (!closed && codesIn(copied).length) setText((typed) => typed || copied.trim());
+        if (!closed && extractCodes(copied).length) setText((typed) => typed || copied.trim());
       } catch {
         /* They can still paste it themselves. */
       }
@@ -72,8 +69,12 @@ export function RedeemSheet({
   useEffect(() => {
     setFound(null);
     setProblem("");
-    if (!text.trim()) return;
+    if (!text.trim()) {
+      setChecking(false);
+      return;
+    }
     let stale = false;
+    setChecking(true);
     const timer = setTimeout(async () => {
       try {
         const answer = await readCode(text);
@@ -81,6 +82,8 @@ export function RedeemSheet({
       } catch (error) {
         // Someone still typing the first letters hasn't done anything wrong.
         if (!stale && text.trim().length > 3) setProblem(explain(error));
+      } finally {
+        if (!stale) setChecking(false);
       }
     }, 200);
     return () => {
@@ -93,18 +96,28 @@ export function RedeemSheet({
     try {
       setText((await navigator.clipboard.readText()).trim());
     } catch {
-      setProblem("Couldn't reach the clipboard. Click the box and press Ctrl+V.");
+      setProblem(`Couldn't reach the clipboard. Click the box and press ${PASTE_SHORTCUT}.`);
     }
     box.current?.focus();
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || !found) return;
+    if (busy || !text.trim()) return;
     setProblem("");
     setBusy(true);
     try {
-      setDone(await onRedeem(found.code, addToT3));
+      let resolved = found;
+      if (!resolved) {
+        resolved = await readCode(text);
+        setFound(resolved);
+        setChecking(false);
+      }
+      if (isExpiredPreview(resolved.preview)) {
+        setProblem(`This code has expired. Ask ${resolved.preview.kind === "friend" ? resolved.preview.lenderName : "your friend"} for a new one.`);
+        return;
+      }
+      setDone(await onRedeem(resolved.code, addToT3));
     } catch (error) {
       setProblem(explain(error));
     } finally {
@@ -115,12 +128,14 @@ export function RedeemSheet({
   if (done) return <Success done={done} addToT3={addToT3} quotasUrl={quotasUrl} onOpenSquad={onOpenSquad} onClose={onClose} />;
 
   const preview = found?.preview;
+  const expired = isExpiredPreview(preview);
   let action = "Add it";
   if (preview?.kind === "friend") action = `Add ${preview.lenderName}'s ${preview.tools.length > 2 ? plural(preview.tools.length, "tool") : joinNames(preview.tools)}`;
   if (preview?.kind === "squad") action = `Join ${preview.squadName}`;
+  const busyText = preview?.kind === "squad" ? "Joining squad" : found ? "Reaching your friend" : "Checking code...";
 
   return (
-    <Sheet key="form" title="Enter a code" small onClose={onClose}>
+    <Sheet key="form" title="Enter a code" small locked={busy} onClose={onClose}>
       <form onSubmit={(event) => void submit(event)} noValidate>
         <h2>Enter a code</h2>
         <div className="label-row">
@@ -149,14 +164,20 @@ export function RedeemSheet({
             }
           }}
         />
-        <div role="status">{preview && <Found preview={preview} />}</div>
-        <Problem>{problem}</Problem>
+        <div role="status">
+          {checking && !preview && text.trim().length > 3 && <p className="muted mt-2 text-[13px]">Checking code...</p>}
+          {preview && <Found preview={preview} />}
+        </div>
+        <Problem agentGoal="borrow" onError={setProblem}>
+          {problem}
+        </Problem>
+        <p className="muted mt-3 text-[13px]">Borrowed projects travel through their git remote, including uncommitted changes.</p>
         <div className="actions">
-          <button type="button" className="btn flex-none!" onClick={onClose}>
+          <button type="button" className="btn flex-none!" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn solid min-w-0" disabled={busy || !found}>
-            <span className="truncate">{busy ? "Reaching your friend" : action}</span>
+          <button type="submit" className="btn solid min-w-0" disabled={busy || expired || !text.trim() || (!found && !!problem && !checking)}>
+            <span className="truncate">{busy ? busyText : action}</span>
           </button>
         </div>
         <button type="button" className="more" aria-expanded={more} onClick={() => setMore(!more)}>
@@ -243,12 +264,10 @@ function Success({
   const online = grants.some((g) => g.quota.online);
 
   return (
-    <Sheet key="added" title="Code added" small onClose={onClose}>
-      <h2>
-        {lender}'s {tools} {grants.length > 1 ? "are" : "is"} yours to use
-      </h2>
+    <Sheet key="added" title={ended ? "This code has ended" : "Code added"} small onClose={onClose}>
+      <h2>{ended ? "This code has ended" : `${lender}'s ${tools} ${grants.length > 1 ? "are" : "is"} yours to use`}</h2>
       {ended ? (
-        <p>But {lender} has already ended this code. Ask them for a new one.</p>
+        <p>{lender} has already ended this code. Ask them for a new one.</p>
       ) : (
         <>
           {inT3 && (
@@ -256,6 +275,7 @@ function Success({
               Next: open T3 Code and pick {grants.map((g) => `"${g.ticket.displayName}"`).join(" or ")} as the provider.
             </p>
           )}
+          {!addToT3 && <p className="mt-2">Open it on the board to copy its command for T3 Code or another editor.</p>}
           {!online && <p className="mt-2">We couldn't reach {lender} just now. It starts working once their TokenShare is open and sharing is on.</p>}
           <p className="muted mt-2">Your project travels through its git remote (origin), unsaved changes included, so you both need access to it.</p>
         </>
@@ -279,7 +299,9 @@ function Success({
           </div>
         </>
       )}
-      <Problem>{problem}</Problem>
+      <Problem agentGoal="borrow" onError={setProblem}>
+        {problem}
+      </Problem>
       <div className="actions">
         <button type="button" className="btn solid" data-first onClick={onClose}>
           Done

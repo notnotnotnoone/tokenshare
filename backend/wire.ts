@@ -1,0 +1,91 @@
+// Messages between computers. Every one is one line of JSON and is parsed with these before use.
+import { z } from "zod";
+import { borrowedQuota, isoTime, memberRecord, plainId, usageRecord } from "./types";
+
+export const ALPN_ACP = "tokenshare/acp/2";
+export const ALPN_CONTROL = "tokenshare/control/2";
+
+/** The most one message may be: attachments and diffs travel inside ACP lines. */
+export const MAX_ACP_LINE = 32 * 1024 * 1024;
+export const MAX_CONTROL_LINE = 16 * 1024 * 1024;
+export const MAX_HELLO_LINE = 256 * 1024;
+
+const nullable = <T extends z.ZodType>(schema: T) => schema.nullable().default(null);
+const commitOid = z.string().regex(/^[0-9a-f]{40,64}$/);
+const shadowRef = z.string().regex(/^refs\/tokenshare\/[A-Za-z0-9_-]{1,64}$/);
+
+/**
+ * The first line a borrower sends on an ACP stream. Who they are comes from the connection itself,
+ * never from this message.
+ */
+export const acpHello = z.object({
+  grantId: plainId,
+  secret: plainId,
+  sessionId: plainId,
+  borrowerName: z.string().max(200),
+  /** Sent when the share came from a squad pool: proof of membership. */
+  squad: nullable(z.object({ squadId: plainId, secret: plainId, record: memberRecord })),
+});
+
+export const borrowerFrame = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("syncBeforePrompt"),
+    shadowRef,
+    commitOid,
+    /** The project's shared Git remote, which both computers must be able to reach. */
+    gitRemoteUrl: z.string().max(2048),
+    /** The tool's own id for the thread, once it has one. Each thread keeps its own copy. */
+    acpSessionId: nullable(z.string().max(256)),
+  }),
+  z.object({
+    type: z.literal("acpJsonRpc"),
+    line: z.string(),
+    /** Where in the repository a session opens, when it isn't the top folder. */
+    subfolder: nullable(z.string().max(1024)),
+  }),
+  z.object({ type: z.literal("syncAfterPrompt"), shadowRef, acpSessionId: nullable(z.string().max(256)) }),
+  z.object({ type: z.literal("close") }),
+]);
+
+export const lenderFrame = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("ready"), sessionId: plainId, quota: borrowedQuota }),
+  z.object({ type: z.literal("syncAck"), ok: z.boolean(), newCommitOid: nullable(commitOid), error: nullable(z.string()) }),
+  z.object({ type: z.literal("acpJsonRpc"), line: z.string() }),
+  z.object({ type: z.literal("quotaUpdate"), quota: borrowedQuota }),
+  z.object({ type: z.literal("denied"), message: z.string(), quota: borrowedQuota }),
+  z.object({ type: z.literal("error"), message: z.string() }),
+]);
+
+/** How a caller shows it may swap ledger records. */
+export const gossipAuth = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("grant"), grantId: plainId, secret: plainId }),
+  z.object({ kind: z.literal("squad"), squadId: plainId, secret: plainId }),
+]);
+
+export const controlRequest = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("pingQuota"), grantId: plainId, secret: plainId }),
+  z.object({ type: z.literal("gossipSync"), auth: gossipAuth, records: z.array(usageRecord).max(5000) }),
+  z.object({
+    type: z.literal("squadSync"),
+    squadId: plainId,
+    secret: plainId,
+    members: z.record(z.string(), memberRecord),
+    sentAt: isoTime.optional(),
+  }),
+]);
+
+export const controlError = z.enum(["unknownGrant", "notMember", "badRequest", "other"]).catch("other");
+
+export const controlResponse = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("quota"), quota: borrowedQuota }),
+  z.object({ type: z.literal("gossipAck"), records: z.array(usageRecord).max(5000) }),
+  z.object({ type: z.literal("squad"), members: z.record(z.string(), memberRecord) }),
+  z.object({ type: z.literal("error"), message: z.string(), code: controlError.default("other") }),
+]);
+
+export type AcpHello = z.infer<typeof acpHello>;
+export type BorrowerFrame = z.infer<typeof borrowerFrame>;
+export type LenderFrame = z.infer<typeof lenderFrame>;
+export type GossipAuth = z.infer<typeof gossipAuth>;
+export type ControlRequest = z.infer<typeof controlRequest>;
+export type ControlResponse = z.infer<typeof controlResponse>;

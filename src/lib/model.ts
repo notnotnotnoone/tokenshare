@@ -47,9 +47,14 @@ export function everyWindow(windowSecs: number | null | undefined): string {
   return hours === 1 ? "every hour" : `every ${hours} hours`;
 }
 
-/** "2 hours", "7 days". */
+/** "5 minutes", "2 hours", "7 days". */
 export function durationText(secs: number): string {
+  if (secs < 3600) return plural(Math.max(1, Math.round(secs / 60)), "minute");
   if (secs % 86_400 === 0) return plural(secs / 86_400, "day");
+  if (secs >= 86_400) {
+    const days = Number((secs / 86_400).toFixed(1));
+    if (Math.abs(days * 86_400 - secs) <= 1800) return plural(days, "day");
+  }
   return plural(Number((secs / 3600).toFixed(1)), "hour");
 }
 
@@ -158,6 +163,7 @@ export interface Friend {
   /** What the code gives, like "20% of every 5-hour limit". */
   share: string;
   floor: number | null;
+  maxTokens: number | null;
   windowSecs: number | null;
   /** Null when the limit never resets or its window has already run out. */
   resetsAt: number | null;
@@ -192,16 +198,21 @@ function budgetOf(policy: GrantPolicy, spent: number, tokens: number): Limit {
   return { kind: "open" };
 }
 
+export const STALE_QUOTA_MS = 15 * 60_000;
+export const isQuotaStale = (quota: ProviderQuota, now: number) => now - Date.parse(quota.checkedAt) > STALE_QUOTA_MS;
+
 const past = (at: string | null | undefined, now: number) => !!at && Date.parse(at) <= now;
 
 /** What is left of a plan share on one tool, or null if that tool's limit can't be read. */
 function planLeft(grant: Grant, data: DashboardSnapshot, now: number): { left: number; unused: number; resetsAt: number | null } | null {
   const share = grant.policy.planShare!;
-  const plan = planWindow(data.providerQuotas[grant.localProviderId], share.window);
-  if (!plan) return null;
+  const quota = data.providerQuotas[grant.localProviderId];
+  const plan = planWindow(quota, share.window);
+  if (!quota || !plan) return null;
+  const stale = isQuotaStale(quota, now);
   const used = past(grant.usage.planResetsAt, now) ? 0 : (grant.usage.planUsedPct ?? 0);
-  // Nobody can use more than the plan itself has left.
-  const remaining = past(plan.resetsAt, now) ? 100 : 100 - plan.usedPercent;
+  // Nobody can use more than the plan itself has left. Never assume 100% from a stale reading.
+  const remaining = !stale && past(plan.resetsAt, now) ? 100 : 100 - plan.usedPercent;
   return {
     left: Math.max(0, Math.min(share.percent - used, remaining)),
     unused: share.percent - used,
@@ -276,6 +287,7 @@ function toFriend(grants: Grant[], data: DashboardSnapshot, now: number): Friend
     limit: share ? { kind: "plan", window: share.window, cap: share.percent, left: tightest ?? 0 } : budget,
     share: shareText(policy),
     floor,
+    maxTokens: policy.maxTokens && policy.maxTokens > 0 ? policy.maxTokens : null,
     windowSecs: share ? WINDOW_SECS[share.window] : (policy.windowSecs ?? null),
     resetsAt: earliest(share ? tools.map((t) => t.plan?.resetsAt ?? null) : usage.map((u) => u.end)),
     expiresAt: lastEnd === Infinity ? null : lastEnd,
@@ -357,9 +369,10 @@ export function toBorrowed(source: BorrowedGrant, now: number, using: string[]):
   const { ticket, quota } = source;
   const remaining = quota.lenderRemainingPct ?? null;
   const floor = quota.policyMode === "perFriendBudget" ? null : (quota.lenderFloorPct ?? null);
-  const neverReached = !quota.online && remaining === null && !quota.resetsAt;
+  const paused = quota.paused === true;
+  const neverReached = !quota.online && !paused && remaining === null && !quota.resetsAt;
   // A paused lender answers "offline, 100% used", which says nothing about what is really left.
-  const unknown = neverReached || (!quota.online && quota.usedPercent >= 100);
+  const unknown = neverReached || (paused && quota.usedPercent >= 100) || (!quota.online && quota.usedPercent >= 100);
   const used = quota.usedPercent >= 100;
   const atFloor = floor !== null && remaining !== null && remaining <= floor;
   const resetsAt = quota.resetsAt ? Date.parse(quota.resetsAt) : null;
@@ -371,13 +384,21 @@ export function toBorrowed(source: BorrowedGrant, now: number, using: string[]):
   let status = "Ready to use";
   if (quota.revoked) status = "Access ended";
   else if (expired) status = "Code expired";
+  else if (paused) status = "Sharing paused";
   else if (neverReached) status = "Not reached yet";
-  else if (!quota.online) status = "Offline or paused";
+  else if (!quota.online) status = quota.paused === false ? "Peer offline" : "Offline or paused";
   else if (used) status = remaining !== null && remaining <= 0 ? "Their plan ran out" : atFloor ? "Stopped to save their plan" : "Limit reached";
 
   const ready = status === "Ready to use";
   if (ready && using.includes(ticket.grantId)) status = "You're on it now";
   const left = over || unknown ? null : Math.max(0, Math.round(100 - quota.usedPercent));
+
+  let caption = "left for you to use";
+  if (quota.revoked) caption = "They ended this code";
+  else if (expired) caption = "This code ran out";
+  else if (paused) caption = left === null ? "They paused sharing" : "left when paused";
+  else if (left === null) caption = "Nothing to show yet";
+  else if (!quota.online) caption = "left when last seen";
 
   return {
     id: ticket.grantId,
@@ -386,7 +407,7 @@ export function toBorrowed(source: BorrowedGrant, now: number, using: string[]):
     color: friendColor(ticket.lenderName),
     ready,
     left,
-    caption: quota.revoked ? "They ended this code" : expired ? "This code ran out" : left === null ? "Nothing to show yet" : quota.online ? "left for you to use" : "left when last seen",
+    caption,
     status,
     resetsAt: over || !resetsAt || resetsAt <= now ? null : resetsAt,
     theirQuota: remaining === null ? "Unknown" : `${Math.round(remaining)}%${floor === null ? "" : `. They stop you at ${Math.round(floor)}%`}`,
@@ -407,18 +428,29 @@ export function borrowedReset(b: Borrowed, now: number): string {
 /* Your own quota */
 
 /** The tools worth showing a quota for: measured ones and ones friends can use. Tightest first. */
-export function quotaTools(data: DashboardSnapshot) {
-  const lent = new Set(data.issuedGrants.filter((g) => isLive(g)).map((g) => g.localProviderId));
+export function quotaTools(data: DashboardSnapshot, now = Date.now()) {
+  const lent = new Set(data.issuedGrants.filter((g) => isLive(g, now)).map((g) => g.localProviderId));
   const tools = data.localProviders.filter((p) => p.enabled && (lent.has(p.id) || data.providerQuotas[p.id]));
   return (tools.length ? tools : data.localProviders.slice(0, 1)).sort(
     (a, b) => Number(lent.has(b.id)) - Number(lent.has(a.id)) || (remainingOn(data, a.id) ?? 100) - (remainingOn(data, b.id) ?? 100),
   );
 }
 
+function ageText(checkedAt: string, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(checkedAt)) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
 export function readBy(quota: ProviderQuota, tool: string, now: number): string {
-  const minutes = Math.floor((now - Date.parse(quota.checkedAt)) / 60_000);
-  const ago = minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ago`;
-  return `Read by ${quota.source === "t3Code" ? "T3 Code" : tool} ${ago}`;
+  return `Read by ${quota.source === "t3Code" ? "T3 Code" : tool} ${ageText(quota.checkedAt, now)}`;
+}
+
+export function readByShort(quota: ProviderQuota, tool: string, now: number): string {
+  return `${quota.source === "t3Code" ? "T3 Code" : tool} · ${ageText(quota.checkedAt, now)}`;
 }
 
 export interface FloorRange {
@@ -432,8 +464,8 @@ export interface FloorRange {
 
 const isLive = (grant: Grant, now = Date.now()) => !grant.revoked && !past(grant.policy.expiresAt, now);
 
-export function floorRange(data: DashboardSnapshot, providerId: string): FloorRange {
-  const live = data.issuedGrants.filter((g) => isLive(g) && g.localProviderId === providerId);
+export function floorRange(data: DashboardSnapshot, providerId: string, now = Date.now()): FloorRange {
+  const live = data.issuedGrants.filter((g) => isLive(g, now) && g.localProviderId === providerId);
   const floors = live.map((g) => floorOf(g.policy)).filter((f): f is number => f !== null);
   if (!live.length) return { low: DEFAULT_FLOOR, high: DEFAULT_FLOOR, codes: 0, guarded: 0 };
   if (!floors.length) return { low: 0, high: 0, codes: live.length, guarded: 0 };
