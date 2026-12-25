@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { AlertCircle } from "lucide-react";
 import { explain } from "../lib/api";
 import type { Limit } from "../lib/model";
-import { Glass, Pick } from "./Glass";
 
 export function Line({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -47,7 +46,6 @@ interface OptionsProps<T extends string | number> {
 export function Options<T extends string | number>({ label, value, options, onChange, className = "options" }: OptionsProps<T>) {
   return (
     <div className={className} role="group" aria-label={label}>
-      <Pick picked={String(value)} />
       {options.map((option) => (
         <button key={option.value} type="button" aria-pressed={option.value === value} onClick={() => onChange(option.value)}>
           {option.label}
@@ -140,7 +138,7 @@ export function Sheet({
   return (
     <dialog
       ref={ref}
-      className={`sheet ${small ? "small" : ""}`}
+      className={`sheet on-glass ${small ? "small" : ""}`}
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
@@ -150,7 +148,6 @@ export function Sheet({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <Glass kind="sheet" />
       <div className={`sheet-body ${split ? "split" : ""}`}>{children}</div>
     </dialog>
   );

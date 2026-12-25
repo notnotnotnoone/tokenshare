@@ -66,7 +66,7 @@ const nameKey = (name: string) => name.trim().toLowerCase();
 
 export const YOUR_COLOR = paint("you");
 
-export function colorName(name: string): string {
+export function friendColor(name: string): CSSProperties {
   const key = nameKey(name);
   if (!(key in remembered)) {
     remembered[key] = Object.keys(remembered).length;
@@ -76,10 +76,8 @@ export function colorName(name: string): string {
       /* Colors just start over next time. */
     }
   }
-  return PALETTE[remembered[key] % PALETTE.length];
+  return paint(PALETTE[remembered[key] % PALETTE.length]);
 }
-
-export const friendColor = (name: string) => paint(colorName(name));
 
 /** The color a name has, or would get if a code were created for it now. */
 export function previewColor(name: string): CSSProperties {
@@ -266,7 +264,7 @@ export function quotaTools(data: DashboardSnapshot) {
 export function readBy(quota: ProviderQuota, tool: string, now: number): string {
   const minutes = Math.floor((now - Date.parse(quota.checkedAt)) / 60_000);
   const ago = minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ago`;
-  return `From ${quota.source === "t3Code" ? "T3 Code" : tool} ${ago}`;
+  return `Read by ${quota.source === "t3Code" ? "T3 Code" : tool} ${ago}`;
 }
 
 export interface FloorRange {

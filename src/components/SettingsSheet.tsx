@@ -78,7 +78,7 @@ export function SettingsSheet({
             {saved && !nameChanged ? "Saved" : "Save"}
           </button>
         </div>
-        <p className="muted mt-2 fine">Friends see this on new codes. Codes you already sent keep the old name.</p>
+        <p className="muted mt-2 text-[13px]">Friends see this on new codes. Codes you already sent keep the old name.</p>
       </form>
 
       <h3>Tools friends can use</h3>
@@ -89,12 +89,12 @@ export function SettingsSheet({
           ) : (
             <div key={p.id}>
               <div className="grow" title={[p.commandPath, joinArgs(p.commandArgs)].filter(Boolean).join(" ")}>
-                <p style={{ fontWeight: 500 }}>{p.displayName}</p>
-                <p className="muted fine whitespace-normal!" role="status">
+                <p style={{ fontWeight: 550 }}>{p.displayName}</p>
+                <p className="muted text-[13px] whitespace-normal!" role="status">
                   {[setup.state(p).text, setup.state(p).fix].filter(Boolean).join(". ")}
                 </p>
               </div>
-              <span className="muted fine">
+              <span className="muted text-[13px]">
                 {data.providerQuotas[p.id] ? `${Math.round(data.providerQuotas[p.id].remainingPct)}% left` : "Quota set by hand"}
               </span>
               <button type="button" className="btn" aria-label={`Change the command for ${p.displayName}`} onClick={() => setEditing(p)}>
@@ -107,7 +107,7 @@ export function SettingsSheet({
           <ToolForm tool={null} taken={data.localProviders.map((p) => p.displayName)} onSave={onSaveTool} onClose={() => setEditing(null)} />
         ) : (
           <div>
-            <p className="grow muted fine">{downloads ? <span className="whitespace-normal!">Claude Code needs a {DOWNLOAD} add-on.</span> : null}</p>
+            <p className="grow muted text-[13px]">{downloads ? <span className="whitespace-normal!">Claude Code needs a {DOWNLOAD} add-on.</span> : null}</p>
             <button type="button" className="btn" onClick={() => setEditing("new")}>
               Add a tool
             </button>

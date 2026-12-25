@@ -1,9 +1,7 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { Backdrop, type Band } from "./components/Backdrop";
 import { BorrowedSheet, BorrowedTiles } from "./components/BorrowedTiles";
 import { FriendsSheet, FriendsTile } from "./components/FriendsTile";
-import { Drops, Glass } from "./components/Glass";
 import { LedgerTile } from "./components/LedgerTile";
 import { LiveTile } from "./components/LiveTile";
 import { QuotaTile } from "./components/QuotaTile";
@@ -14,8 +12,7 @@ import { ShareSheet } from "./components/ShareSheet";
 import { LentTile, ResetsTile } from "./components/SpendTiles";
 import { Welcome, type WelcomeNext } from "./components/Welcome";
 import { api, explain, inDesktopApp } from "./lib/api";
-import { startGlass } from "./lib/glass";
-import { colorName, toBorrowed, toFriend } from "./lib/model";
+import { toBorrowed, toFriend } from "./lib/model";
 import { useDashboard } from "./lib/useDashboard";
 import { useSetup } from "./lib/useSetup";
 
@@ -38,7 +35,6 @@ export default function App() {
   const [front, setFront] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
   const [lendingDraft, setLendingDraft] = useState<boolean | null>(null);
   const [setupDone, setSetupDone] = useState(setupWasDone);
 
@@ -46,28 +42,14 @@ export default function App() {
     () => (data ? data.issuedGrants.map((g) => toFriend(g, data, now)).sort((a, b) => a.createdAt - b.createdAt) : []),
     [data, now],
   );
-  const bands = useMemo<Band[]>(() => {
-    const used = friends.filter((f) => !f.revoked);
-    const spent = used.reduce((sum, f) => sum + f.spent, 0);
-    return [
-      { color: "you", weight: 1 },
-      ...used
-        .sort((a, b) => b.spent - a.spent)
-        .slice(0, 5)
-        // Rounded, so the picture behind the board does not shift with every cent.
-        .map((f) => ({ color: colorName(f.name), weight: 0.6 + Math.round((spent ? f.spent / spent : 0) * 10) / 10 })),
-    ];
-  }, [friends]);
   const borrowed = useMemo(() => (data ? data.borrowedGrants.map((b) => toBorrowed(b, now)) : []), [data, now]);
-
-  useEffect(startGlass, []);
 
   if (!data) {
     return (
       <main className="waiting">
         {offline ? (
           <>
-            <p className="text-(length:--lead)" style={{ fontWeight: 600 }}>
+            <p className="text-base" style={{ fontWeight: 600 }}>
               TokenShare isn't answering
             </p>
             <p className="muted max-w-[46ch]" role="alert">
@@ -133,47 +115,35 @@ export default function App() {
 
   return (
     <div className="app">
-      <Backdrop bands={bands} />
       <header className="bar">
-        <Drops>
-          <div className="brand">
-            <h1>TokenShare</h1>
-            {!inDesktopApp && <span>Sample data</span>}
-          </div>
-        </Drops>
+        <h1>TokenShare</h1>
+        <span className="bar-note">{inDesktopApp ? "" : "Sample data"}</span>
         {!firstRun && (
-          <div className="bar-group">
-            <Drops>
-              <button type="button" className="btn icon" aria-label="Refresh everything now" title="Refresh everything now" disabled={checking} onClick={() => void checkNow()}>
-                <RefreshCw size={15} className={checking ? "spin" : ""} aria-hidden="true" />
-              </button>
-              <button type="button" className="switch" role="switch" aria-checked={lending} aria-label="Lending" onClick={() => void setLending(!lending)}>
-                <span>{lending ? "Lending on" : "Lending paused"}</span>
-                <i aria-hidden="true" />
-              </button>
-              <button type="button" className="btn" onClick={() => setOpen({ sheet: "settings" })}>
-                Settings
-              </button>
-              <button type="button" className="btn" onClick={() => setOpen({ sheet: "redeem" })}>
-                Redeem a code
-              </button>
-            </Drops>
+          <>
+            <button type="button" className="btn icon" aria-label="Refresh everything now" title="Refresh everything now" disabled={checking} onClick={() => void checkNow()}>
+              <RefreshCw size={15} className={checking ? "spin" : ""} aria-hidden="true" />
+            </button>
+            <button type="button" className="switch" role="switch" aria-checked={lending} aria-label="Lending" onClick={() => void setLending(!lending)}>
+              <span>{lending ? "Lending on" : "Lending paused"}</span>
+              <i aria-hidden="true" />
+            </button>
+            <button type="button" className="btn" onClick={() => setOpen({ sheet: "settings" })}>
+              Settings
+            </button>
+            <button type="button" className="btn" onClick={() => setOpen({ sheet: "redeem" })}>
+              Redeem a code
+            </button>
             <button type="button" className="btn solid" onClick={() => setOpen({ sheet: "share" })}>
               Share with a friend
             </button>
-          </div>
+          </>
         )}
       </header>
-      <div className="edge" data-shown={scrolled || undefined} aria-hidden="true">
-        {[1.5, 4, 10].map((soft, i) => (
-          <i key={soft} style={{ "--soft": `${soft}px`, "--from": `${60 - i * 24}%`, "--to": `${100 - i * 22}%` } as CSSProperties} />
-        ))}
-      </div>
 
       {firstRun ? (
         <Welcome data={data} onDone={finishSetup} />
       ) : (
-        <main className="scroll" onScroll={(event) => event.target === event.currentTarget && setScrolled(event.currentTarget.scrollTop > 2)}>
+        <main className="scroll">
           <div className="board">
             <QuotaTile data={data} now={now} onSave={(value) => attempt(() => api.setProfile(data.displayName, value))} />
             <FriendsTile
@@ -254,7 +224,6 @@ export default function App() {
       <div role="alert">
         {message && (
           <div className="toast">
-            <Glass kind="panel" />
             <span>{message}</span>
             <button type="button" className="btn" onClick={() => (error ? setError(null) : void refresh())}>
               {error ? "Dismiss" : "Try again"}

@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { gel } from "../lib/glass";
 import { floorRange, quotaTools, readBy, remainingOn } from "../lib/model";
 import type { DashboardSnapshot } from "../types";
 import { Options } from "./ui";
-import { Glass } from "./Glass";
 
 const BARS = 50;
 
@@ -19,13 +17,6 @@ export function QuotaStrip({
   /** Left out when the value is measured, which makes the strip a plain meter. */
   onChange?: (value: number) => void;
 }) {
-  const handle = useRef<HTMLDivElement>(null);
-  const before = useRef(value);
-  useEffect(() => {
-    if (handle.current && value !== before.current) gel(handle.current).push((value - before.current) / 2);
-    before.current = value;
-  }, [value]);
-
   const tone = (i: number) => {
     const at = (i * 100) / BARS;
     if (at >= value) return "";
@@ -49,9 +40,7 @@ export function QuotaStrip({
             onChange={(event) => onChange(Number(event.target.value))}
           />
         )}
-        <div ref={handle} className="handle">
-          <Glass kind="handle" />
-        </div>
+        <div className="handle" />
       </div>
       <div className="axis" aria-hidden="true">
         {low >= 18 && <span>Kept for you</span>}
@@ -122,7 +111,6 @@ export function QuotaTile({
 
   return (
     <section className="tile quota" style={{ gridArea: "quota" }}>
-      <Glass kind="tile" />
       <div className="head">
         <h2 title={source}>
           Your own quota
@@ -154,7 +142,7 @@ export function QuotaTile({
           </dl>
         )}
         <div className="text-right">
-          <p style={{ fontWeight: 500 }}>{title}</p>
+          <p style={{ fontWeight: 550 }}>{title}</p>
           <p className="muted">{note}</p>
         </div>
       </div>

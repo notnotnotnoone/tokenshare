@@ -5,7 +5,6 @@ import type { DashboardSnapshot } from "../types";
 import { Gauge } from "./BorrowedTiles";
 import { QuotaStrip } from "./QuotaTile";
 import { Problem } from "./ui";
-import { Glass } from "./Glass";
 
 export type WelcomeNext = "setup" | "share" | "redeem" | "home";
 
@@ -40,7 +39,6 @@ export function Welcome({
     <main className="scroll">
       <div className="welcome">
         <section className="tile wide">
-          <Glass kind="tile" />
           <div className="flex items-start justify-between gap-4">
             <h2>Before you start</h2>
             <div className="flex gap-2">
@@ -92,7 +90,6 @@ export function Welcome({
           </div>
         </section>
         <section className="tile flood" style={tint("lime")}>
-          <Glass kind="tile" />
           <div className="art" aria-hidden="true">
             {["coral", "lilac", "yellow"].map((name, i) => (
               <span key={name} className="card" style={{ ...tint(name), inset: `${i * 34}px ${(2 - i) * 7}px 0` }} />
@@ -105,7 +102,6 @@ export function Welcome({
           </button>
         </section>
         <section className="tile flood" style={tint("sky")}>
-          <Glass kind="tile" />
           <div className="art dial" style={{ "--a": "var(--ink)" } as CSSProperties} aria-hidden="true">
             <Gauge left={70} faded={false} off="color-mix(in oklch, var(--ink) 22%, transparent)" />
           </div>

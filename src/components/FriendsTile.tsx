@@ -2,7 +2,6 @@ import { useState, type CSSProperties } from "react";
 import { api, explain } from "../lib/api";
 import { headline, plural, resetText, type Friend } from "../lib/model";
 import { Avatar, CopyButton, Line, Problem, Sheet, Units } from "./ui";
-import { Glass } from "./Glass";
 
 const VISIBLE = 4;
 
@@ -40,8 +39,11 @@ export function FriendsTile({
     <section
       className="tile cards"
       style={{ gridArea: "cards" }}
+      onPointerMove={(event) => {
+        const box = event.currentTarget.getBoundingClientRect();
+        event.currentTarget.style.setProperty("--gx", `${((event.clientX - box.left) / box.width) * 100}%`);
+      }}
     >
-      <Glass kind="tile" />
       <div className="head">
         <h2>Friends using yours</h2>
         {friends.length > 0 && (
@@ -77,7 +79,6 @@ export function FriendsTile({
                       } as CSSProperties
                     }
                   >
-                    <Glass kind="card" />
                     <span className="card-top">
                       <span className="truncate">{f.name}</span>
                       <span className="fig">{value}</span>
@@ -94,7 +95,7 @@ export function FriendsTile({
         </>
       ) : (
         <div className="flex flex-1 flex-col p-4 pt-2">
-          <p style={{ fontWeight: 500 }}>Nobody has a code yet</p>
+          <p style={{ fontWeight: 550 }}>Nobody has a code yet</p>
           <p className="muted mt-1">Make one, set the limit, and send it to a friend.</p>
           <div className="relative my-4 flex-1" aria-hidden="true">
             {["lilac", "sky", "lime"].map((name, i) => (
@@ -162,8 +163,7 @@ function CardPanel({
 }) {
   const [asking, setAsking] = useState(false);
   return (
-    <div className="panel">
-      <Glass kind="panel" />
+    <div className="panel glass on-glass">
       {asking ? (
         <RevokeConfirm friend={friend} onKeep={() => setAsking(false)} onRevoke={() => onRevoke(friend)} />
       ) : (
@@ -226,14 +226,14 @@ export function FriendsSheet({
             <div key={f.id}>
               <Avatar name={f.name} color={f.color} />
               <div className="grow">
-                <p style={{ fontWeight: 500 }}>{f.name}</p>
-                <p className="muted fine">
+                <p style={{ fontWeight: 550 }}>{f.name}</p>
+                <p className="muted text-[13px]">
                   {f.tool}. {f.status}. {f.windowSecs ? `Resets: ${resetText(f.resetsAt, f.windowSecs, now).toLowerCase()}` : "Never resets"}
                 </p>
               </div>
               <div className="text-right">
                 <p className="fig">{headline(f).value}</p>
-                <p className="muted fine">{headline(f).caption}</p>
+                <p className="muted text-[13px]">{headline(f).caption}</p>
               </div>
               <CopyButton text={() => api.grantCode(f.id)} onError={setProblem}>
                 Copy code
@@ -253,10 +253,10 @@ export function FriendsSheet({
               <div key={f.id}>
                 <Avatar name={f.name} color={f.color} />
                 <div className="grow">
-                  <p style={{ fontWeight: 500 }}>{f.name}</p>
-                  <p className="muted fine">{f.tool}</p>
+                  <p style={{ fontWeight: 550 }}>{f.name}</p>
+                  <p className="muted text-[13px]">{f.tool}</p>
                 </div>
-                <p className="muted fine">Made {new Date(f.createdAt).toLocaleDateString()}</p>
+                <p className="muted text-[13px]">Made {new Date(f.createdAt).toLocaleDateString()}</p>
               </div>
             ))}
           </div>

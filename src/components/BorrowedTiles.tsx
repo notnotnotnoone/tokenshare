@@ -3,7 +3,6 @@ import { ChevronRight } from "lucide-react";
 import { explain } from "../lib/api";
 import { borrowedReset, everyWindow, usdShort, compactTokens, type Borrowed } from "../lib/model";
 import { Avatar, Line, Problem, Sheet } from "./ui";
-import { Glass } from "./Glass";
 
 const TICKS = 31;
 
@@ -47,7 +46,6 @@ export function BorrowedTiles({
     return (
       <div className="borrowed">
         <section className="tile">
-          <Glass kind="tile" />
           <div className="head">
             <h2>Yours to use</h2>
             <span className="muted">{borrowed.filter((b) => b.ready).length} ready</span>
@@ -58,7 +56,7 @@ export function BorrowedTiles({
                 <Avatar name={b.name} color={b.color} />
                 <span className="two">
                   <span style={{ fontWeight: 600 }}>{b.name}</span>
-                  <span className="muted text-(length:--caption)">
+                  <span className="muted text-xs">
                     {b.tool}. {b.status}
                   </span>
                 </span>
@@ -80,7 +78,6 @@ export function BorrowedTiles({
     <div className="borrowed">
       {borrowed.map((b) => (
         <section key={b.id} className={`tile gauge-tile ${b.ready ? "ready" : ""}`} style={b.color}>
-          <Glass kind="tile" />
           <div className="head">
             <h2>
               <button type="button" className="cover" onClick={() => onOpen(b.id)}>
@@ -103,7 +100,6 @@ export function BorrowedTiles({
       ))}
       {borrowed.length < 2 && (
         <section className="tile">
-          <Glass kind="tile" />
           <div className="head">
             <h2>{borrowed.length ? "Got another code?" : "Yours to use"}</h2>
           </div>

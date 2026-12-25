@@ -2,7 +2,6 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { compactTokens, elapsed, headline, resetText, usd, type Friend } from "../lib/model";
 import type { TurnHistory } from "../lib/useDashboard";
 import { Line } from "./ui";
-import { Glass, Pick } from "./Glass";
 
 function Ticker({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now());
@@ -44,14 +43,13 @@ export function LiveTile({
     }
     return (
       <section className="tile live">
-        <Glass kind="tile" />
         <div className="head">
           <h2>Live now</h2>
         </div>
         <div className="num muted" style={{ "--len": 5 } as CSSProperties}>
           None
         </div>
-        <p style={{ fontWeight: 500 }}>{title}</p>
+        <p style={{ fontWeight: 550 }}>{title}</p>
         <p className="muted mt-1">{note}</p>
         <div className="ghost flex min-h-0 flex-1 flex-col" aria-hidden="true">
           <div className="turns mt-6!">
@@ -77,14 +75,12 @@ export function LiveTile({
 
   return (
     <section key={friend.id} className="tile live on" style={friend.color}>
-      <Glass kind="tile" />
       <div className="head">
         <h2>{friend.name} is live</h2>
         <Ticker since={Date.parse(friend.session.startedAt)} />
       </div>
       {live.length > 1 && (
         <div className="who" role="group" aria-label="Who to show">
-          <Pick picked={friend.id} />
           {live.slice(0, 3).map((f) => (
             <button key={f.id} type="button" aria-pressed={f === friend} onClick={() => setFocus(f.id)}>
               {f.name}
@@ -110,7 +106,6 @@ export function LiveTile({
         <p className="turns empty">Turns show up here.</p>
       )}
       <div className="reset">
-        <Glass kind="panel" />
         <Line label="Resets in">{resetText(friend.resetsAt, friend.windowSecs, now)}</Line>
         <div className="progress">
           <i style={{ width: `${gone * 100}%` }} />
@@ -128,7 +123,7 @@ export function LiveTile({
         </span>
       </div>
       {friend.stopped && (
-        <p className="mt-2" style={{ fontWeight: 500 }}>
+        <p className="mt-2" style={{ fontWeight: 550 }}>
           {friend.status}. This turn can finish.
         </p>
       )}

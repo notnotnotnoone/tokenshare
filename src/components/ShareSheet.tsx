@@ -5,7 +5,6 @@ import { compactTokens, DEFAULT_FLOOR, everyWindow, previewColor, usdShort } fro
 import { DOWNLOAD, type SetupTools } from "../lib/useSetup";
 import type { LocalProvider } from "../types";
 import { CopyButton, Options, Problem, Sheet, Units } from "./ui";
-import { Glass } from "./Glass";
 
 const HOURS = 3600;
 
@@ -98,20 +97,19 @@ export function ShareSheet({
   return (
     <Sheet title="Share with a friend" split onClose={onClose}>
       <div className="card preview" style={color} aria-hidden="true">
-        <Glass kind="card" />
         <span className="card-top">
           <span className="truncate">{(made?.name ?? name.trim()) || "Your friend"}</span>
-          <span className="fine truncate" style={{ fontWeight: 500 }}>
+          <span className="truncate" style={{ fontSize: 12.5, fontWeight: 500 }}>
             {tool}
           </span>
         </span>
         <span className="num" style={{ "--len": Math.max(5, big.length) } as CSSProperties}>
           {big}
         </span>
-        <span className="fine" style={{ fontWeight: 500 }}>
+        <span className="text-[13px]" style={{ fontWeight: 500 }}>
           {showTokens ? `tokens ${every}` : showDollars ? every : "of its own"}
         </span>
-        <span className="mt-auto fine" style={{ fontWeight: 500 }}>
+        <span className="mt-auto text-[12.5px]" style={{ fontWeight: 550 }}>
           <Units limit={showDollars ? { kind: "usd", cap: dollars, left: dollars } : showTokens ? { kind: "tokens", cap: 1, left: 1 } : { kind: "open" }} />
           {floor ? `Stops if you hit ${floor}%` : "Ignores your own quota"}
         </span>
@@ -167,7 +165,7 @@ export function ShareSheet({
           ) : (
             toolState &&
             !toolState.ready && (
-              <p className="muted mt-2 fine" role="status">
+              <p className="muted mt-2 text-[13px]" role="status">
                 {downloads && !toolState.busy ? `${tool} needs a ${DOWNLOAD} add-on before friends can use it.` : `${toolState.text}.`}
               </p>
             )
@@ -203,7 +201,7 @@ export function ShareSheet({
             />
           )}
 
-          <p className="muted mt-2 fine">Dollars are estimates based on API prices, not what your plan costs you.</p>
+          <p className="muted mt-2 text-[13px]">Dollars are estimates based on API prices, not what your plan costs you.</p>
 
           <button type="button" className="more" aria-expanded={more} onClick={() => setMore(!more)}>
             <ChevronRight size={15} aria-hidden="true" />
