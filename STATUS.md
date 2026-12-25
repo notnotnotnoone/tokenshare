@@ -10,6 +10,20 @@ work was handed to DeepSeek V4.1 Flash agents, which write into this checkout. U
 are theirs: run `npm run typecheck` and `npm test`, fix, then commit what passes. From here the
 user wants frugal Claude use: Sonnet for most tasks, DeepSeek for the rest, no Opus.
 
+## Asked on 2026-12-25 at 00:55: finish and release overnight
+
+The user now wants this released today (this replaces "don't publish a release"; `master` still
+stays untouched). Order:
+
+1. Integrate: typecheck, all tests, build, two-copy end-to-end, run the built app twice.
+2. One final adversarial review of everything on Claude Opus 5.6 at high effort; fix findings.
+3. Delete the Rust code, set version 0.4.0, push `rewrite/typescript`, run the workflow on it
+   (`gh workflow run macos.yml --ref rewrite/typescript`) until Windows and macOS are green.
+4. `gh release create v0.4.0 --target rewrite/typescript --prerelease` (the build runs on publish
+   and attaches installers). Pre-release until it has been tried between two real computers.
+
+v0.3.0 has no auto-updater, so a release installs nothing on anyone's computer by itself.
+
 ## Where the old work is
 
 - Audit reports and the two-laptop harness: `docs/audit/`.
