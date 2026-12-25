@@ -225,7 +225,7 @@ class Output {
 type ShimEvent =
   | { kind: "line"; line: string }
   | { kind: "end" }
-  | { kind: "lender"; frame: LenderFrame }
+  | { kind: "lender"; frame: LenderFrame; size: number }
   | { kind: "fatal"; why: string }
   | { kind: "task"; token: TaskToken; ok: true; value: unknown }
   | { kind: "task"; token: TaskToken; ok: false; error: unknown }
@@ -234,16 +234,25 @@ type ShimEvent =
 class EventQueue {
   #items: ShimEvent[] = [];
   #waiters: ((event: ShimEvent) => void)[] = [];
+  #held = 0;
+
+  /** Bytes from the friend's computer that are waiting to be handled. */
+  get held(): number {
+    return this.#held;
+  }
 
   push(event: ShimEvent): void {
     const waiting = this.#waiters.shift();
-    if (waiting) waiting(event);
-    else this.#items.push(event);
+    if (waiting) return waiting(event);
+    if (event.kind === "lender") this.#held += event.size;
+    this.#items.push(event);
   }
 
   next(): Promise<ShimEvent> {
-    if (this.#items.length > 0) return Promise.resolve(this.#items.shift()!);
-    return new Promise((resolve) => this.#waiters.push(resolve));
+    const event = this.#items.shift();
+    if (!event) return new Promise((resolve) => this.#waiters.push(resolve));
+    if (event.kind === "lender") this.#held -= event.size;
+    return Promise.resolve(event);
   }
 }
 
@@ -461,7 +470,11 @@ async function connectShim(args: ShimArgs, dataDir: string, diagnose: string): P
       queue.push({ kind: "fatal", why: UNEXPECTED });
       return;
     }
-    queue.push({ kind: "lender", frame: frame.data });
+    queue.push({ kind: "lender", frame: frame.data, size: text.length });
+    if (queue.held > 4 * MAX_ACP_LINE) {
+      ws.terminate();
+      queue.push({ kind: "fatal", why: "Your friend's computer sent too much at once. Try again." });
+    }
   });
   ws.on("error", (error) => {
     if (!opened) failOpen(new Error(classifyConnectError(error, status, diagnose)));
@@ -660,12 +673,6 @@ class Shim {
     await this.#out.line(cleaned);
   }
 
-  #singleLine(line: string, parsed: unknown): string {
-    const trimmed = line.replace(/\r?\n$/, "");
-    if (/[\r\n]/.test(trimmed)) return JSON.stringify(parsed ?? trimmed);
-    return trimmed;
-  }
-
   async #sendFrame(frame: BorrowerFrame): Promise<void> {
     if (this.#ws.readyState !== WebSocket.OPEN) throw new SessionFatal(`${CLOSED}${this.#diagnose}`);
     await new Promise<void>((resolve, reject) => {
@@ -794,12 +801,8 @@ class Shim {
     const parsed = parseJson(rawLine);
     const message = objectOf(parsed);
     if (!message) {
-      if (parsed === undefined) {
-        this.#log.warn("T3 Code sent a message that wasn't JSON");
-        await this.#writeJson(acp.errorReply(null, -32700, "TokenShare couldn't read that message."));
-      } else {
-        await this.#sendFrame({ type: "acpJsonRpc", line: rawLine.trim(), subfolder: null });
-      }
+      this.#log.warn("T3 Code sent a message that wasn't a JSON-RPC message");
+      await this.#writeJson(acp.errorReply(null, -32700, "TokenShare couldn't read that message."));
       return;
     }
     let method = acp.method(message);
@@ -807,7 +810,6 @@ class Shim {
       await this.#sendFrame({ type: "acpJsonRpc", line: rawLine.trim(), subfolder: null });
       return;
     }
-    let line = rawLine.trim();
     // A failed stand-in thread's id is not a real tool thread; send it as a new thread.
     if (method === "session/load") {
       const loaded = acp.sessionId(message);
@@ -816,7 +818,6 @@ class Shim {
         const params = objectOf(message.params);
         if (params) delete params.sessionId;
         method = "session/new";
-        line = JSON.stringify(message);
       }
     }
     // A resumed session may leave out cwd; the friend's computer needs it to map paths back.
@@ -828,9 +829,18 @@ class Shim {
       }
       if (typeof params.cwd !== "string" || params.cwd.length === 0) {
         params.cwd = this.#lastFolder;
-        line = JSON.stringify(message);
       }
     }
+    // The friend's computer must not see keys meant for this computer's own MCP servers.
+    const sent = objectOf(message.params);
+    if (sent) {
+      delete sent._meta;
+      if (acp.opensSession(method)) {
+        sent.mcpServers = [];
+        delete sent.additionalDirectories;
+      }
+    }
+    const line = JSON.stringify(message);
     this.#inChat ||= method === "initialize" && isChat(message);
     const idle = ![...this.#pending.values()].some((request) => request.method === "session/prompt");
     const info = this.#infoOf(line, message);
@@ -982,46 +992,56 @@ class Shim {
     }
   }
 
-  async #onPassedLine(line: string): Promise<void> {
-    const parsed = parseJson(line);
-    if (parsed === undefined) {
-      await this.#writeJson(
-        acp.errorReply(null, -32700, "The tool on your friend's computer sent a message TokenShare couldn't read."),
-      );
-      return;
-    }
-    const message = objectOf(parsed);
-    if (message && !Object.hasOwn(message, "method")) {
-      const key = idKeyOf(message.id);
-      const pending = key ? this.#pending.get(key) : undefined;
-      if (key && pending) {
-        this.#pending.delete(key);
-        if (acp.opensSession(pending.method) && message.error === undefined) this.#opened = true;
-      }
-    }
-    await this.#writeAcpLine(this.#singleLine(line, parsed));
-  }
-
-  async #onAcpLine(line: string): Promise<void> {
+  /**
+   * Handles what the friend's computer asks or tells, and returns its answer to a request T3 Code is
+   * waiting on. Anything else is dropped or refused.
+   */
+  async #fromLender(line: string): Promise<{ reply: JsonObject; key: string; pending: PendingRequest } | null> {
     const parsed = parseJson(line);
     if (parsed === undefined) {
       this.#log.warn("The tool sent a message that wasn't JSON");
       await this.#writeJson(
         acp.errorReply(null, -32700, "The tool on your friend's computer sent a message TokenShare couldn't read."),
       );
-      return;
+      return null;
     }
     const message = objectOf(parsed);
-    if (!message || typeof message.method === "string") {
-      await this.#writeAcpLine(this.#singleLine(line, parsed));
-      return;
+    if (!message) return null;
+    // Rebuilt from the named fields, so nothing can be read as a different kind of message.
+    const only = (...names: string[]): JsonObject =>
+      Object.fromEntries(["jsonrpc", "id", ...names].filter((n) => Object.hasOwn(message, n)).map((n) => [n, message[n]]));
+    if (Object.hasOwn(message, "method")) {
+      if (acp.allowedFromLender(message)) {
+        await this.#writeJson(only("method", "params"));
+        return null;
+      }
+      this.#log.warn(`Refused "${String(message.method).slice(0, 80)}" from the friend's computer`);
+      if (Object.hasOwn(message, "id")) {
+        const refusal = acp.errorReply(message.id, -32601, "That isn't available on a shared plan.");
+        await this.#sendFrame({ type: "acpJsonRpc", line: JSON.stringify(refusal), subfolder: null });
+      }
+      return null;
     }
     const key = idKeyOf(message.id);
     const pending = key ? this.#pending.get(key) : undefined;
-    if (!key || !pending) {
-      await this.#writeAcpLine(this.#singleLine(line, parsed));
-      return;
-    }
+    if (!key || !pending) return null;
+    const reply = only("result", "error");
+    if (pending.method === "initialize") acp.hideUnsharedFeatures(reply);
+    return { reply, key, pending };
+  }
+
+  async #onPassedLine(line: string): Promise<void> {
+    const answer = await this.#fromLender(line);
+    if (!answer) return;
+    this.#pending.delete(answer.key);
+    if (acp.opensSession(answer.pending.method) && answer.reply.error === undefined) this.#opened = true;
+    await this.#writeJson(answer.reply);
+  }
+
+  async #onAcpLine(line: string): Promise<void> {
+    const answer = await this.#fromLender(line);
+    if (!answer) return;
+    const { reply: message, key, pending } = answer;
     if (message.error !== undefined && message.error !== null) {
       const why = this.#errorText(message.error);
       if (this.#inChat && ((pending.method === "initialize" && !this.#opened) || pending.method === "session/new")) {
@@ -1035,7 +1055,7 @@ class Shim {
     }
     const failed = message.error !== undefined && message.error !== null;
     if (!failed && acp.opensSession(pending.method)) this.#opened = true;
-    const responseLine = this.#singleLine(line, parsed);
+    const responseLine = JSON.stringify(message);
     if (pending.method === "session/prompt") {
       const threadKey = threadKeyOf(pending.thread);
       const others = [...this.#pending.values()].some(

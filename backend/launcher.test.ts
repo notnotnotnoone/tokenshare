@@ -79,6 +79,19 @@ describe("writeLaunchers", () => {
     expect(failed.status).toBe(7);
   });
 
+  it.runIf(process.platform === "win32")("runs from a folder with a non-English name", async () => {
+    const dataDir = join(temp("ts-launcher-home-"), "José 中");
+    const dir = join(temp("ts-launcher-scripts-"), "Zoë");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "shim.cjs"), PROBE);
+    const script = join(dir, "shim.cjs");
+    const launcher: Launcher = { nodeExec: process.execPath, env: {}, shimScript: script, cliScript: script };
+    const paths = await writeLaunchers(dataDir, launcher, "win32");
+    const result = runBatch(paths.connector, ["x"]);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
   it.runIf(process.platform !== "win32")("writes executable shell scripts with mode 755", async () => {
     const dataDir = join(temp("ts-launcher-home-"), "home & ' space");
     const { shim, cli } = probesDir();

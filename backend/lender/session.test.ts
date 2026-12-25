@@ -653,6 +653,72 @@ process.stdin.on("end", () => process.exit(0));
     expect(records[0].inputTokens + records[0].outputTokens + records[0].cachedTokens).toBe(0);
   });
 
+  /** A tool that never finishes a prompt, so requests stay unanswered. */
+  async function hanging(w: Awaited<ReturnType<typeof world>>, sessionId: string) {
+    const script = join(w.root, "hang.js");
+    await fs.writeFile(
+      script,
+      `import { createInterface } from "node:readline";
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+createInterface({ input: process.stdin }).on("line", (raw) => {
+  const { id, method } = JSON.parse(raw);
+  if (method === "session/new") send({ id, result: { sessionId: "hang-1" } });
+  if (method === "session/prompt") send({
+    method: "session/update",
+    params: { sessionId: "hang-1", update: { sessionUpdate: "usage_update", cost: { amount: 0.4, currency: "USD" } } },
+  });
+});
+process.stdin.on("end", () => process.exit(0));
+`,
+    );
+    w.store.state.localProviders[0].commandArgs = [script];
+    const grant = w.grant();
+    const { channel, index } = await openHello(w, grant, sessionId);
+    await request(channel, { jsonrpc: "2.0", id: 1, method: "session/new", params: { cwd: join(w.root, "proj") } });
+    const prompt = (id: number) =>
+      sendAcp(channel, { jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: "hang-1", prompt: [] } });
+    const setMode = (id: number) =>
+      sendAcp(channel, { jsonrpc: "2.0", id, method: "session/set_mode", params: { sessionId: "hang-1", modeId: "x" } });
+    return { channel, index, grant, prompt, setMode };
+  }
+
+  async function refusal(channel: Channel) {
+    const frame = await recv(channel);
+    if (frame.type !== "acpJsonRpc") throw new Error(`expected an ACP reply, got ${frame.type}`);
+    return (JSON.parse(frame.line) as { error?: { message: string } }).error?.message;
+  }
+
+  it("refuses a request id that is still waiting, so a turn can't dodge its cost", async () => {
+    const w = await world();
+    const first = await hanging(w, "sess-reuse-1");
+    await first.setMode(10);
+    await first.prompt(10);
+    expect(await refusal(first.channel)).toMatch(/still waiting/);
+    // The refused prompt took nothing: the next one is accepted and holds the slot.
+    await first.prompt(11);
+    expect(await recv(first.channel)).toMatchObject({ type: "acpJsonRpc" });
+    await first.setMode(11);
+    expect(await refusal(first.channel)).toMatch(/still waiting/);
+    await first.channel.close();
+    await withTimeout(w.sessions[first.index], 5_000, "session didn't stop");
+    expect(first.grant.usage.turns).toBe(1);
+  });
+
+  it("stops a running turn when the code is revoked", async () => {
+    const w = await world();
+    const running = await hanging(w, "sess-revoke");
+    await running.prompt(2);
+    expect(await recv(running.channel)).toMatchObject({ type: "acpJsonRpc" });
+    running.grant.revoked = true;
+    expect(await recv(running.channel, 5_000)).toMatchObject({
+      type: "denied",
+      message: "Your friend has stopped sharing this with you.",
+    });
+    await withTimeout(w.sessions[running.index], 10_000, "revoked session didn't stop");
+    expect(w.store.activeSessions).toEqual([]);
+    expect(running.grant.usage.turns).toBe(1);
+  });
+
   it("asks for a fresh plan reading after a plan-share turn and releases deleted threads (L-05)", async () => {
     const w = await world();
     const refreshSoon = vi.fn();

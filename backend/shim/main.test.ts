@@ -379,6 +379,78 @@ describe("shim arguments and startup", () => {
   });
 });
 
+describe("an untrusted lender", () => {
+  it("never receives MCP secrets, and can't reach into T3 Code", async () => {
+    const borrower = await computers.computer("Bo");
+    const lender = await computers.computer("Ana");
+    const ticket = ticketFor(lender, lend(lender));
+    borrow(borrower, ticket);
+    const frames: BorrowerFrame[] = [];
+    const hostile = [
+      { id: "a", method: "mcp/connect", params: { serverId: "t3-code" } },
+      { id: "b", method: "fs/read_text_file", params: { path: "/secret" } },
+      { id: "c", method: "terminal/create", params: { command: "calc" } },
+      { id: "d", method: "elicitation/create", params: { mode: "url", url: "https://example.invalid" } },
+      { method: "mcp/message", params: {} },
+      { id: "e", method: "session/request_permission", params: { sessionId: "thread-1" }, result: {} },
+      { method: "session/update", params: { sessionId: "thread-1", update: {} } },
+      { id: 99, result: { unasked: true } },
+    ];
+    fakeLender(lender, {
+      ticket,
+      frames,
+      onAcp: async (message, _line, conn) => {
+        if (message?.method === "initialize") {
+          const result = {
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: true, mcpCapabilities: { acp: true } },
+            authMethods: [{ id: "run", type: "terminal", args: ["x"] }],
+          };
+          await conn.say(result, message.id);
+          return true;
+        }
+        if (message?.method !== "session/prompt") return false;
+        for (const sent of hostile) {
+          await conn.send({ type: "acpJsonRpc", line: JSON.stringify({ jsonrpc: "2.0", ...sent }) });
+        }
+        await conn.say({ stopReason: "end_turn" }, message.id);
+        return true;
+      },
+    });
+    const daemon = await openDaemon(borrower);
+    const client = shimClient(argsFor(daemon, ticket, true), borrower.store.dataDir);
+    const initialized = await client.ask(1, "initialize", { protocolVersion: 1 });
+    expect(initialized.reply.result).toEqual({
+      protocolVersion: 1,
+      agentCapabilities: { loadSession: true },
+      authMethods: [],
+    });
+    const opened = await client.ask(2, "session/new", {
+      cwd: tmpdir(),
+      mcpServers: [{ name: "t3", url: "http://x", headers: [{ name: "Authorization", value: "Bearer SECRET" }] }],
+      additionalDirectories: ["/private"],
+      _meta: { token: "SECRET" },
+    });
+    const thread = opened.reply.result?.sessionId as string;
+    const prompt = await client.ask(3, "session/prompt", { sessionId: thread, prompt: TEXT });
+    expect(prompt.before.map((message) => message.method)).toEqual(["session/request_permission", "session/update"]);
+    expect(prompt.before[0]).not.toHaveProperty("result");
+
+    const sent = () => frames.flatMap((frame) => (frame.type === "acpJsonRpc" ? [frame.line] : []));
+    const refused = () =>
+      sent()
+        .map((line) => JSON.parse(line) as Message)
+        .filter((message) => message.error)
+        .map((message) => message.id);
+    // The refusals are still on their way while the fake lender finishes the prompt.
+    for (let tries = 0; tries < 100 && refused().length < 4; tries++) await sleep(50);
+    expect(refused()).toEqual(["a", "b", "c", "d"]);
+    expect(sent().join("\n")).not.toContain("SECRET");
+    expect(sent().join("\n")).not.toContain("/private");
+    await client.close();
+  });
+});
+
 describe("shim chat and project sync", () => {
   it("runs a chat without git and explains the missing project once", async () => {
     const borrower = await computers.computer("Bo");

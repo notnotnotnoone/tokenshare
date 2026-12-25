@@ -38,7 +38,7 @@ import {
   type BorrowerFrame,
   type LenderFrame,
 } from "../wire";
-import { admit, judgeNow } from "./admit";
+import { admit, judgeNow, shareEnded } from "./admit";
 import { Meter, type Charge, type Tally } from "./meter";
 
 const NOT_FOUND = -32601;
@@ -54,6 +54,11 @@ const DELETE_WAIT_MS = 5_000;
 const HANDSHAKE_TIMEOUT_MS = 8_000;
 /** A loaded page could otherwise leave many tool processes running from one friend. */
 export const MAX_SESSIONS_PER_PEER = 8;
+/** A friend who makes new identities would otherwise get the per-friend limit again each time. */
+export const MAX_SESSIONS_PER_GRANT = 32;
+const REVOKE_CHECK_MS = 500;
+/** How much a friend's computer may have waiting here before its session is closed. */
+const MAX_HELD = 2 * MAX_ACP_LINE;
 /** One running prompt per grant, so parallel prompts cannot spend past a tight budget at once. */
 export const MAX_PROMPTS_PER_GRANT = 1;
 
@@ -204,6 +209,8 @@ class LenderSession {
   #work: Promise<void> = Promise.resolve();
   #sendChain: Promise<void> = Promise.resolve();
   #wakeLoop: (() => void) | null = null;
+  #revokeCheck: NodeJS.Timeout | undefined;
+  #held = 0;
   #loopStopped = false;
   #closing = false;
   #cleanupStarted = false;
@@ -275,12 +282,25 @@ class LenderSession {
     );
     await this.#send({ type: "ready", sessionId: this.#hello.sessionId, quota: this.#initialQuota });
     this.#pump = this.#pumpChild();
+    this.#revokeCheck = setInterval(() => this.#stopIfRevoked(), REVOKE_CHECK_MS);
+    this.#revokeCheck.unref?.();
     await this.#readBorrower();
+  }
+
+  /** Revoking a code or taking a share back also stops a turn that is already running. */
+  #stopIfRevoked(): void {
+    if (!shareEnded(this.#store.state, this.#liveGrant(), this.#peerId, this.#me)) return;
+    clearInterval(this.#revokeCheck);
+    const message = "Your friend has stopped sharing this with you.";
+    const quota = this.#currentQuota();
+    void this.#send(quota ? { type: "denied", message, quota } : { type: "error", message }).catch(() => {});
+    this.#stopLoop();
   }
 
   async closeLocal(): Promise<void> {
     if (this.#cleanupStarted) return;
     this.#cleanupStarted = true;
+    clearInterval(this.#revokeCheck);
     this.#closing = true;
     this.#loopStopped = true;
     this.#wakeLoop?.();
@@ -372,7 +392,15 @@ class LenderSession {
       }
       const frame = parsed.data;
       if (frame.type === "close") break;
-      this.#enqueue(() => this.#handleBorrowerFrame(frame));
+      const size = 256 + (frame.type === "acpJsonRpc" ? frame.line.length : 0);
+      if ((this.#held += size) > MAX_HELD) {
+        this.#log.warn("A friend's computer sent more than this one can hold");
+        break;
+      }
+      this.#enqueue(() => {
+        this.#held -= size;
+        return this.#handleBorrowerFrame(frame);
+      });
     }
   }
 
@@ -671,6 +699,11 @@ class LenderSession {
       return;
     }
     const key = idKey(message.id);
+    // Reusing the id of an unanswered request would hide its answer, and with it a turn's cost.
+    if (key && this.#pending.has(key)) {
+      await this.#refuseRequest(message, INVALID_PARAMS, "That request id is still waiting for its answer.");
+      return;
+    }
     let prompt: Prompt | undefined;
     if (method === "session/prompt") {
       if (thread === null) {
@@ -1036,6 +1069,11 @@ export async function serveSession(channel: Channel, context: LenderContext): Pr
   }
   if ("refuse" in admission) {
     await sendOnce(channel, admission.refuse, log);
+    await closeChannel(channel, log);
+    return;
+  }
+  if (store.activeSessions.filter((one) => one.grantId === admission.grant.id).length >= MAX_SESSIONS_PER_GRANT) {
+    await sendOnce(channel, { type: "error", message: "Too many sessions are using this share. Try again later." }, log);
     await closeChannel(channel, log);
     return;
   }
