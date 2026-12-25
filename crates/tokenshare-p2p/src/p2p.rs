@@ -187,14 +187,9 @@ impl TokenShareNode {
                 .find(|g| g.id == hello.grant_id && g.secret == hello.secret)
                 .cloned()
             else {
-                write_lender_frame(
-                    &mut send,
-                    &LenderToBorrowerFrame::Error {
-                        message: "Unauthorized grant or secret".into(),
-                    },
-                )
-                .await?;
-                return Ok(());
+                drop(guard);
+                let message = "Unauthorized grant or secret".into();
+                return refuse(send, &LenderToBorrowerFrame::Error { message }).await;
             };
             let (decision, quota_state) = judge_grant(&self.store, &guard, &grant);
             let provider = guard
@@ -206,29 +201,13 @@ impl TokenShareNode {
         };
 
         if let GrantDecision::Denied { reason, .. } = decision {
-            write_lender_frame(
-                &mut send,
-                &LenderToBorrowerFrame::Denied {
-                    message: format_deny_reason(&reason),
-                    quota: quota_state,
-                },
-            )
-            .await?;
-            return Ok(());
+            let message = format_deny_reason(&reason);
+            return refuse(send, &LenderToBorrowerFrame::Denied { message, quota: quota_state }).await;
         }
 
         let Some(provider) = provider else {
-            write_lender_frame(
-                &mut send,
-                &LenderToBorrowerFrame::Error {
-                    message: format!(
-                        "Lender's local provider '{}' is disabled or missing",
-                        grant.local_provider_id
-                    ),
-                },
-            )
-            .await?;
-            return Ok(());
+            let message = format!("Lender's local provider '{}' is disabled or missing", grant.local_provider_id);
+            return refuse(send, &LenderToBorrowerFrame::Error { message }).await;
         };
 
         // 3. Register the session, and always clear it again however it ends.
@@ -493,6 +472,15 @@ pub(crate) async fn write_lender_frame(
     let mut s = serde_json::to_string(frame)?;
     s.push('\n');
     send.write_all(s.as_bytes()).await?;
+    Ok(())
+}
+
+/// Turns a session down. Waits until the reason has arrived: returning closes the connection, and
+/// whatever is still on its way is lost with it.
+async fn refuse(mut send: iroh::endpoint::SendStream, why: &LenderToBorrowerFrame) -> Result<()> {
+    write_lender_frame(&mut send, why).await?;
+    let _ = send.finish();
+    let _ = tokio::time::timeout(PEER_TIMEOUT, send.stopped()).await;
     Ok(())
 }
 

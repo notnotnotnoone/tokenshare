@@ -12,6 +12,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines, Stdin, Stdout};
 use tokio::net::TcpStream;
+use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
@@ -20,6 +21,10 @@ use tokenshare_core::git_sync;
 use tokenshare_core::protocol::{BorrowerToLenderFrame, LenderToBorrowerFrame};
 
 const FAILED: i64 = -32029;
+
+/// How long opening a thread waits for the project to upload. T3 Code gives up on the whole thing
+/// after 90 seconds; the first prompt waits for the rest.
+const OPENING_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Parser, Debug)]
 #[command(name = "tokenshare-shim", about = "Local ACP shim for T3 Code -> TokenShare P2P")]
@@ -70,6 +75,12 @@ struct Shim {
     notice: Option<String>,
     /// Requests T3 Code is waiting on, with their method.
     pending: HashMap<Value, String>,
+    /// Whether this is a chat, and not T3 Code testing the provider.
+    in_chat: bool,
+    /// Requests that failed while a chat was opening. The chat gets the reason as an answer.
+    unopened: Vec<(Value, String)>,
+    /// An upload that was still running when the thread opened.
+    uploading: Option<JoinHandle<Result<String>>>,
     /// What the project looked like when the running turn started, and that turn's thread.
     turn: Option<(String, Option<String>)>,
     pushed: bool,
@@ -82,25 +93,85 @@ async fn main() -> Result<()> {
     match Shim::connect(&args).await {
         Ok(mut shim) => {
             let result = shim.run(&mut stdin).await;
+            let unopened = std::mem::take(&mut shim.unopened);
+            if let (Err(e), false) = (&result, unopened.is_empty()) {
+                explain(&mut stdin, &format!("{e:#}"), unopened).await?;
+            }
             shim.clean_up().await;
             result
         }
-        Err(e) => explain_and_exit(&mut stdin, &format!("{e:#}")).await,
+        Err(e) => {
+            explain(&mut stdin, &format!("{e:#}"), Vec::new()).await?;
+            std::process::exit(1);
+        }
     }
 }
 
-/// Answers T3 Code's first request with what went wrong. It ignores anything printed to stderr.
-async fn explain_and_exit(stdin: &mut Lines<BufReader<Stdin>>, why: &str) -> Result<()> {
+/// T3 Code names its chats differently from its own tests of a provider.
+fn is_chat(initialize: &Value) -> bool {
+    initialize.pointer("/params/clientInfo/name").and_then(Value::as_str) == Some("t3-code")
+}
+
+/// Tells T3 Code why there is no session, and returns once it knows. In a chat it only shows
+/// "Failed to open provider session" when opening fails, whatever the error says. So there the
+/// thread opens, and the first message is answered with the reason. Anywhere else the first
+/// request fails.
+async fn explain(stdin: &mut Lines<BufReader<Stdin>>, why: &str, unopened: Vec<(Value, String)>) -> Result<()> {
     eprintln!("[tokenshare-shim] {why}");
+    let mut stdout = tokio::io::stdout();
+    let mut in_chat = !unopened.is_empty();
+    for (id, method) in unopened {
+        write_line(&mut stdout, &stand_in_reply(&id, &method).to_string()).await?;
+    }
     while let Some(line) = stdin.next_line().await? {
         let request = serde_json::from_str::<Value>(&line).unwrap_or_default();
-        if let (Some(id), Some(_)) = (request.get("id"), acp::method(&request)) {
-            let reply = acp::error_reply(id, FAILED, why);
-            write_line(&mut tokio::io::stdout(), &reply.to_string()).await?;
-            break;
+        let (Some(id), Some(method)) = (request.get("id"), acp::method(&request)) else {
+            continue;
+        };
+        in_chat |= method == "initialize" && is_chat(&request);
+        if !in_chat {
+            return write_line(&mut stdout, &acp::error_reply(id, FAILED, why).to_string()).await;
         }
+        if method != "session/prompt" {
+            write_line(&mut stdout, &stand_in_reply(id, method).to_string()).await?;
+            continue;
+        }
+        let thread = acp::session_id(&request).unwrap_or_default();
+        let text = format!("**TokenShare couldn't open this:** {why}\n\nOnce that's sorted, send your message again.\n");
+        write_line(&mut stdout, &chat_message(thread, &text).to_string()).await?;
+        let done = json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } });
+        write_line(&mut stdout, &done.to_string()).await?;
+        // Ending now makes T3 Code open the thread again for the next message. Let it read first.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        break;
     }
-    std::process::exit(1);
+    Ok(())
+}
+
+/// Just enough of an answer to let a chat open. A thread that exists keeps its own id, so it goes
+/// on where it was once the friend's computer is back.
+fn stand_in_reply(id: &Value, method: &str) -> Value {
+    let result = match method {
+        "initialize" => json!({ "protocolVersion": 1, "agentCapabilities": { "loadSession": true } }),
+        "session/new" => json!({ "sessionId": format!("tokenshare-{}", std::process::id()) }),
+        "session/load" | "session/resume" => json!({}),
+        _ => return acp::error_reply(id, -32601, "Not available right now."),
+    };
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn chat_message(thread: &str, text: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": thread,
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": text }
+            }
+        }
+    })
 }
 
 /// The error shows in a T3 Code thread, where any agent can pick it up from here.
@@ -157,6 +228,9 @@ impl Shim {
             project: None,
             notice: None,
             pending: HashMap::new(),
+            in_chat: false,
+            unopened: Vec::new(),
+            uploading: None,
             turn: None,
             pushed: false,
         })
@@ -187,18 +261,19 @@ impl Shim {
         };
         let method = acp::method(&message).unwrap_or_default().to_string();
         let thread = acp::session_id(&message).map(str::to_string);
+        self.in_chat |= method == "initialize" && is_chat(&message);
         // Syncing resets the friend's copy, so never do it under a turn that is still running.
         let idle = !self.pending.values().any(|m| m == "session/prompt");
 
         if acp::opens_session(&method) && idle {
             let folder = message.pointer("/params/cwd").and_then(Value::as_str);
             self.find_project(folder.unwrap_or(".")).await;
-            if let Err(e) = self.sync(thread.clone()).await {
+            if let Err(e) = self.sync(thread.clone(), Some(OPENING_WAIT)).await {
                 eprintln!("[tokenshare-shim] sync when opening: {e:#}");
             }
         }
         if method == "session/prompt" && idle {
-            match self.sync(thread.clone()).await {
+            match self.sync(thread.clone(), None).await {
                 Ok(snapshot) => self.turn = snapshot.map(|oid| (oid, thread.clone())),
                 Err(e) => self.notice = Some(format!("{e:#}")),
             }
@@ -233,18 +308,32 @@ impl Shim {
         }
     }
 
-    /// Puts the project, with its unsaved changes, on the friend's computer.
-    async fn sync(&mut self, thread: Option<String>) -> Result<Option<String>> {
+    /// Puts the project, with its unsaved changes, on the friend's computer. An upload that takes
+    /// longer than `wait` goes on by itself, and the next sync picks up after it.
+    async fn sync(&mut self, thread: Option<String>, wait: Option<Duration>) -> Result<Option<String>> {
         let Some(project) = self.project.clone() else {
             return Ok(None);
         };
         let (root, session_id) = (project.root, self.session_id.clone());
         self.pushed = true;
-        let commit_oid = tokio::task::spawn_blocking(move || {
+        // Two uploads to the same place could finish in the wrong order.
+        if let Some(earlier) = self.uploading.take() {
+            let _ = earlier.await;
+        }
+        let mut upload = tokio::task::spawn_blocking(move || {
             git_sync::snapshot_and_push(&root, "origin", &session_id)
-        })
-        .await?
-        .map_err(|e| anyhow!("your project couldn't be pushed to its git remote ({e:#})"))?;
+        });
+        let pushed = match wait {
+            None => upload.await,
+            Some(wait) => match tokio::time::timeout(wait, &mut upload).await {
+                Ok(pushed) => pushed,
+                Err(_) => {
+                    self.uploading = Some(upload);
+                    bail!("the project is still uploading");
+                }
+            },
+        };
+        let commit_oid = pushed?.map_err(|e| anyhow!("your project couldn't be pushed to its git remote ({e:#})"))?;
         self.send(&BorrowerToLenderFrame::SyncBeforePrompt {
             shadow_ref: self.shadow_ref.clone(),
             commit_oid: commit_oid.clone(),
@@ -292,7 +381,11 @@ impl Shim {
             }
             _ => format!("The connection to your friend's computer closed.{}", how_to_diagnose(&self.grant)),
         };
-        for id in std::mem::take(&mut self.pending).into_keys() {
+        for (id, method) in std::mem::take(&mut self.pending) {
+            if self.in_chat && (method == "initialize" || acp::opens_session(&method)) {
+                self.unopened.push((id, method));
+                continue;
+            }
             let reply = acp::error_reply(&id, FAILED, &why).to_string();
             write_line(&mut self.stdout, &reply).await?;
         }
@@ -313,6 +406,15 @@ impl Shim {
             return Ok(());
         };
         let finished = self.settle(&line);
+        // When an older thread won't load, T3 Code starts a new one by itself.
+        if self.in_chat && finished.as_deref() == Some("session/new") {
+            let reply: Value = serde_json::from_str(&line)?;
+            if let Some(error) = reply.get("error") {
+                self.unopened.push((reply["id"].clone(), "session/new".into()));
+                let why = error["message"].as_str().unwrap_or("no reason given");
+                bail!("The tool on your friend's computer wouldn't open a thread ({why}).");
+            }
+        }
         let turns_left = self.pending.values().any(|m| m == "session/prompt");
         if finished.as_deref() == Some("session/prompt") && !turns_left {
             // Before the answer goes out, so the files are there when T3 Code says it's done.
@@ -356,18 +458,7 @@ impl Shim {
         let text = format!("**TokenShare:** {why}.
 
 ");
-        let update = json!({
-            "jsonrpc": "2.0",
-            "method": "session/update",
-            "params": {
-                "sessionId": thread,
-                "update": {
-                    "sessionUpdate": "agent_message_chunk",
-                    "content": { "type": "text", "text": text }
-                }
-            }
-        });
-        write_line(&mut self.stdout, &update.to_string()).await
+        write_line(&mut self.stdout, &chat_message(thread, &text).to_string()).await
     }
 
     async fn send(&mut self, frame: &BorrowerToLenderFrame) -> Result<()> {

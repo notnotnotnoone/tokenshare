@@ -72,7 +72,7 @@ Each friend keeps their subscription logged into the **official, unmodified CLI*
    * Compute diff between `<pre_turn_commit>` and `FETCH_HEAD` (`git diff --binary <pre> FETCH_HEAD`).
    * Apply patch cleanly onto the borrower's working tree (`git apply --3way` or `git apply`). Clean up remote shadow ref when session ends.
 
-The first sync happens when a thread opens, then before every prompt that starts while no other turn is running. If the project has no `origin`, or a sync fails, the prompt still runs and the chat says so. If the patch doesn't apply because the borrower edited the same lines, it is kept in the project's `.git` folder. Both sides delete the snapshot from the remote when the session ends. The lender keeps `~/.tokenshare/repos` as a cache.
+The first sync happens when a thread opens, then before every prompt that starts while no other turn is running. T3 Code gives up on opening after 90 seconds, so at that point the upload and the download get 20 seconds each and finish before the first prompt. If the project has no `origin`, or a sync fails, the prompt still runs and the chat says so. If the patch doesn't apply because the borrower edited the same lines, it is kept in the project's `.git` folder. Both sides delete the snapshot from the remote when the session ends. The lender keeps `~/.tokenshare/repos` as a cache.
 
 **What crosses the connection.** The lender swaps folder paths in ACP messages between the borrower's project and its copy. It accepts only the requests in `acp::is_shared`, only for threads that grant opened, and drops the borrower's MCP servers, extra folders and `_meta` options. New prompts are checked against the grant; a turn already running may finish.
 
