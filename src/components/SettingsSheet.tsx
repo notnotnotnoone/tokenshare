@@ -14,7 +14,7 @@ export function splitArgs(text: string): string[] {
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (quote) {
-      if (ch === "\\" && quote === '"' && i + 1 < text.length && (text[i + 1] === '"' || text[i + 1] === "\\")) {
+      if (ch === "\\" && i + 1 < text.length && (text[i + 1] === quote || (quote === '"' && text[i + 1] === "\\"))) {
         cur += text[++i];
       } else if (ch === quote) {
         quote = null;

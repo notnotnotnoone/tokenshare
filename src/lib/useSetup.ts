@@ -81,7 +81,7 @@ export function useSetup() {
   }
 
   function state(tool: LocalProvider): ToolState {
-    const known = setup?.tools.find((t) => t.id === tool.id);
+    const known = setupRef.current?.tools.find((t) => t.id === tool.id);
     const at = (text: string, over: Partial<ToolState> = {}): ToolState => ({ text, ready: false, busy: false, ...over });
     if (stages[tool.id] === "downloading") return at("Downloading. This takes a few minutes", { busy: true });
     if (stages[tool.id] === "testing") return at("Starting it to check", { busy: true });
@@ -92,8 +92,8 @@ export function useSetup() {
     return known.check ? afterCheck(tool, known.check, at) : at("Not tested yet");
   }
 
-  const found = (id: string) => !!setup?.tools.find((t) => t.id === id)?.found;
-  const needsDownload = (id: string) => !!setup?.tools.find((t) => t.id === id)?.needsDownload;
+  const found = (id: string) => !!setupRef.current?.tools.find((t) => t.id === id)?.found;
+  const needsDownload = (id: string) => !!setupRef.current?.tools.find((t) => t.id === id)?.needsDownload;
   const busy = Object.keys(stages).length > 0;
 
   async function setBackground(keepRunning: boolean, startWithComputer: boolean) {

@@ -270,6 +270,24 @@
     gap: 12px;
   }
 
+  .squad-head h2 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .squad-head .seg {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .squad-head .seg button {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .squad-invite {
     display: flex;
     align-items: center;
