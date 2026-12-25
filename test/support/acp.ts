@@ -1,7 +1,6 @@
 // The borrower's T3 Code side: reads the provider entry out of settings.json, starts the
 // configured connector, and talks to it with ACP JSON-RPC over stdin/stdout.
-import spawn from "cross-spawn";
-import type { ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { createInterface } from "node:readline";
 import { sleep } from "../../backend/util";
@@ -11,6 +10,7 @@ export interface T3Provider {
   displayName: string;
   commandPath: string;
   commandArgs: string[];
+  env: Record<string, string>;
   entry: Record<string, any>;
 }
 
@@ -39,6 +39,7 @@ export function findT3Provider(
       displayName: typeof entry.displayName === "string" ? entry.displayName : id,
       commandPath: config.commandPath,
       commandArgs: commandArgs as string[],
+      env: Object.fromEntries(((entry.environment ?? []) as { name: string; value: string }[]).map((one) => [one.name, one.value])),
       entry,
     };
   }
@@ -80,9 +81,11 @@ export class AcpClient {
   }
 
   static start(provider: T3Provider, options: AcpStartOptions): AcpClient {
+    // T3 Code starts tools without a shell, and refuses batch files.
+    if (/[.](cmd|bat)$/i.test(provider.commandPath)) throw new Error(`T3 Code won't start ${provider.commandPath}`);
     const child = spawn(provider.commandPath, provider.commandArgs, {
       cwd: options.cwd,
-      env: options.env,
+      env: { ...options.env, ...provider.env },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });

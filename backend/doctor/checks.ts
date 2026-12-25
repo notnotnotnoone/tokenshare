@@ -9,6 +9,7 @@ import { directEntries, entryNames } from "../domain/direct";
 import { defaultState, isHeld } from "../store";
 import { defaultT3SettingsPath, inspectT3, isT3SetUp, type T3Entry } from "../t3/config";
 import { t3Entries } from "../daemon/local";
+import { connectorCommand } from "../launcher";
 import { clip, findProgram, nodeIsNewEnough, versionOf } from "../tools/find";
 import { findTool, isOnThisComputer, needsHelper, usesClaudeHelper } from "../tools/locate";
 import { checkTool } from "../tools/check";
@@ -658,17 +659,18 @@ export async function tryBorrowed(
   options: BorrowedOptions = {},
 ): Promise<Check> {
   const daemon = `http://127.0.0.1:${port}`;
+  const start = connectorCommand(connector);
   const provider: LocalProvider = {
     id: "borrowed",
     displayName: "Borrowed tool",
     kind: "customAcp",
-    commandPath: connector,
-    commandArgs: ["--grant", grant, "--daemon-url", daemon],
+    commandPath: start.commandPath,
+    commandArgs: [...start.args, "--grant", grant, "--daemon-url", daemon],
     enabled: true,
   };
   const tried: ToolCheck = await checkTool(provider, {
     dataDir,
-    env: options.env,
+    env: { ...(options.env ?? process.env), ...start.env },
     home: options.home,
     platform: options.platform,
     runner: options.runner,

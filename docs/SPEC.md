@@ -191,6 +191,8 @@ Patches `~/.t3/userdata/settings.json` (or `$T3CODE_HOME/userdata/settings.json`
   }
 }
 ```
+T3 Code starts commands without a shell and refuses `.cmd` files, so on Windows the entry holds what the generated `tokenshare-connector.cmd` runs: `commandPath` is the app's binary, `commandArgs` starts with the path of `dist-app/shim.cjs`, and `environment` sets `ELECTRON_RUN_AS_NODE=1` (and `TOKENSHARE_HOME` when it is set). Repair keeps other `environment` entries.
+
 `--daemon-url` is omitted when the port is the default 4242. Shares sent by people in a squad use the same shape with one id per person and tool (`ts-from-<hash>`), which is also the `--grant` value; the daemon picks the working share behind it. Two people with the same name become `Sam` and `Sam (2)`. The quota URL is added under `usageLimitSources.tokenshare` (`kind: "http"`, `label: "TokenShare"`, `enabled: true`) and removed when no borrowed entries remain. Repair keeps user-renamed display names and user-disabled switches; it removes only leftover `ts-` providers no longer backed by a live code or share. T3 Code watches the file, so no restart is needed. Settings shows the URL to paste by hand as a fallback. At app start, if T3 Code is already set up, TokenShare repairs its entries to the current connector path and port.
 
 ### 4.5 Gossip Scoreboard

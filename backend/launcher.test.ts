@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Launcher } from "./host";
-import { writeLaunchers } from "./launcher";
+import { connectorCommand, writeLaunchers } from "./launcher";
 
 const dirs: string[] = [];
 function temp(prefix: string): string {
@@ -90,6 +90,31 @@ describe("writeLaunchers", () => {
     const result = runBatch(paths.connector, ["x"]);
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
+  });
+
+  it("reads back what a Windows wrapper runs, for programs that refuse batch files", async () => {
+    const dataDir = temp("ts-launcher-home-");
+    const { shim, cli } = probesDir();
+    const env = { ELECTRON_RUN_AS_NODE: "1", LAUNCHER_TEST: "Zoë & 100% %PATH% ' quote" };
+    const paths = await writeLaunchers(dataDir, { nodeExec: process.execPath, env, shimScript: shim, cliScript: cli }, "win32");
+    const command = connectorCommand(paths.connector);
+    expect(command).toEqual({ commandPath: process.execPath, args: [shim], env });
+
+    const result = spawnSync(command.commandPath, [...command.args, "--grant", "a b"], {
+      env: { ...process.env, ...command.env },
+      encoding: "utf8",
+      timeout: 30_000,
+      shell: false,
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ args: ["--grant", "a b"], test: env.LAUNCHER_TEST, runAsNode: "1" });
+  });
+
+  it("runs anything that isn't a Windows wrapper as it is", () => {
+    const missing = join(temp("ts-launcher-none-"), "tokenshare-connector.cmd");
+    for (const path of ["/home/bo/.tokenshare/bin/tokenshare-connector", missing]) {
+      expect(connectorCommand(path)).toEqual({ commandPath: path, args: [], env: {} });
+    }
   });
 
   it.runIf(process.platform !== "win32")("writes executable shell scripts with mode 755", async () => {

@@ -1,5 +1,5 @@
 // The connector and the `tokenshare` command, as small scripts that run the app's own binary as Node.
-import { promises as fs } from "node:fs";
+import { promises as fs, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Launcher } from "./host";
 import { writeAtomic } from "./util";
@@ -45,6 +45,34 @@ function batchScript(launcher: Launcher, script: string): string {
     "exit /b %ERRORLEVEL%",
     "",
   ].join("\r\n");
+}
+
+export interface ConnectorCommand {
+  commandPath: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+/**
+ * What the connector at `path` runs. T3 Code starts programs without a shell and refuses `.cmd`
+ * files, so a Windows wrapper is read back into the program, script and environment inside it.
+ * Anything else is run as it is.
+ */
+export function connectorCommand(path: string): ConnectorCommand {
+  const asIs = { commandPath: path, args: [], env: {} };
+  if (!/[.]cmd$/i.test(path)) return asIs;
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return asIs;
+  }
+  const literal = (value: string) => value.replace(/%%/g, "%");
+  const run = /^"([^"]+)" "([^"]+)" %[*]/m.exec(text);
+  if (!run) return asIs;
+  const env: Record<string, string> = {};
+  for (const [, key, value] of text.matchAll(/^set "([A-Za-z0-9_]+)=([^"]*)"/gm)) env[key] = literal(value);
+  return { commandPath: literal(run[1]), args: [literal(run[2])], env };
 }
 
 function shQuote(value: string): string {

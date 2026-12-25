@@ -7,6 +7,13 @@ everyone in a squad sees how much the others have left. Tested on Windows with s
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
 
+## Going into 0.4.3
+
+Fixed on the `release/0.4.3` branch, not released yet. Put these in the release notes.
+
+- Borrowed tools work in T3 Code on Windows again. T3 Code refused them because TokenShare's entries
+  started a `.cmd` file. Opening 0.4.3 corrects existing entries.
+
 ## Next
 
 1. Try 0.4.2 between two real computers, ideally one Windows and one Mac.
@@ -28,7 +35,8 @@ update together.
 - Squad member records are signed. Gossip only accepts a friend's records about their own lending.
 - The local daemon requires a key header and rejects browser origins.
 - A safety floor refuses use when the lender's remaining plan is unknown.
-- The connector T3 Code runs is a wrapper script that runs the app's binary as Node.
+- The connector is a wrapper script that runs the app's binary as Node. T3 Code refuses `.cmd` files, so
+  on Windows its entries run the binary directly, with the same arguments and environment.
 
 ## Checked on Windows
 

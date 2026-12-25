@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { applyEdits, modify, parse, type FormattingOptions, type ParseError } from "jsonc-parser";
+import { connectorCommand } from "../launcher";
 import { sanitizeT3Id, serial, sleep, writeAtomic } from "../util";
 
 const BOM = "\uFEFF";
@@ -45,6 +46,12 @@ interface ConnectorConfig {
   commandArgs: string[];
 }
 
+interface EnvironmentEntry {
+  name: string;
+  value: string;
+  sensitive: boolean;
+}
+
 function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -62,7 +69,11 @@ function isOurs(id: string): boolean {
 function runsOurConnector(entry: unknown): boolean {
   const config = isObject(entry) ? entry.config : undefined;
   const path = isObject(config) ? config.commandPath : undefined;
-  return typeof path === "string" && /(^|[\\/])tokenshare(-shim|-connector)?(\.cmd|\.exe)?$/i.test(path);
+  if (typeof path !== "string") return false;
+  const args = isObject(config) && Array.isArray(config.commandArgs) ? config.commandArgs : [];
+  // On Windows the entry runs the app's own binary on the connector script.
+  if (typeof args[0] === "string" && /[\\/]dist-app[\\/]shim[.]cjs$/i.test(args[0]) && args[1] === "--grant") return true;
+  return /(^|[\\/])tokenshare(-shim|-connector)?(\.cmd|\.exe)?$/i.test(path);
 }
 
 function assertOurs(id: string): void {
@@ -102,17 +113,37 @@ function usageSource(url: string) {
 }
 
 function connectorConfig(shimCommandPath: string, grantId: string, port: number): ConnectorConfig {
-  const commandArgs = ["--grant", grantId];
+  const { commandPath, args } = connectorCommand(shimCommandPath);
+  const commandArgs = [...args, "--grant", grantId];
   if (port !== 4242) commandArgs.push("--daemon-url", `http://127.0.0.1:${port}`);
-  return { source: "local", commandPath: shimCommandPath, commandArgs };
+  return { source: "local", commandPath, commandArgs };
+}
+
+function connectorEnvironment(shimCommandPath: string): EnvironmentEntry[] {
+  return Object.entries(connectorCommand(shimCommandPath).env).map(([name, value]) => ({ name, value, sensitive: false }));
+}
+
+/** Whether T3 Code's entry already sets everything the connector needs. */
+function hasEnvironment(entry: JsonObject, wanted: readonly EnvironmentEntry[]): boolean {
+  const set = Array.isArray(entry.environment) ? entry.environment : [];
+  return wanted.every(({ name, value }) => set.some((one) => isObject(one) && one.name === name && one.value === value));
+}
+
+/** The entry's own variables, with the connector's put in. */
+function withEnvironment(entry: JsonObject, wanted: readonly EnvironmentEntry[]): unknown[] {
+  const names = new Set(wanted.map(({ name }) => name));
+  const set = Array.isArray(entry.environment) ? entry.environment : [];
+  return [...set.filter((one) => !(isObject(one) && names.has(String(one.name)))), ...wanted];
 }
 
 function providerInstance(displayName: string, shimCommandPath: string, grantId: string, port: number) {
+  const environment = connectorEnvironment(shimCommandPath);
   return {
     driver: "acpRegistry",
     displayName,
     enabled: true,
     usageAccess: "allowed",
+    ...(environment.length > 0 ? { environment } : {}),
     config: connectorConfig(shimCommandPath, grantId, port),
   };
 }
@@ -134,7 +165,8 @@ function startsConnector(entry: unknown, shimCommandPath: string, grantId: strin
     entry.config.source === expected.source &&
     typeof entry.config.commandPath === "string" &&
     sameCommandPath(entry.config.commandPath, expected.commandPath) &&
-    isDeepStrictEqual(entry.config.commandArgs, expected.commandArgs)
+    isDeepStrictEqual(entry.config.commandArgs, expected.commandArgs) &&
+    hasEnvironment(entry, connectorEnvironment(shimCommandPath))
   );
 }
 
@@ -339,6 +371,10 @@ export async function repairT3(
       if (isObject(existing)) {
         if (existing.driver !== "acpRegistry") {
           doc = setPath(doc, ["providerInstances", id, "driver"], "acpRegistry");
+        }
+        const environment = connectorEnvironment(shimCommandPath);
+        if (!hasEnvironment(existing, environment)) {
+          doc = setPath(doc, ["providerInstances", id, "environment"], withEnvironment(existing, environment));
         }
         if (isObject(existing.config)) {
           const config = existing.config;

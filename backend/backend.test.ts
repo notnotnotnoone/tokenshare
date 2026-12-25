@@ -14,6 +14,7 @@ import { TestWorld, daemonRequest } from "./commands/test-support";
 import { readLocalKey } from "./daemon/key";
 import { VERSION } from "./doctor";
 import type { Updates } from "./host";
+import { connectorCommand } from "./launcher";
 import { ALPN_ACP, MAX_ACP_LINE } from "./wire";
 
 const world = new TestWorld();
@@ -227,8 +228,8 @@ describe("share codes and friends over the memory network", () => {
       enabled: true,
       config: {
         source: "local",
-        commandPath: bo.runtime.connector,
-        commandArgs: ["--grant", ticket.grantId, "--daemon-url", `http://127.0.0.1:${firstPort}`],
+        commandPath: connectorCommand(bo.runtime.connector).commandPath,
+        commandArgs: [...connectorCommand(bo.runtime.connector).args, "--grant", ticket.grantId, "--daemon-url", `http://127.0.0.1:${firstPort}`],
       },
     });
     expect(first.usageLimitSources.tokenshare.url).toBe(`http://127.0.0.1:${firstPort}/quotas`);
@@ -249,8 +250,8 @@ describe("share codes and friends over the memory network", () => {
     // Startup corrects what belongs to a borrowed tool and takes nothing out.
     expect(second.providerInstances["ts-stale"]).toBeDefined();
     expect(second.providerInstances[ticket.providerInstanceId].config).toMatchObject({
-      commandPath: bo2.runtime.connector,
-      commandArgs: ["--grant", ticket.grantId, "--daemon-url", `http://127.0.0.1:${secondPort}`],
+      commandPath: connectorCommand(bo2.runtime.connector).commandPath,
+      commandArgs: [...connectorCommand(bo2.runtime.connector).args, "--grant", ticket.grantId, "--daemon-url", `http://127.0.0.1:${secondPort}`],
     });
     expect(second.usageLimitSources.tokenshare.url).toBe(`http://127.0.0.1:${secondPort}/quotas`);
     expect(existsSync(`${settingsPath}.tokenshare.bak`)).toBe(true);
@@ -349,8 +350,8 @@ describe("squads over the memory network", () => {
       enabled: true,
       config: {
         source: "local",
-        commandPath: bo.runtime.connector,
-        commandArgs: ["--grant", entry, "--daemon-url", `http://127.0.0.1:${port}`],
+        commandPath: connectorCommand(bo.runtime.connector).commandPath,
+        commandArgs: [...connectorCommand(bo.runtime.connector).args, "--grant", entry, "--daemon-url", `http://127.0.0.1:${port}`],
       },
     });
     expect(settings.usageLimitSources.tokenshare.url).toBe(`http://127.0.0.1:${port}/quotas`);

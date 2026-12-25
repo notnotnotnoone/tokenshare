@@ -1,8 +1,9 @@
 // Two isolated TokenShare copies talking over real iroh, with a real connector and git remote.
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ToolCheck } from "../../src/types";
 import { findT3Provider } from "../support/acp";
-import { removeDriverBundle } from "../support/build";
+import { removeDriverBundle, repoRoot } from "../support/build";
 import { addFakeTool, createGrant, redeemCode } from "../support/scenario";
 import { waitFor } from "../support/wait";
 import { World } from "../support/world";
@@ -50,8 +51,10 @@ describe("two computers over iroh", () => {
     expect(provider.entry.enabled).toBe(true);
     expect(provider.entry.usageAccess).toBe("allowed");
     expect(provider.entry.config.source).toBe("local");
-    expect(provider.entry.config.commandPath.toLowerCase()).toContain("tokenshare-connector");
+    const windows = process.platform === "win32";
+    if (!windows) expect(provider.commandPath).toContain("tokenshare-connector");
     expect(provider.commandArgs).toEqual([
+      ...(windows ? [join(repoRoot, "dist-app", "shim.cjs")] : []),
       "--grant",
       grant.id,
       "--daemon-url",

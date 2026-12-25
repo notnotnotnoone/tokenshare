@@ -77,7 +77,7 @@ T3 Code ── starts ──> tokenshare-connector ── 127.0.0.1:4242 ──>
                        friend's tool (ACP) <── starts ── friend's TokenShare app
 \`\`\`
 
-- **In T3 Code**, a borrowed tool is an entry under \`providerInstances\` in \`settings.json\`, with the driver \`acpRegistry\`. Its command is the full path of \`tokenshare-connector\` with \`--grant <id>\`. T3 Code picks up changes without a restart. What's left on borrowed plans comes from an \`http\` entry under \`usageLimitSources\`.
+- **In T3 Code**, a borrowed tool is an entry under \`providerInstances\` in \`settings.json\`, with the driver \`acpRegistry\`. Its command is the full path of \`tokenshare-connector\` with \`--grant <id>\`. On Windows, where T3 Code refuses \`.cmd\` files, it is the app's own binary with \`dist-app/shim.cjs\` as the first argument and \`ELECTRON_RUN_AS_NODE=1\` under the entry's \`environment\`. T3 Code picks up changes without a restart. What's left on borrowed plans comes from an \`http\` entry under \`usageLimitSources\`.
 - **The settings file** is \`~/.t3/userdata/settings.json\`, or under \`$T3CODE_HOME\` if that is set. \`repair-t3\` leaves a copy next to it, ending in \`.tokenshare.bak\`.
 - **The app has to be open on both computers.** Its local port also has to be free. If another program holds it, TokenShare keeps trying and takes it once it's free.
 - **Projects travel through git.** The project needs an \`origin\` remote that both people can push to. Without one, a session still opens, but the friend's computer can't see the files.

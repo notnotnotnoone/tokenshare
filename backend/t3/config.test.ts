@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "jsonc-parser";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { writeLaunchers } from "../launcher";
 import {
   defaultT3SettingsPath,
   inspectT3,
@@ -218,6 +219,53 @@ describe("T3 Code provider repair", () => {
       "http://127.0.0.1:5050",
     ]);
     expect((await inspectT3(settingsPath, [entry("ts-a")], SHIM, 5050)).outdated).toEqual(["ts-a"]);
+  });
+});
+
+describe("T3 Code on Windows, which refuses batch files", () => {
+  const EXE = "C:\\Apps\\TokenShare\\TokenShare.exe";
+  const SCRIPT = "C:\\Apps\\TokenShare\\resources\\app\\dist-app\\shim.cjs";
+  const RUN_AS_NODE = { name: "ELECTRON_RUN_AS_NODE", value: "1", sensitive: false };
+  const direct = { source: "local", commandPath: EXE, commandArgs: [SCRIPT, "--grant", "ts-a-grant"] };
+  let wrapper: string;
+
+  beforeEach(async () => {
+    const launcher = { nodeExec: EXE, env: { ELECTRON_RUN_AS_NODE: "1" }, shimScript: SCRIPT, cliScript: SCRIPT };
+    wrapper = (await writeLaunchers(dir, launcher, "win32")).connector;
+  });
+
+  it("starts the app itself instead of the wrapper", async () => {
+    await upsertT3AcpProvider(settingsPath, "ts-a", "A", wrapper, "ts-a-grant", 4242);
+    const saved = readJson().providerInstances["ts-a"];
+    expect(saved.config).toEqual(direct);
+    expect(saved.environment).toEqual([RUN_AS_NODE]);
+    expect((await inspectT3(settingsPath, [entry("ts-a")], wrapper, 4242)).outdated).toEqual([]);
+  });
+
+  it.each([
+    ["the wrapper 0.4.2 and older wrote", () => ({ commandPath: wrapper, commandArgs: ["--grant", "ts-a-grant"] })],
+    ["a hand-made Node entry", () => ({ commandPath: "C:\\nodejs\\node.exe", commandArgs: [SCRIPT, "--grant", "ts-a-grant"] })],
+    ["the app without its environment", () => direct],
+  ])("corrects %s at startup", async (_name, config) => {
+    const mine = { name: "MINE", value: "kept", sensitive: false };
+    const old = { driver: "acpRegistry", displayName: "Renamed", enabled: false, environment: [mine], config: { source: "local", ...config() } };
+    writeFileSync(settingsPath, JSON.stringify({ providerInstances: { "ts-a": old } }));
+    expect((await inspectT3(settingsPath, [entry("ts-a")], wrapper, 4242)).outdated).toEqual(["ts-a"]);
+    expect(await repairT3(settingsPath, [entry("ts-a")], wrapper, 4242, { existingOnly: true })).toEqual(["ts-a"]);
+    expect(readJson().providerInstances["ts-a"]).toEqual({ ...old, environment: [mine, RUN_AS_NODE], config: direct });
+    expect(await repairT3(settingsPath, [entry("ts-a")], wrapper, 4242, { existingOnly: true })).toEqual([]);
+  });
+
+  it("takes out leftovers that run the app itself, and nobody else's", async () => {
+    await upsertT3AcpProvider(settingsPath, "ts-a", "A", wrapper, "ts-a-grant", 4242);
+    const settings = readJson();
+    settings.providerInstances["ts-other"] = {
+      driver: "acpRegistry",
+      config: { source: "local", commandPath: "node.exe", commandArgs: ["C:\\mine\\agent.cjs", "--grant", "x"] },
+    };
+    writeFileSync(settingsPath, JSON.stringify(settings));
+    await repairT3(settingsPath, [], wrapper, 4242);
+    expect(Object.keys(readJson().providerInstances)).toEqual(["ts-other"]);
   });
 });
 

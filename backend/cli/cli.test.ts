@@ -286,7 +286,7 @@ describe("tokenshare command", () => {
     const settings = JSON.parse(readFileSync(pc.t3(), "utf8")) as {
       providerInstances: Record<string, { config: { commandArgs: string[] } }>;
     };
-    expect(settings.providerInstances["ts-jo"].config.commandArgs[1]).toBe("g-1");
+    expect(settings.providerInstances["ts-jo"].config.commandArgs).toEqual(expect.arrayContaining(["--grant", "g-1"]));
     expect(pc.readState().borrowedGrants[0].t3Configured).toBe(true);
   });
 
