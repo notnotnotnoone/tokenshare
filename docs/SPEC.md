@@ -129,7 +129,7 @@ Each grant has:
 * `displayName`: e.g. `Jeremy's Claude`
 * `localProviderId`: which local tool it shares
 * `codeId`: grants made from one code share a code id, so one `TS-...` code covers several tools and dollar/token caps cover all of them
-* `squadId`: only on grants that fed a squad pool before 0.5.0; all of them are revoked
+* `squadId`: only on grants that fed a squad pool before 0.4.2; all of them are revoked
 * `direct`: set when the grant was sent to people in a squad: `{ squadId, everyone, startSecs, to: [{ peerId, name, answer }] }`, where `answer` is `waiting`, `asked`, `accepted`, `declined` or `outdated`. `startSecs` turns into `expiresAt` at the first accept.
 * `policy`:
   * `mode`: `perFriendBudget`, `lenderSafetyFloor` or `combined`

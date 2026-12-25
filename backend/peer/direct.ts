@@ -62,7 +62,7 @@ export async function deliverOffers(context: PeerContext, only?: string): Promis
       answer = await offerShare(network, memberAddr(peerId, member), squad, offerOf(context, grants));
     } catch (error) {
       if (!(error instanceof PeerError)) return;
-      // An app from before 0.5.0 can't read an offer.
+      // An app from before 0.4.2 can't read an offer.
       if (error.code !== "badRequest") return log.info(`${member.name} couldn't take a share: ${error.message}`);
       answer = "outdated";
     }

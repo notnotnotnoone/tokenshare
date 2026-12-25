@@ -1,6 +1,6 @@
 # Squads redesign
 
-Status: built on `feat/direct-squad-shares`, on top of 0.4.1. Not released.
+Status: released in 0.4.2.
 
 A squad is the people you share with, not a pool. You invite someone once, then share straight to
 them, with no code to copy or paste.

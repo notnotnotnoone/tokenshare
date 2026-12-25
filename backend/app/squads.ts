@@ -208,7 +208,7 @@ export async function leaveSquad(context: AppContext, squadId: string): Promise<
   state.offers = state.offers.filter((offer) => still.has(offer.lenderPeerId));
   state.borrowedGrants = state.borrowedGrants.filter(({ direct, ticket }) => !direct || still.has(ticket.lenderNodeId));
   await store.save();
-  // Its entries in T3 Code from before 0.5.0 go with it.
+  // Its entries in T3 Code from before 0.4.2 go with it.
   await connectDirectT3(context, [squad]);
   if (others.length > 0) {
     const goodbyes = others.map(([peer, member]) =>

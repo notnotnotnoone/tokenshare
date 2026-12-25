@@ -87,7 +87,7 @@ export const grant = z.object({
   revoked: z.boolean(),
   createdAt: isoTime,
   codeId: orNull(z.string()),
-  /** Only on shares put in a squad's pool before 0.5.0, which have all ended. */
+  /** Only on shares put in a squad's pool before 0.4.2, which have all ended. */
   squadId: orNull(z.string()),
   direct: directGrant.nullish(),
 });

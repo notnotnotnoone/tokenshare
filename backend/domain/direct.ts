@@ -28,7 +28,7 @@ export const recipientOf = (grant: Grant, peerId: string): Recipient | undefined
 
 /** Codes work for whoever has them. A share sent to someone only works for them, while you share a group. */
 export function mayUseGrant(state: PersistedState, grant: Grant, peerId: string): boolean {
-  // Pools ended with 0.5.0.
+  // Pools ended with 0.4.2.
   if (grant.squadId !== null) return false;
   if (!grant.direct) return true;
   const to = recipientOf(grant, peerId);

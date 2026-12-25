@@ -1,23 +1,17 @@
-# Status: TypeScript + Electron rewrite (0.4.1)
+# Status: TypeScript + Electron rewrite (0.4.2)
 
-Branch `rewrite/typescript`, from `master` (= v0.3.0). `master` is left alone. The published copy of
-this branch is `release/v0.4.1`: the same commits without the internal audit notes.
+`master` is what's released. v0.4.2 is the latest release on GitHub.
 
-## Next release (0.5.0, on `feat/direct-squad-shares`)
-
-Squads become the people you share with, instead of a pool: `docs/squads-redesign.md`. Built and
-tested on Windows with sample data and two local copies. Not tried between two real computers or in
-a real T3 Code. The version number isn't bumped yet, and everyone in a squad has to update together.
+In 0.4.2 squads became the people you share with, instead of a pool (`docs/squads-redesign.md`), and
+everyone in a squad sees how much the others have left. Tested on Windows with sample data and two
+local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
+update together.
 
 ## Next
 
-1. Try 0.4.1 between two real computers, ideally one Windows and one Mac.
-2. After the next release, check that a 0.4.1 copy updates to it. 0.4.0 installs 0.4.1 by hand.
-3. Bring `master` up to date: its front page still describes 0.3.0, though its download link now
-   gives 0.4.1. Needs the owner's OK.
-4. The low-priority review findings left over are in the local audit notes.
-
-v0.4.1 is the latest release on GitHub. v0.3.0 has no auto-updater, so nothing installs by itself.
+1. Try 0.4.2 between two real computers, ideally one Windows and one Mac.
+2. Check that an installed 0.4.1 updates itself to 0.4.2. 0.4.0 and older install it by hand.
+3. The low-priority review findings left over are in the local audit notes.
 
 ## Layout
 

@@ -118,7 +118,7 @@ TokenShare's own files are in `~/.tokenshare` (or the `TOKENSHARE_HOME` folder):
 | --- | --- |
 | `logs/tokenshare.log` | What the app did and what failed. Codes and API keys are redacted. |
 | `state.json` | Saved codes, squads, settings and ledger, schema 3. **It contains secrets.** The app overwrites it while open, so never edit it then. |
-| `state.v030.json`, `state.v041.json` | Untouched copies of `state.json` from before 0.4.0 and 0.5.0, made on first upgrade. Keep them. |
+| `state.v030.json`, `state.v041.json` | Untouched copies of `state.json` from before 0.4.0 and 0.4.2, made on first upgrade. Keep them. |
 | `state.unreadable-<timestamp>.json` | A saved state that couldn't be parsed, kept aside instead of being wiped. |
 | `identity.key` | This computer's network identity. Codes already sent stop working if it is lost. Never delete, print or copy it. |
 | `local.key` | Lets the connector and command talk to the running app (`x-tokenshare-key` header). Don't print it. |

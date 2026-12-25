@@ -66,7 +66,7 @@ const queues = new WeakMap<Store, ReturnType<typeof serial>>();
 
 /**
  * Gives each person's shared tool one entry in T3 Code while any of their shares of it works, and
- * takes it out after that. Also takes out squad pools from before 0.5.0. `gone` are squads that
+ * takes it out after that. Also takes out squad pools from before 0.4.2. `gone` are squads that
  * were just left, whose pools this computer would otherwise forget about.
  */
 export function connectDirectT3(context: AppContext, gone: readonly Squad[] = []): Promise<void> {

@@ -319,7 +319,7 @@ export function presentMembers(squad: Squad): Array<[string, MemberRecord]> {
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-/** The provider id a pool had in T3 Code before 0.5.0, to take it out again. */
+/** The provider id a pool had in T3 Code before 0.4.2, to take it out again. */
 export function poolId(squad: Squad, tool: string): string {
   return sanitizeT3Id(`${squad.id}-${tool}`);
 }

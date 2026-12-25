@@ -57,7 +57,7 @@ export interface Grant {
   createdAt: string;
   /** Grants made together share one code, one per tool. Dollar and token caps are counted across them. */
   codeId?: string | null;
-  /** Only on what was in a squad's pool before 0.5.0. All of it has ended. */
+  /** Only on what was in a squad's pool before 0.4.2. All of it has ended. */
   squadId?: string | null;
   /** Set when it was sent straight to people in a squad, instead of through a code. */
   direct?: { squadId: string; everyone: boolean; startSecs?: number | null; to: Recipient[] } | null;
