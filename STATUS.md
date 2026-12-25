@@ -5,13 +5,12 @@ this branch is `release/v0.4.0`: the same commits without the internal audit not
 
 ## Next
 
-1. Push `release/v0.4.0`, run `gh workflow run macos.yml --ref release/v0.4.0` until Windows and
-   macOS are green. (Both final reviews are done and their release-blocking findings fixed; the
-   low-priority ones left are in the local audit notes.)
-2. `gh release create v0.4.0 --target release/v0.4.0 --prerelease` (the build runs on publish and
-   attaches the installers). Pre-release until it has been tried between two real computers.
+1. Try 0.4.0 between two real computers, ideally one Windows and one Mac.
+2. If it works, `gh release edit v0.4.0 --prerelease=false --latest`, then bring `master` up to date
+   so the front page links to 0.4.0.
+3. The low-priority review findings left over are in the local audit notes.
 
-v0.3.0 has no auto-updater, so a release installs nothing on anyone's computer by itself.
+v0.4.0 is published as a pre-release. v0.3.0 has no auto-updater, so nothing installs by itself.
 
 ## Layout
 
