@@ -1,25 +1,28 @@
 @layer components {
   /* Squad pool */
 
-  .squad-pick,
-  .squad .head .squad-name {
-    font-size: 16px;
+  /* A choice inside a sentence. */
+  .pick {
+    max-width: 100%;
+    height: 26px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--up);
     font-weight: 600;
-    letter-spacing: -0.01em;
+    text-overflow: ellipsis;
+  }
+
+  .pick:hover {
+    background: var(--dim);
+  }
+
+  .pick option {
+    background: var(--card);
+    color: var(--fg);
   }
 
   .squad-pick {
     max-width: 60%;
-    margin: -4px -6px;
-    padding: 4px 6px;
-    border-radius: 9px;
-    background: transparent;
-    text-overflow: ellipsis;
-  }
-
-  .squad-pick option {
-    background: var(--card);
-    color: var(--fg);
   }
 
   .squad-people {
@@ -44,72 +47,90 @@
     margin-left: 8px;
   }
 
-  .squad-total {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 10px;
-    margin-top: 8px;
-  }
-
-  .squad-total p {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    min-width: 0;
-    line-height: 1.2;
-  }
-
-  .squad-total .num {
-    margin-left: -2px;
-    font-size: 44px;
-    line-height: 1;
-  }
-
-  .squad-total .num small {
-    font-size: 0.55em;
+  .pool-now {
+    margin-top: 6px;
+    overflow: hidden;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.018em;
+    line-height: 1.25;
+    display: -webkit-box;
+    flex: none;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
 
   .pool {
-    display: flex;
     flex: 1;
-    gap: 3px;
-    min-height: 40px;
-    margin-top: 8px;
-    padding: 3px;
-    border-radius: 12px;
-    background: var(--up);
+    min-height: 0;
+    margin: 6px -8px 0;
+    padding-bottom: 14px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    /* Rows fade out at the bottom edge, so a cut-off one reads as "more below". */
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 22px), transparent);
+    mask-image: linear-gradient(#000 calc(100% - 22px), transparent);
   }
 
-  .pool > span {
-    display: flex;
-    align-items: flex-end;
-    min-width: 4px;
-    padding: 5px 9px;
-    overflow: hidden;
-    border-radius: 9px;
-    background: linear-gradient(90deg, var(--a) var(--left), color-mix(in oklch, var(--a) 62%, transparent) var(--left));
-    color: var(--ink);
-    font-size: 12px;
+  .pool > li {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr) minmax(40px, 20%) 84px;
+    gap: 2px 10px;
+    align-items: center;
+    padding: 4px 8px;
+    border-radius: 10px;
+  }
+
+  .pool .two {
+    display: grid;
+    min-width: 0;
+    line-height: 1.3;
+  }
+
+  .pool > .off :is(.avatar, .ticks) {
+    opacity: 0.45;
+  }
+
+  .pool-left {
+    display: grid;
+    line-height: 1.3;
+    text-align: right;
     white-space: nowrap;
-    transition: width 0.5s var(--ease);
   }
 
-  .pool > span.away {
-    opacity: 0.55;
+  .pool-end {
+    display: flex;
+    grid-column: 2 / -1;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 20px;
   }
 
-  .pool b {
-    overflow: hidden;
-    font-weight: 600;
-    text-overflow: ellipsis;
-  }
-
-  .pool em {
-    align-self: center;
+  .pool-end .btn {
+    height: 28px;
     padding: 0 10px;
-    color: var(--mu);
-    font-style: normal;
+    color: var(--fg);
+  }
+
+  .sheet .pool {
+    flex: none;
+    padding-bottom: 0;
+    overflow: visible;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .pool-idle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .pool-none {
+    flex: 1;
+    max-width: 48ch;
+    margin-top: 4px;
   }
 
   .squad-give {
@@ -119,8 +140,8 @@
   .squad-say {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 4px 6px;
     min-height: 27px;
     font-weight: 500;
   }
@@ -205,30 +226,6 @@
 
   .squad-invite .btn {
     height: 36px;
-  }
-
-  .rows > .squad-member {
-    align-items: flex-start;
-    padding: 9px 0;
-  }
-
-  .squad-shares {
-    flex: 1;
-    min-width: 0;
-    padding-top: 2px;
-  }
-
-  .squad-share {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    min-height: 32px;
-  }
-
-  .squad-share .btn {
-    height: 28px;
-    padding: 0 10px;
   }
 
   .give-form {

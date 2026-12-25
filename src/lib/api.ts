@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { CodePreview, DashboardSnapshot, Grant, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Setup, Squad, ToolCheck } from "../types";
+import type { CodePreview, DashboardSnapshot, Ends, Grant, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Setup, Squad, ToolCheck } from "../types";
 
 export const inDesktopApp = isTauri();
 
@@ -19,23 +19,23 @@ export interface CreateGrantInput {
   mode: PolicyMode;
   /** Null when the limit is in dollars or tokens instead. */
   planShare: PlanShare | null;
-  /** How long the code works for, in seconds from now. Null for no end. */
-  expiresInSecs: number | null;
+  /** With a reset, each tool on the code ends at its own. */
+  ends: Ends;
   maxCostUsd: number | null;
   maxTokens: number | null;
   lenderMinRemainingPct: number | null;
   windowSecs: number | null;
 }
 
-/** Puts more of one tool's plan in a squad's pool. Adds to what you already put in. */
+/** Puts more of one tool's plan in a squad's pool. Adds to what you put in earlier if both end together. */
 export interface ContributeInput {
   squadId: string;
   localProviderId: string;
   /** Exactly one of `planShare` and `usd` is set. */
   planShare: PlanShare | null;
   usd: number | null;
-  /** False ends the share when the plan window resets (dollars: after 7 days). True refills it every window. */
-  keepGoing: boolean;
+  /** Until then a plan share refills at every reset. Dollars refill weekly, and only when there is no end. */
+  ends: Ends;
 }
 
 export interface AddProviderInput {

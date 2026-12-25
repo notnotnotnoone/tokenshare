@@ -1,8 +1,8 @@
 /**
  * Stand-in backend for `npm run dev` in a normal browser tab. Never loaded by the desktop app or a production build.
- * Pick a situation with ?sample=empty, manual, one, many, paused, signedout, bare, nosquad or offline.
+ * Pick a situation with ?sample=empty, manual, one, many, paused, drained, spent, onmaya, signedout, bare, nosquad or offline.
  */
-import type { BorrowedGrant, CodePreview, DashboardSnapshot, Grant, GrantPolicy, MemberScore, PlanWindow, PoolShare, Redeemed, Setup, Squad, SquadMember, ToolCheck } from "../types";
+import type { BorrowedGrant, CodePreview, DashboardSnapshot, Ends, Grant, GrantPolicy, MemberScore, PlanWindow, PoolShare, Redeemed, Setup, Squad, SquadMember, ToolCheck } from "../types";
 import type { ContributeInput, CreateGrantInput } from "./api";
 import { planWindow } from "./model";
 
@@ -107,6 +107,8 @@ const poolShare = (grantId: string, tool: string, window: PlanWindow, percent: n
   maxCostUsd: null,
   expiresAt,
   usedPercent,
+  ownerUsedPercent: 0,
+  users: [],
   resetsAt: iso((window === "session" ? 150 : 4000) * MIN),
 });
 
@@ -117,15 +119,19 @@ const nightShift = (): Squad => ({
   name: "Night Shift",
   members: [
     mate("me", "Robin", true, [poolShare("pool-me", "Claude Code", "weekly", 10, 20, iso(4000 * MIN))]),
-    mate("maya", "Maya", true, [poolShare("pool-maya", "Claude Code", "weekly", 40, 32), poolShare("pool-maya-o", "OpenCode", "session", 50, 10)]),
+    mate("maya", "Maya", true, [{ ...poolShare("pool-maya", "Claude Code", "weekly", 40, 32), users: [{ peerId: "jonas", name: "Jonas", since: iso(-400_000) }] }, poolShare("pool-maya-o", "OpenCode", "session", 50, 10)]),
     mate("jonas", "Jonas", true, [poolShare("pool-jonas", "Claude Code", "session", 30, 65)]),
     mate("tom", "Tom", false, [poolShare("pool-tom", "OpenCode", "weekly", 25, 0)]),
   ],
   tools: [
-    { tool: "Claude Code", t3Configured: true },
-    { tool: "OpenCode", t3Configured: true },
+    { tool: "Claude Code", t3Configured: true, nextGrantId: "pool-maya" },
+    { tool: "OpenCode", t3Configured: true, nextGrantId: "pool-maya-o" },
   ],
 });
+
+/** The grant behind your own part of a pool, as the backend keeps it. */
+const poolGrant = (percent: number, used: number) =>
+  onPlan(grant("Night Shift", "claude-code", 270, [2.4, 610_000, 14], planPolicy("weekly", percent, 4000)), used, { id: "pool-me", squadId: "squad-night" });
 
 const state: DashboardSnapshot = {
   nodeId: "me",
@@ -168,6 +174,7 @@ const state: DashboardSnapshot = {
     onPlan(grant("Maya", "opencode", 130, [1.1, 420_000, 9], planPolicy("session", 30, 6.4 * DAY)), 4, { id: "grant-maya-o", codeId: "code-maya" }),
     onPlan(grant("Lena", "claude-code", 1000, [0, 0, 0], planPolicy("session", 20, -60)), 0),
     grant("Alex", "claude-code", -400, [3.1, 900_000, 12], policy(), true),
+    ...(scenario === "nosquad" ? [] : [poolGrant(10, 2)]),
   ],
   borrowedGrants: [
     borrowed("Jonas", "Claude Code", {}, planPolicy("session", 30, 20 * DAY)),
@@ -176,6 +183,7 @@ const state: DashboardSnapshot = {
   activeSessions: [
     { sessionId: "s-maya", grantId: "grant-maya", borrowerName: "Maya", providerLabel: "Claude Code", startedAt: iso(-134_000) },
   ],
+  usingGrants: [],
   leaderboard: [
     member("maya", "Maya", 48.2, 11.4),
     member("me", "Robin", 22.1, 17.9),
@@ -196,6 +204,26 @@ const setup: Setup = {
 
 if (fresh) {
   Object.assign(state, { lenderRemainingPct: 100, issuedGrants: [], borrowedGrants: [], activeSessions: [], leaderboard: [], squads: [] });
+}
+if (scenario === "onmaya") {
+  state.usingGrants = ["pool-maya"];
+  state.squads[0].members[0].shares[0].users = [{ peerId: "tom", name: "Tom", since: iso(-90_000) }];
+  state.activeSessions = [{ sessionId: "s-tom", grantId: "pool-me", borrowerName: "Tom", borrowerPeerId: "tom", providerLabel: "Claude Code", startedAt: iso(-90_000) }];
+}
+if (scenario === "spent") {
+  const quota = state.providerQuotas["claude-code"];
+  quota.windows[0].usedPercent = 100;
+  quota.remainingPct = 0;
+  Object.assign(state.squads[0].members[0].shares[0], { usedPercent: 100, ownerUsedPercent: 80, stopped: "planEmpty", resetsAt: iso(192 * MIN) });
+}
+if (scenario === "drained") {
+  // Robin promised more of the week than is left, and Jonas ran out of 5-hour limit on his own.
+  const quota = state.providerQuotas["claude-code"];
+  quota.windows[1].usedPercent = 96;
+  quota.remainingPct = 4;
+  const [me, , jonas] = state.squads[0].members;
+  Object.assign(me.shares[0], { usedPercent: 60, ownerUsedPercent: 40 });
+  Object.assign(jonas.shares[0], { usedPercent: 100, ownerUsedPercent: 35, stopped: "planEmpty" });
 }
 if (fresh || ["manual", "one"].includes(scenario)) state.providerQuotas = {};
 if (scenario === "one") {
@@ -285,19 +313,28 @@ function squadOf(id: unknown): Squad {
 
 const mine = (squad: Squad) => squad.members.find((m) => m.peerId === state.nodeId)!;
 
-function contribute({ squadId, localProviderId, planShare, usd, keepGoing }: ContributeInput) {
+function endOf(ends: Ends, providerId: string): string | null {
+  if (ends.kind === "never") return null;
+  if (ends.kind === "after") return new Date(Date.now() + ends.secs * 1000).toISOString();
+  const resetsAt = planWindow(state.providerQuotas[providerId], ends.window)?.resetsAt;
+  if (!resetsAt) throw new Error("TokenShare can't read when that limit resets. Pick a length of time instead.");
+  return resetsAt;
+}
+
+function contribute({ squadId, localProviderId, planShare, usd, ends }: ContributeInput) {
   const squad = squadOf(squadId);
   const tool = state.localProviders.find((p) => p.id === localProviderId)?.displayName ?? localProviderId;
   const { shares } = mine(squad);
-  const same = shares.find((s) => s.tool === tool && (planShare ? s.planShare?.window === planShare.window : !!s.maxCostUsd));
   const own = planShare ? planWindow(state.providerQuotas[localProviderId], planShare.window) : undefined;
-  const expiresAt = keepGoing ? null : planShare ? (own?.resetsAt ?? null) : new Date(Date.now() + 7 * DAY * MIN).toISOString();
+  const expiresAt = endOf(ends, localProviderId);
+  const together = (at: string | null | undefined) => (at && expiresAt ? Math.abs(Date.parse(at) - Date.parse(expiresAt)) < 10 * MIN : !at && !expiresAt);
+  const same = shares.find((s) => s.tool === tool && together(s.expiresAt) && (planShare ? s.planShare?.window === planShare.window : !!s.maxCostUsd));
   if (same) {
     if (same.planShare && planShare) same.planShare.percent = Math.min(100, same.planShare.percent + planShare.percent);
     if (same.maxCostUsd && usd) same.maxCostUsd += usd;
     same.expiresAt = expiresAt;
   } else {
-    shares.push({ grantId: `pool-${Date.now()}`, tool, planShare: planShare && { ...planShare }, maxCostUsd: usd, expiresAt, usedPercent: 0, resetsAt: own?.resetsAt ?? null });
+    shares.push({ grantId: `pool-${Date.now()}`, tool, planShare: planShare && { ...planShare }, maxCostUsd: usd, expiresAt, usedPercent: 0, ownerUsedPercent: 0, users: [], resetsAt: own?.resetsAt ?? null });
   }
   if (!squad.tools.some((t) => t.tool === tool)) squad.tools.push({ tool, t3Configured: true });
 }
@@ -329,11 +366,10 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
       return provider;
     }
     case "create_grant": {
-      const { borrowerName, localProviderIds, expiresInSecs, ...rest } = args.input as CreateGrantInput;
+      const { borrowerName, localProviderIds, ends, ...rest } = args.input as CreateGrantInput;
       const made = Date.now();
-      const p: GrantPolicy = { ...rest, expiresAt: expiresInSecs === null ? null : new Date(made + expiresInSecs * 1000).toISOString() };
       const grants = localProviderIds.map((id, i) => ({
-        ...grant(borrowerName, id, (rest.windowSecs ?? 0) / 60, [0, 0, 0], p),
+        ...grant(borrowerName, id, (rest.windowSecs ?? 0) / 60, [0, 0, 0], { ...rest, expiresAt: endOf(ends, id) }),
         id: `grant-${made}-${i}`,
         codeId: `code-${made}`,
         createdAt: new Date(made).toISOString(),

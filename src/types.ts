@@ -19,6 +19,9 @@ export interface PlanShare {
   percent: number;
 }
 
+/** When something shared stops being shared. A reset is the lender's own next one. */
+export type Ends = { kind: "never" } | { kind: "reset"; window: PlanWindow } | { kind: "after"; secs: number };
+
 export interface GrantPolicy {
   mode: PolicyMode;
   planShare?: PlanShare | null;
@@ -94,6 +97,7 @@ export interface ActiveSessionInfo {
   sessionId: string;
   grantId: string;
   borrowerName: string;
+  borrowerPeerId?: string;
   providerLabel: string;
   startedAt: string;
 }
@@ -142,6 +146,12 @@ export type CodePreview =
   | { kind: "friend"; lenderName: string; tools: string[]; policy: GrantPolicy }
   | { kind: "squad"; squadName: string; invitedBy: string; members: number };
 
+export interface PoolUser {
+  peerId: string;
+  name: string;
+  since: string;
+}
+
 /** Something one member put in the pool. */
 export interface PoolShare {
   grantId: string;
@@ -152,6 +162,12 @@ export interface PoolShare {
   expiresAt?: string | null;
   /** Percent of this share already used, 0 to 100. */
   usedPercent: number;
+  /** The part of `usedPercent` that went on the owner's own use, not the squad's. */
+  ownerUsedPercent: number;
+  /** Why it can't be used now. "planEmpty" is the owner's plan running out, whoever used it. */
+  stopped?: "paused" | "used" | "planEmpty" | "unreadable" | "other" | null;
+  /** Who is running on it now. */
+  users: PoolUser[];
   resetsAt?: string | null;
 }
 
@@ -167,6 +183,8 @@ export interface SquadMember {
 export interface PoolTool {
   tool: string;
   t3Configured: boolean;
+  /** The share your next session runs on, as far as we know. */
+  nextGrantId?: string | null;
 }
 
 export interface Squad {
@@ -208,6 +226,8 @@ export interface DashboardSnapshot {
   issuedGrants: Grant[];
   borrowedGrants: BorrowedGrant[];
   activeSessions: ActiveSessionInfo[];
+  /** Friends' shares this computer is running on now, by grant id. */
+  usingGrants: string[];
   leaderboard: MemberScore[];
   squads: Squad[];
 }

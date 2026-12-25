@@ -88,6 +88,14 @@ impl QuotaReading {
         }
     }
 
+    /// When a plan that has nothing left works again. `None` while there is something left; the
+    /// inner `None` means the reset time isn't known.
+    pub fn empty_until(&self, now: DateTime<Utc>) -> Option<Option<DateTime<Utc>>> {
+        let empty = self.windows.iter().filter(|w| w.used_now(now) >= 100.0);
+        // With two limits used up, the later reset is the one that matters.
+        empty.map(|w| w.resets_at).reduce(|a, b| a.zip(b).map(|(a, b)| a.max(b)))
+    }
+
     /// What is left on the tightest limit. A window whose reset time has passed counts as full.
     pub fn remaining_pct(&self, now: DateTime<Utc>) -> f64 {
         let used = self

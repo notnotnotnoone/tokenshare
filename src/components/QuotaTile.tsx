@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { countdown, floorRange, planWindow, quotaTools, readBy, remainingOn } from "../lib/model";
+import { countdown, floorRange, percentText, planWindow, quotaTools, readBy, remainingOn, windowName } from "../lib/model";
 import type { DashboardSnapshot, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
 import { Options } from "./ui";
 
@@ -80,12 +80,30 @@ function WindowRow({ window: w, name, promised, now, first }: { window: QuotaWin
       <div className="meter" aria-hidden="true">
         {Array.from({ length: BARS }, (_, i) => {
           const at = (i * 100) / BARS;
-          return <i key={i} className={at >= left ? "" : at >= left - shared ? "promised" : "yours"} />;
+          return <i key={i} className={at >= left ? (at < promised ? "short" : "") : at >= left - shared ? "promised" : "yours"} />;
         })}
       </div>
       {promised > 0 && <span className="sr-only">{Math.round(shared)}% of it is promised to others.</span>}
     </div>
   );
+}
+
+/** Says so when your own use has eaten into what you told others they can have. */
+function drainedText(data: DashboardSnapshot, providerId: string, quota: ProviderQuota, promised: Record<PlanWindow, number>, now: number): string | null {
+  const kinds: PlanWindow[] = ["session", "weekly"];
+  const limits = kinds.flatMap((kind) => {
+    const w = planWindow(quota, kind);
+    if (!w) return [];
+    const resetsAt = w.resetsAt ? Date.parse(w.resetsAt) : null;
+    const left = resetsAt !== null && resetsAt <= now ? 100 : Math.max(0, 100 - w.usedPercent);
+    return [{ left, resetsAt, given: promised[kind], name: windowName(kind) }];
+  });
+  const sharing = data.issuedGrants.some((g) => !g.revoked && g.localProviderId === providerId && !(g.policy.expiresAt && Date.parse(g.policy.expiresAt) <= now));
+  // With two limits empty, it's the later reset that brings everything back.
+  const empty = limits.filter((l) => l.left <= 0).sort((a, b) => (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
+  if (empty && sharing) return `Your ${empty.name} is used up, so nothing you shared works ${empty.resetsAt ? `for another ${countdown(empty.resetsAt - now)}` : "until it resets"}.`;
+  const short = limits.find((l) => l.given - l.left >= 1);
+  return short ? `You're draining what you shared. You promised ${percentText(short.given)} of your ${short.name}, and only ${percentText(short.left)} is left.` : null;
 }
 
 function Windows({ data, providerId, quota, now }: { data: DashboardSnapshot; providerId: string; quota: ProviderQuota; now: number }) {
@@ -98,10 +116,16 @@ function Windows({ data, providerId, quota, now }: { data: DashboardSnapshot; pr
     promised.session > 0 && `${Math.round(promised.session)}% of 5-hour`,
     promised.weekly > 0 && `${Math.round(promised.weekly)}% of weekly`,
   ].filter(Boolean);
+  const drained = drainedText(data, providerId, quota, promised, now);
   return (
     <div className="windows">
       {session && <WindowRow first window={session} name="5-hour limit" promised={promised.session} now={now} />}
       {weekly && <WindowRow first={!session} window={weekly} name="Weekly limit" promised={promised.weekly} now={now} />}
+      {drained && (
+        <p className="drained" role="status">
+          {drained}
+        </p>
+      )}
       <p className="legend">
         <span>
           <i className="key yours" />
@@ -170,7 +194,7 @@ export function QuotaTile({
 
   let title = `${open}% open to friends`;
   if (known === null) title = "Drag to set what's left";
-  else if (!data.lendingEnabled) title = "Lending is paused";
+  else if (!data.lendingEnabled) title = "Sharing is paused";
   else if (guarded && value <= low) title = "Friends are stopped";
   else if (guarded && value <= high) title = "Some friends are stopped";
 
@@ -184,7 +208,7 @@ export function QuotaTile({
     <section className="tile quota" style={{ gridArea: "quota" }}>
       <div className="head">
         <h2 title={source}>
-          Your own quota
+          Your plan
           <span className="muted ml-2 font-normal">{source}</span>
         </h2>
         {tools.length > 1 && (
@@ -199,7 +223,7 @@ export function QuotaTile({
       </div>
       {quota ? (
         <>
-          {!data.lendingEnabled && <p className="muted mt-1">Lending is paused, so nobody else can use this right now.</p>}
+          {!data.lendingEnabled && <p className="muted mt-1">Sharing is paused, so nobody else can use this right now.</p>}
           <Windows data={data} providerId={tool.id} quota={quota} now={now} />
         </>
       ) : (

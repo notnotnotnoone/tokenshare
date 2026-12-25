@@ -32,14 +32,14 @@ export function LiveTile({
   if (!friend?.session) {
     const usable = friends.filter((f) => !f.revoked);
     const atFloor = usable.length > 0 && usable.every((f) => f.stopped === "floor");
-    let title = "Nobody is running anything";
-    let note = "This tile lights up when a friend starts.";
+    let title = "Nobody is using your plans";
+    let note = "This lights up when a friend starts a prompt.";
     if (!lending) {
-      title = "Lending is paused";
+      title = "Sharing is paused";
       note = "Friends keep their codes. They can start again when you resume.";
     } else if (atFloor) {
-      title = "Friends are stopped at your floor";
-      note = "They can start again when your plan's limit resets.";
+      title = "Friends are stopped to save your plan";
+      note = "You're down to the amount you kept back. They can start again when your limit resets.";
     }
     return (
       <section className="tile live">
@@ -60,14 +60,15 @@ export function LiveTile({
         </div>
         {!lending && (
           <button type="button" className="go" onClick={() => onLending(true)}>
-            Resume lending
+            Resume sharing
           </button>
         )}
       </section>
     );
   }
 
-  const { value, caption } = headline(friend);
+  const { value, unit, caption } = headline(friend);
+  const title = `${friend.name} is using your ${friend.session.providerLabel}`;
   const sizes = history[friend.session.grantId] ?? [];
   const biggest = Math.max(...sizes, 0);
   const windowMs = (friend.windowSecs ?? 0) * 1000;
@@ -76,7 +77,7 @@ export function LiveTile({
   return (
     <section key={friend.id} className="tile live on" style={friend.color}>
       <div className="head">
-        <h2>{friend.name} is live</h2>
+        <h2 title={title}>{title}</h2>
         <Ticker since={Date.parse(friend.session.startedAt)} />
       </div>
       {live.length > 1 && (
@@ -92,7 +93,8 @@ export function LiveTile({
         {value}
       </div>
       <p style={{ fontWeight: 500 }}>
-        {caption} on {friend.session.providerLabel}
+        {unit} {caption}
+        {friend.squad && `, through ${friend.squad}`}
       </p>
       {sizes.length ? (
         <div className="turns" role="img" aria-label={`Size of the last ${sizes.length} turns since you opened TokenShare`}>
@@ -103,7 +105,7 @@ export function LiveTile({
           })}
         </div>
       ) : (
-        <p className="turns empty">Turns show up here.</p>
+        <p className="turns empty">Each prompt adds a bar here.</p>
       )}
       <div className="reset">
         <Line label="Resets in">{resetText(friend.resetsAt, friend.windowSecs, now)}</Line>
@@ -111,6 +113,7 @@ export function LiveTile({
           <i style={{ width: `${gone * 100}%` }} />
         </div>
       </div>
+      {friend.squad && <p className="mt-2 text-[12px]">Everyone in {friend.squad}, this window</p>}
       <div className="stats">
         <span>
           Turns<b>{friend.turns.toLocaleString("en-US")}</b>
@@ -128,7 +131,7 @@ export function LiveTile({
         </p>
       )}
       <button type="button" className="go" onClick={() => onLending(!lending)}>
-        {lending ? "Pause all lending" : "Resume lending"}
+        {lending ? "Pause sharing with everyone" : "Resume sharing"}
       </button>
     </section>
   );

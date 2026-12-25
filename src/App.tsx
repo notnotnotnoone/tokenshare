@@ -10,13 +10,15 @@ import { SettingsSheet } from "./components/SettingsSheet";
 import { SetupSheet } from "./components/SetupSheet";
 import { ShareSheet } from "./components/ShareSheet";
 import { SquadSheet } from "./components/SquadSheet";
-import { ownShare, SquadTile, type Contribute } from "./components/SquadTile";
+import { SquadTile, type Contribute } from "./components/SquadTile";
 import { LentTile, ResetsTile } from "./components/SpendTiles";
 import { Welcome, type WelcomeNext } from "./components/Welcome";
 import { api, explain, inDesktopApp } from "./lib/api";
-import { friendsFrom, toBorrowed } from "./lib/model";
+import { friendsFrom, poolSessions, toBorrowed } from "./lib/model";
+import { ownShares } from "./lib/pool";
 import { useDashboard } from "./lib/useDashboard";
 import { useSetup } from "./lib/useSetup";
+import type { PoolShare } from "./types";
 
 type Open = { sheet: "setup" | "share" | "settings" | "friends" | "squad" } | { sheet: "redeem"; code?: string } | { sheet: "borrowed"; id: string } | null;
 
@@ -48,7 +50,8 @@ export default function App() {
     () => (data ? [...friendsFrom(data, now)].sort((a, b) => a.createdAt - b.createdAt) : []),
     [data, now],
   );
-  const borrowed = useMemo(() => (data ? data.borrowedGrants.map((b) => toBorrowed(b, now)) : []), [data, now]);
+  const running = useMemo(() => (data ? [...friends, ...poolSessions(data, now)] : []), [data, friends, now]);
+  const borrowed = useMemo(() => (data ? data.borrowedGrants.map((b) => toBorrowed(b, now, data.usingGrants)) : []), [data, now]);
 
   // Pasting a code anywhere on the board is enough to redeem it.
   useEffect(() => {
@@ -108,7 +111,7 @@ export default function App() {
     const provider = data.localProviders.find((p) => p.id === input.localProviderId);
     if (!provider) throw new Error("That tool isn't set up on this computer any more.");
     const find = (from: typeof data) =>
-      ownShare(from.squads.find((s) => s.id === input.squadId), from.nodeId, provider.displayName, input.planShare?.window ?? null, Date.now());
+      ownShares(from.squads.find((s) => s.id === input.squadId), from.nodeId, provider.displayName, input.planShare?.window ?? null, Date.now());
 
     if (!setup.state(provider).ready) {
       // The add-on is a big download, so it is never started by a quick tap.
@@ -119,13 +122,18 @@ export default function App() {
     const before = find(data);
     await api.contribute(input);
     const fresh = await refresh();
-    const after = fresh ? find(fresh) : undefined;
+    // It either made a new share or grew one that ends at the same time.
+    const size = (s: PoolShare) => s.planShare?.percent ?? s.maxCostUsd ?? 0;
+    const after = fresh && find(fresh).find((s) => !before.some((b) => b.grantId === s.grantId && size(b) === size(s)));
+    const grown = before.find((b) => b.grantId === after?.grantId);
     // Taking back a share that is already in use would also forget what was used.
-    if (!after || (before && before.usedPercent > 0)) return null;
+    if (!after || (grown && grown.usedPercent > 0)) return null;
     return async () => {
       await api.takeBack(input.squadId, after.grantId);
-      if (before) {
-        await api.contribute({ ...input, planShare: before.planShare ?? null, usd: before.planShare ? null : (before.maxCostUsd ?? null), keepGoing: !before.expiresAt });
+      if (grown) {
+        const secs = grown.expiresAt ? Math.max(1, Math.round((Date.parse(grown.expiresAt) - Date.now()) / 1000)) : 0;
+        const ends = secs ? ({ kind: "after", secs } as const) : ({ kind: "never" } as const);
+        await api.contribute({ ...input, planShare: grown.planShare ?? null, usd: grown.planShare ? null : (grown.maxCostUsd ?? null), ends });
       }
       await refresh();
     };
@@ -176,18 +184,15 @@ export default function App() {
             <button type="button" className="btn icon" aria-label="Refresh everything now" title="Refresh everything now" disabled={checking} onClick={() => void checkNow()}>
               <RefreshCw size={15} className={checking ? "spin" : ""} aria-hidden="true" />
             </button>
-            <button type="button" className="switch" role="switch" aria-checked={lending} aria-label="Lending" onClick={() => void setLending(!lending)}>
-              <span>{lending ? "Lending on" : "Lending paused"}</span>
+            <button type="button" className="switch" role="switch" aria-checked={lending} aria-label="Sharing" title="Pausing stops everyone from using your plans. Their codes keep." onClick={() => void setLending(!lending)}>
+              <span>{lending ? "Sharing on" : "Sharing paused"}</span>
               <i aria-hidden="true" />
             </button>
             <button type="button" className="btn icon" aria-label="Settings" title="Settings" onClick={() => setOpen({ sheet: "settings" })}>
               <Settings size={16} aria-hidden="true" />
             </button>
-            <button type="button" className="btn" onClick={() => setOpen({ sheet: "squad" })}>
-              Squad
-            </button>
             <button type="button" className="btn" onClick={() => setOpen({ sheet: "redeem" })}>
-              Redeem a code
+              Enter a code
             </button>
             <button type="button" className="btn solid" onClick={() => setOpen({ sheet: "share" })}>
               Share with a friend
@@ -223,11 +228,11 @@ export default function App() {
               onSeeAll={() => setOpen({ sheet: "friends" })}
               onError={setError}
             />
-            <LiveTile friends={friends} history={history} lending={lending} now={now} onLending={(enabled) => void setLending(enabled)} />
+            <LiveTile friends={running} history={history} lending={lending} now={now} onLending={(enabled) => void setLending(enabled)} />
+            <BorrowedTiles borrowed={borrowed} now={now} onOpen={(id) => setOpen({ sheet: "borrowed", id })} onRedeem={() => setOpen({ sheet: "redeem" })} />
             <LentTile friends={friends} />
             <ResetsTile data={data} friends={friends} borrowed={borrowed} now={now} />
             <LedgerTile members={data.leaderboard} nodeId={data.nodeId} />
-            <BorrowedTiles borrowed={borrowed} now={now} onOpen={(id) => setOpen({ sheet: "borrowed", id })} onRedeem={() => setOpen({ sheet: "redeem" })} />
           </div>
         </main>
       )}

@@ -119,6 +119,8 @@ async fn handle_acp_ws(socket: WebSocket, node: Arc<TokenShareNode>, grant_id: S
 
     // `next_line` keeps a half-received line when the other branch wins. `read_line` loses it.
     let mut iroh_lines = BufReader::new(iroh_recv).lines();
+    // Set once the friend's computer has let us in.
+    let mut using = None;
 
     loop {
         tokio::select! {
@@ -146,8 +148,12 @@ async fn handle_acp_ws(socket: WebSocket, node: Arc<TokenShareNode>, grant_id: S
                     Ok(None) => break,
                     Ok(Some(line)) => {
                         let trimmed = line.trim().to_string();
+                        let frame = serde_json::from_str::<LenderToBorrowerFrame>(&trimmed);
+                        if matches!(frame, Ok(LenderToBorrowerFrame::Ready { .. })) {
+                            using = Some(node.store.use_share(&ticket.grant_id));
+                        }
                         // Update local cached quota bar whenever lender pushes an update.
-                        if let Ok(LenderToBorrowerFrame::QuotaUpdate { ref quota } | LenderToBorrowerFrame::Ready { ref quota, .. } | LenderToBorrowerFrame::Denied { ref quota, .. }) = serde_json::from_str::<LenderToBorrowerFrame>(&trimmed) {
+                        if let Ok(LenderToBorrowerFrame::QuotaUpdate { ref quota } | LenderToBorrowerFrame::Ready { ref quota, .. } | LenderToBorrowerFrame::Denied { ref quota, .. }) = frame {
                             let mut guard = node.store.inner.write().await;
                             if let Some(bg) = guard.borrowed_grants.iter_mut().find(|b| b.ticket.grant_id == grant_id) {
                                 bg.quota = quota.clone();
@@ -166,6 +172,7 @@ async fn handle_acp_ws(socket: WebSocket, node: Arc<TokenShareNode>, grant_id: S
         }
     }
 
+    drop(using);
     let _ = iroh_send.finish();
     let _ = node.gossip_sync_with_ticket(&ticket).await;
 }

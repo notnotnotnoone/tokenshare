@@ -16,7 +16,32 @@ use crate::ticket::{decode_payload, encode_payload, MAX_ADDRS};
 pub const SQUAD_PREFIX: &str = "SQ-";
 const MAX_MEMBERS: usize = 64;
 const MAX_SHARES: usize = 32;
+const MAX_USERS: usize = 16;
 const MAX_NAME: usize = 40;
+
+/// Someone running on a share now.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PoolUser {
+    pub peer_id: String,
+    pub name: String,
+    pub since: DateTime<Utc>,
+}
+
+/// Why a share can't be used now.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ShareStop {
+    Paused,
+    /// The squad used all of it.
+    Used,
+    /// The owner's plan has nothing left, however much of the share the squad used.
+    PlanEmpty,
+    Unreadable,
+    /// From a newer version.
+    #[serde(other)]
+    Other,
+}
 
 /// Something one member put in the pool, with what another member needs to use it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -32,6 +57,13 @@ pub struct SharedSlice {
     #[serde(default)]
     pub expires_at: Option<DateTime<Utc>>,
     pub used_percent: f64,
+    /// The part of `used_percent` that went on the owner's own use, not the squad's.
+    #[serde(default)]
+    pub owner_used_percent: f64,
+    #[serde(default)]
+    pub stopped: Option<ShareStop>,
+    #[serde(default)]
+    pub users: Vec<PoolUser>,
     #[serde(default)]
     pub resets_at: Option<DateTime<Utc>>,
 }
@@ -52,6 +84,7 @@ impl SharedSlice {
             && is_plain_id(&self.secret)
             && !self.tool.trim().is_empty()
             && self.used_percent.is_finite()
+            && self.owner_used_percent.is_finite()
             && self.plan_share.is_none_or(|s| s.percent > 0.0 && s.percent <= 100.0)
             && self.max_cost_usd.is_none_or(|c| c.is_finite() && c > 0.0)
     }
@@ -84,6 +117,12 @@ impl MemberRecord {
         for share in &mut self.shares {
             share.tool = short_name(&share.tool);
             share.used_percent = share.used_percent.clamp(0.0, 100.0);
+            share.owner_used_percent = share.owner_used_percent.clamp(0.0, share.used_percent);
+            share.users.retain(|u| is_plain_id(&u.peer_id));
+            share.users.truncate(MAX_USERS);
+            for user in &mut share.users {
+                user.name = short_name(&user.name);
+            }
         }
         self
     }
@@ -288,6 +327,9 @@ mod tests {
             max_cost_usd: None,
             expires_at: None,
             used_percent: 25.0,
+            owner_used_percent: 0.0,
+            stopped: None,
+            users: vec![],
             resets_at: None,
         }
     }
@@ -326,6 +368,16 @@ mod tests {
         assert_eq!(squad.offered_tools("me", now), ["Claude Code"]);
         assert!(squad.offered_tools("bo", now).is_empty());
         assert_eq!(squad.members["bo"].shares[0].left(), 30.0);
+    }
+
+    #[test]
+    fn a_share_from_another_version_still_reads() {
+        let old = r#"{"grantId":"g","secret":"s","tool":"Claude Code","usedPercent":5.0}"#;
+        let share: SharedSlice = serde_json::from_str(old).unwrap();
+        assert!(share.users.is_empty() && share.stopped.is_none());
+        let newer = r#"{"grantId":"g","secret":"s","tool":"Claude Code","usedPercent":5.0,"stopped":"holiday"}"#;
+        let share: SharedSlice = serde_json::from_str(newer).unwrap();
+        assert_eq!(share.stopped, Some(ShareStop::Other));
     }
 
     #[test]

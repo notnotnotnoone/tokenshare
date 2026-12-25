@@ -120,9 +120,9 @@ export function RedeemSheet({
   if (preview?.kind === "squad") action = `Join ${preview.squadName}`;
 
   return (
-    <Sheet key="form" title="Redeem a code" small onClose={onClose}>
+    <Sheet key="form" title="Enter a code" small onClose={onClose}>
       <form onSubmit={(event) => void submit(event)} noValidate>
-        <h2>Redeem a code</h2>
+        <h2>Enter a code</h2>
         <div className="label-row">
           <label className="label" htmlFor="redeem-code">
             Paste what your friend sent you
@@ -256,11 +256,11 @@ function Success({
               Next: open T3 Code and pick {grants.map((g) => `"${g.ticket.displayName}"`).join(" or ")} as the provider.
             </p>
           )}
-          {!online && <p className="mt-2">We couldn't reach {lender} just now. It starts working once their TokenShare is open and lending is on.</p>}
+          {!online && <p className="mt-2">We couldn't reach {lender} just now. It starts working once their TokenShare is open and sharing is on.</p>}
           <p className="muted mt-2">Your project travels through its git remote (origin), unsaved changes included, so you both need access to it.</p>
         </>
       )}
-      {addToT3 && !inT3 && <Problem>We couldn't add it to T3 Code. Open T3 Code once on this computer, then redeem the code again.</Problem>}
+      {addToT3 && !inT3 && <Problem>We couldn't add it to T3 Code. Open T3 Code once on this computer, then enter the code again.</Problem>}
       {addToT3 && inT3 && !usageConnected && (
         <>
           <h3>See what's left inside T3 Code</h3>

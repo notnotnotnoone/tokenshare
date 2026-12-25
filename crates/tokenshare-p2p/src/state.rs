@@ -33,6 +33,8 @@ pub struct ActiveSessionInfo {
     pub session_id: String,
     pub grant_id: String,
     pub borrower_name: String,
+    #[serde(default)]
+    pub borrower_peer_id: String,
     pub provider_label: String,
     pub started_at: DateTime<Utc>,
 }
@@ -130,12 +132,28 @@ struct Turn {
     cost: f64,
 }
 
+pub(crate) struct UsingShare {
+    using: Arc<Mutex<Vec<String>>>,
+    grant_id: String,
+}
+
+impl Drop for UsingShare {
+    fn drop(&mut self) {
+        let mut using = self.using.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = using.iter().position(|id| *id == self.grant_id) {
+            using.remove(at);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AppStore {
     pub data_dir: PathBuf,
     pub state_path: PathBuf,
     pub inner: Arc<RwLock<PersistedState>>,
     pub active_sessions: Arc<RwLock<Vec<ActiveSessionInfo>>>,
+    /// Friends' shares that T3 Code on this computer has open, once per session.
+    using: Arc<Mutex<Vec<String>>>,
     /// Project copies a running session is using.
     pub folders_in_use: Arc<Mutex<HashSet<String>>>,
     /// The lender's own plan limits by local provider id, as last read.
@@ -172,6 +190,7 @@ impl AppStore {
             state_path,
             inner: Arc::new(RwLock::new(state)),
             active_sessions: Arc::new(RwLock::new(Vec::new())),
+            using: Arc::default(),
             folders_in_use: Arc::default(),
             quota_readings: Arc::default(),
             turns: Arc::default(),
@@ -266,6 +285,16 @@ impl AppStore {
         let settled = read_at - Duration::seconds(60);
         turns.retain(|t| t.provider_id != provider_id || t.ended.is_none_or(|at| at > settled));
         parts
+    }
+
+    pub fn using(&self) -> Vec<String> {
+        self.using.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Notes that this computer runs on a friend's share, until the answer is dropped.
+    pub(crate) fn use_share(&self, grant_id: &str) -> UsingShare {
+        self.using.lock().unwrap_or_else(|e| e.into_inner()).push(grant_id.to_string());
+        UsingShare { using: self.using.clone(), grant_id: grant_id.to_string() }
     }
 
     pub fn is_reached(&self, peer_id: &str) -> bool {
@@ -414,6 +443,17 @@ mod tests {
         assert_eq!(used().await, [6.0, 6.0, 0.0]);
         store.take_reading("claude", reading(at(130), 3.0, at(420))).await;
         assert_eq!(used().await, [0.0, 3.0, 0.0]);
+    }
+
+    #[test]
+    fn a_share_is_in_use_until_its_last_session_ends() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = AppStore::load(Some(dir.path().into())).unwrap();
+        let (one, two) = (store.use_share("g"), store.use_share("g"));
+        drop(one);
+        assert_eq!(store.using(), ["g"]);
+        drop(two);
+        assert!(store.using().is_empty());
     }
 
     #[test]

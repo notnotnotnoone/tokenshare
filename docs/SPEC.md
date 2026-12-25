@@ -53,7 +53,7 @@ Each friend keeps their subscription logged into the **official, unmodified CLI*
 * `crates/tokenshare-shim` — Lightweight CLI executable invoked by T3 Code (`tokenshare-shim --grant <grant-id> [--daemon-url http://127.0.0.1:4242]`). Bridges stdin/stdout ACP JSON-RPC to the local daemon's WebSocket/HTTP bridge and triggers pre-turn/post-turn shadow-ref Git sync.
 * `crates/tokenshare-p2p/src/lender.rs` — one borrower session on the lender's tool.
 * `src-tauri` — Tauri v2 desktop shell, system tray, embedded daemon lifecycle, saved state (`~/.tokenshare/state.json`), a saved network identity (`~/.tokenshare/identity.key`, which keeps sent codes working), and Tauri IPC commands for the React UI.
-* `src/` — React + TypeScript + Vite + Tailwind UI. One board shows your own quota, friends using yours, who is live, what you lent, upcoming resets, the squad ledger, and what you can borrow. Share, Redeem and Settings open as sheets over it. The visual system is in `DESIGN.md`.
+* `src/` — React + TypeScript + Vite + Tailwind UI. One board shows your own quota, friends using yours, who is live, what you lent, upcoming resets, the squad ledger, and what you can borrow. Share, Enter a code and Settings open as sheets over it. The visual system is in `DESIGN.md`.
 
 ### 4.2 Invisible Shadow-Ref Git Sync
 1. **Pre-Turn Snapshot (Borrower):**
@@ -119,6 +119,10 @@ Remaining quota is 100 minus the most used whole-plan window. Limits for a singl
   ]
 }
 ```
+
+**When a share ends.** `Ends` is `never`, `after` some seconds, or the next `reset` of one of the lender's plan limits, and is turned into `expires_at` when the share is made. A code with several tools can hold a different end for each.
+
+**What a squad sees.** Each `SharedSlice` also says who is running on it (`users`), why it can't be used (`stopped`), and how much of it went on the owner's own use (`owner_used_percent`). The lender sends this out when a session starts or ends, and every 20 seconds.
 
 ### 4.4 T3 Code Auto-Configuration
 Patches `~/.t3/userdata/settings.json` atomically (creating a `.bak` backup first) to insert/update `providerInstances.<provider_instance_id>`:

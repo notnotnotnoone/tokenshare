@@ -4,8 +4,8 @@ import { explain, type CreateGrantInput } from "../lib/api";
 import {
   compactTokens,
   DEFAULT_FLOOR,
-  durationText,
   everyWindow,
+  isOnce,
   joinNames,
   percentText,
   planWindow,
@@ -13,16 +13,12 @@ import {
   shareText,
   usdShort,
   windowName,
-  WINDOW_SECS,
   type Limit,
 } from "../lib/model";
 import { DOWNLOAD, type SetupTools } from "../lib/useSetup";
 import type { DashboardSnapshot, PlanWindow } from "../types";
+import { DAY, endsOf, endsText, fitLasts, HOUR, lastsFor, LastsPicker, resetsFor, type Lasts } from "./Lasts";
 import { CopyButton, Options, Problem, Sheet, Units } from "./ui";
-
-const HOUR = 3600;
-const DAY = 24 * HOUR;
-type Lasts = number | "none" | "custom";
 
 /** Reads a typed amount. Blank is null; anything unusable is NaN. */
 function amount(text: string): number | null {
@@ -54,9 +50,7 @@ export function ShareSheet({
   const [percentTyped, setPercentTyped] = useState("20");
   const [cap, setCap] = useState<number | "other">(15);
   const [otherCap, setOtherCap] = useState("");
-  const [lasts, setLasts] = useState<Lasts>(7 * DAY);
-  const [customCount, setCustomCount] = useState("3");
-  const [customUnit, setCustomUnit] = useState(DAY);
+  const [lastsPicked, setLasts] = useState<Lasts>(lastsFor(7 * DAY));
   const [more, setMore] = useState(false);
   const [tokenCap, setTokenCap] = useState("");
   /** Null means the usual one for the kind of limit picked. */
@@ -76,8 +70,9 @@ export function ShareSheet({
   const typedPercent = amount(percentTyped);
   const percent = usable(typedPercent) && typedPercent <= 100 ? typedPercent : null;
   const dollars = cap === "other" ? amount(otherCap) : cap;
-  const count = amount(customCount);
-  const lastsSecs = lasts === "none" ? null : lasts === "custom" ? (usable(count) ? Math.round(count * customUnit) : NaN) : lasts;
+  const resets = resetsFor(data, picked.map((p) => p.id), unit);
+  const lasts = fitLasts(lastsPicked, resets);
+  const ends = endsOf(lasts);
   const tokens = amount(tokenCap);
   const floor = ownFloor ?? (inPlan ? 0 : DEFAULT_FLOOR);
   const unreadable = inPlan ? picked.filter((p) => !planWindow(data.providerQuotas[p.id], unit)) : [];
@@ -92,9 +87,9 @@ export function ShareSheet({
     maxTokens: usable(tokens) ? tokens : null,
     windowSecs: inPlan ? null : refill || null,
   };
-  const lastsText = lastsSecs === null ? "until you end it" : Number.isNaN(lastsSecs) ? "" : `for ${durationText(lastsSecs)}`;
+  const lastsText = endsText(ends, unit);
   const big = inPlan ? (percent === null ? "?" : percentText(percent)) : usable(dollars) ? usdShort(dollars) : "$";
-  const once = inPlan && lastsSecs !== null && lastsSecs <= WINDOW_SECS[unit];
+  const once = inPlan && isOnce(ends, unit);
   const unitText = inPlan ? `of ${once ? "your" : "every"} ${windowName(unit)}` : everyWindow(refill || null);
   const drawn: Limit = inPlan
     ? { kind: "plan", window: unit, cap: 100, left: percent ?? 0 }
@@ -118,7 +113,7 @@ export function ShareSheet({
     if (inPlan && percent === null) return setProblem({ field: "amount", text: "Enter a percent above zero, up to 100." });
     if (!inPlan && !usable(dollars)) return setProblem({ field: "amount", text: "Enter a dollar amount above zero." });
     if (unreadable.length) return setProblem({ field: "amount", text: `Switch to dollars, or leave out ${joinNames(unreadable.map((p) => p.displayName))}.` });
-    if (lastsSecs !== null && !(lastsSecs >= 60)) return setProblem({ field: "lasts", text: "Enter how long the code should last." });
+    if (!ends) return setProblem({ field: "lasts", text: "Enter how long the code should last." });
     if (tokens !== null && !Number.isInteger(tokens)) {
       setMore(true);
       return setProblem({ field: "tokens", text: "Enter tokens as a whole number, or leave it blank." });
@@ -135,7 +130,7 @@ export function ShareSheet({
         localProviderIds: picked.map((p) => p.id),
         ...policy,
         lenderMinRemainingPct: floor || null,
-        expiresInSecs: lastsSecs,
+        ends,
       });
       // Kept as picked, so the message still matches the code if a tool changes state meanwhile.
       setChosen(picked.map((p) => p.id));
@@ -147,7 +142,7 @@ export function ShareSheet({
     }
   }
 
-  const summary = `${shareText(policy, lastsSecs)}${lastsSecs === null ? "" : `, ${lastsText}`}`;
+  const summary = `${shareText(policy, once)}${ends?.kind === "never" ? "" : `, ${endsText(ends, unit, "my")}`}`;
   const message = made && `Hey ${made.name}, you can use my ${toolNames}: ${summary}. Paste this into TokenShare:\n\n${made.code}`;
 
   return (
@@ -318,7 +313,7 @@ export function ShareSheet({
                 </>
               ) : (
                 <p className="muted mt-2 text-[13px]">
-                  Refills each time your {windowName(unit)} resets.
+                  {ends?.kind === "reset" ? `They get this once. It doesn't refill.` : `Refills each time your ${windowName(unit)} resets.`}
                   {picked.length > 1 && " Counted separately per tool."}
                 </p>
               )}
@@ -358,47 +353,17 @@ export function ShareSheet({
           )}
 
           <span className="label">How long does the code work?</span>
-          <Options<Lasts>
+          <LastsPicker
             label="How long does the code work?"
             value={lasts}
+            resets={resets}
+            invalid={problem?.field === "lasts"}
             onChange={(value) => {
               setLasts(value);
               clear();
             }}
-            options={[
-              { value: 2 * HOUR, label: "2 hours" },
-              { value: DAY, label: "1 day" },
-              { value: 7 * DAY, label: "7 days" },
-              { value: 20 * DAY, label: "20 days" },
-              { value: "none", label: "No end" },
-              { value: "custom", label: "Custom" },
-            ]}
           />
-          {lasts === "custom" && (
-            <div className="beside">
-              <input
-                className="field"
-                inputMode="decimal"
-                aria-label="How many hours or days"
-                autoFocus
-                aria-invalid={problem?.field === "lasts"}
-                value={customCount}
-                onChange={(event) => {
-                  setCustomCount(event.target.value);
-                  clear();
-                }}
-              />
-              <Options
-                label="Hours or days"
-                value={customUnit}
-                onChange={setCustomUnit}
-                options={[
-                  { value: HOUR, label: "Hours" },
-                  { value: DAY, label: "Days" },
-                ]}
-              />
-            </div>
-          )}
+          {ends?.kind === "reset" && picked.length > 1 && <p className="muted mt-2 text-[13px]">Each tool stops at its own reset.</p>}
 
           <button type="button" className="more" aria-expanded={more} onClick={() => setMore(!more)}>
             <ChevronRight size={15} aria-hidden="true" />

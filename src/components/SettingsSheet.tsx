@@ -95,7 +95,7 @@ export function SettingsSheet({
                 </p>
               </div>
               <span className="muted text-[13px]">
-                {data.providerQuotas[p.id] ? `${Math.round(data.providerQuotas[p.id].remainingPct)}% left` : "Quota set by hand"}
+                {data.providerQuotas[p.id] ? `${Math.round(data.providerQuotas[p.id].remainingPct)}% left` : "Set by hand"}
               </span>
               <button type="button" className="btn" aria-label={`Change the command for ${p.displayName}`} onClick={() => setEditing(p)}>
                 Change
@@ -131,7 +131,7 @@ export function SettingsSheet({
       )}
 
       <h3>T3 Code</h3>
-      <p>Redeeming a code sets this up for you. If borrowed limits don't show in T3 Code, open Settings, Providers, Usage providers there and add this as an HTTP source.</p>
+      <p>Entering a code sets this up for you. If borrowed limits don't show in T3 Code, open Settings, Providers, Usage providers there and add this as an HTTP source.</p>
       <div className="mt-2 flex items-center gap-2">
         <p className="field path flex items-center">{data.quotasUrl}</p>
         <CopyButton text={data.quotasUrl} className="btn h-10!" onError={setProblem}>

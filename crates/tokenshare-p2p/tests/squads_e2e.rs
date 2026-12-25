@@ -3,15 +3,17 @@ use std::time::Duration;
 use chrono::Utc;
 use tempfile::TempDir;
 
-use tokenshare_core::grant::{PlanShare, PlanWindow, PolicyMode};
+use tokenshare_core::grant::{Ends, PlanShare, PlanWindow, PolicyMode};
 use tokenshare_core::provider_quota::{QuotaReading, QuotaSource, QuotaWindow};
+use tokenshare_core::squad::ShareStop;
 use tokenshare_p2p::codes::{self, CodePreview, CreateGrantInput, Redeemed};
 use tokenshare_p2p::daemon::find_ticket;
 use tokenshare_p2p::p2p::TokenShareNode;
 use tokenshare_p2p::squads::{self, ContributeInput, MemberView, SquadView};
-use tokenshare_p2p::state::AppStore;
+use tokenshare_p2p::state::{ActiveSessionInfo, AppStore};
 
 const CLAUDE: &str = "claude-code";
+const RESET: Ends = Ends::Reset { window: PlanWindow::Weekly };
 
 async fn computer(name: &str) -> (TempDir, TokenShareNode) {
     let dir = TempDir::new().unwrap();
@@ -29,18 +31,19 @@ async fn computer(name: &str) -> (TempDir, TokenShareNode) {
     (dir, TokenShareNode::bind(store).await.unwrap())
 }
 
-fn weekly(squad_id: &str, percent: f64, keep_going: bool) -> ContributeInput {
+fn weekly(squad_id: &str, percent: f64, ends: Ends) -> ContributeInput {
     ContributeInput {
         squad_id: squad_id.into(),
         local_provider_id: CLAUDE.into(),
         plan_share: Some(PlanShare { window: PlanWindow::Weekly, percent }),
         usd: None,
-        keep_going,
+        ends,
     }
 }
 
 async fn see(node: &TokenShareNode) -> SquadView {
-    squads::views(node, &*node.store.inner.read().await).remove(0)
+    let active = node.store.active_sessions.read().await.clone();
+    squads::views(node, &*node.store.inner.read().await, &active).remove(0)
 }
 
 fn member<'a>(squad: &'a SquadView, name: &str) -> &'a MemberView {
@@ -81,8 +84,8 @@ async fn three_friends_share_a_pool() {
     until(&ana, "Cy", |s| s.members.len() == 3).await;
 
     // What Ana puts in shows up everywhere, and adds up.
-    squads::contribute(&ana, weekly(&id, 40.0, false)).await.unwrap();
-    squads::contribute(&ana, weekly(&id, 2.0, false)).await.unwrap();
+    squads::contribute(&ana, weekly(&id, 40.0, RESET)).await.unwrap();
+    squads::contribute(&ana, weekly(&id, 2.0, RESET)).await.unwrap();
     for node in [&bo, &cy] {
         until(node, "42%", |s| {
             let shares = &member(s, "Ana").shares;
@@ -98,7 +101,7 @@ async fn three_friends_share_a_pool() {
     let pool = format!("{id}-claude-code");
     assert!(find_ticket(&ana, &pool).await.unwrap_err().contains("Nobody else"));
     assert_eq!(find_ticket(&cy, &pool).await.unwrap().lender_name, "Ana");
-    squads::contribute(&bo, weekly(&id, 80.0, true)).await.unwrap();
+    squads::contribute(&bo, weekly(&id, 80.0, Ends::Never)).await.unwrap();
     until(&cy, "Bo's share", |s| !member(s, "Bo").shares.is_empty()).await;
     assert_eq!(find_ticket(&ana, &pool).await.unwrap().lender_name, "Bo");
     assert_eq!(find_ticket(&cy, &pool).await.unwrap().lender_name, "Ana");
@@ -112,7 +115,7 @@ async fn three_friends_share_a_pool() {
     until(&cy, "Bo's share gone", |s| member(s, "Bo").shares.is_empty()).await;
 
     // A contribution after that is a new share.
-    squads::contribute(&bo, weekly(&id, 5.0, true)).await.unwrap();
+    squads::contribute(&bo, weekly(&id, 5.0, Ends::Never)).await.unwrap();
     let again = member(&see(&bo).await, "Bo").shares[0].clone();
     assert_ne!(again.grant_id, bos);
     assert_eq!((again.plan_share.unwrap().percent, again.expires_at), (5.0, None));
@@ -150,7 +153,7 @@ async fn one_code_adds_every_tool_and_ends_as_one() {
         local_provider_ids: vec![CLAUDE.into(), "opencode".into()],
         mode: PolicyMode::PerFriendBudget,
         plan_share: None,
-        expires_in_secs: Some(7200),
+        ends: Ends::After { secs: 7200 },
         max_cost_usd: Some(10.0),
         max_tokens: None,
         lender_min_remaining_pct: None,
@@ -182,4 +185,117 @@ async fn one_code_adds_every_tool_and_ends_as_one() {
     codes::revoke(&ana, &made.grants[1].id).await.unwrap();
     bo.sync_everyone().await;
     assert!(bo.store.inner.read().await.borrowed_grants.iter().all(|b| b.quota.revoked));
+}
+
+fn plan(session_used: f64, weekly_used: f64) -> QuotaReading {
+    let now = Utc::now();
+    let window = |id: &str, used_percent, hours| QuotaWindow {
+        id: id.into(),
+        label: id.into(),
+        used_percent,
+        resets_at: Some(now + chrono::Duration::hours(hours)),
+    };
+    let windows = vec![window("five_hour", session_used, 3), window("seven_day", weekly_used, 90)];
+    QuotaReading { source: QuotaSource::Cli, checked_at: now, windows }
+}
+
+#[tokio::test]
+async fn a_pool_says_who_is_on_what_and_who_drained_it() {
+    let ((_a, ana), (_b, bo)) = tokio::join!(computer("Ana"), computer("Bo"));
+    let id = squads::create(&ana, "The crew").await.unwrap().id;
+    join(&bo, &squads::invite_code(&ana, &id).await.unwrap()).await;
+    squads::contribute(&ana, weekly(&id, 10.0, RESET)).await.unwrap();
+    until(&bo, "Ana's share", |s| !member(s, "Ana").shares.is_empty()).await;
+    let seen = see(&bo).await;
+    let share = member(&seen, "Ana").shares[0].clone();
+    assert_eq!(seen.tools[0].next_grant_id.as_ref(), Some(&share.grant_id));
+
+    // Bo runs on Ana's plan, and both of them can tell.
+    ana.store.active_sessions.write().await.push(ActiveSessionInfo {
+        session_id: "s".into(),
+        grant_id: share.grant_id.clone(),
+        borrower_name: "Bo".into(),
+        borrower_peer_id: bo.node_id_string(),
+        provider_label: "Claude Code".into(),
+        started_at: Utc::now(),
+    });
+    squads::sync(&ana, &id).await;
+    for node in [&ana, &bo] {
+        until(node, "Bo on Ana's", |s| {
+            member(s, "Ana").shares[0].users.iter().any(|u| u.peer_id == bo.node_id_string())
+        })
+        .await;
+    }
+    ana.store.active_sessions.write().await.clear();
+    squads::sync(&ana, &id).await;
+    until(&bo, "nobody", |s| member(s, "Ana").shares[0].users.is_empty()).await;
+
+    // Ana uses 94% herself, which leaves 6 of the 10 points she put in.
+    ana.store.take_reading(CLAUDE, plan(10.0, 94.0)).await;
+    let mine = member(&see(&ana).await, "Ana").shares[0].clone();
+    assert!((mine.used_percent - 40.0).abs() < 1e-6 && (mine.owner_used_percent - 40.0).abs() < 1e-6, "{mine:?}");
+    assert_eq!(mine.stopped, None);
+
+    // A full 5-hour limit stops a weekly share too, until that limit resets.
+    ana.store.take_reading(CLAUDE, plan(100.0, 20.0)).await;
+    squads::sync(&ana, &id).await;
+    until(&bo, "Ana ran out", |s| member(s, "Ana").shares[0].stopped == Some(ShareStop::PlanEmpty)).await;
+    let gone = member(&see(&bo).await, "Ana").shares[0].clone();
+    assert_eq!((gone.used_percent, gone.owner_used_percent), (100.0, 100.0));
+    assert!(gone.resets_at.unwrap() < Utc::now() + chrono::Duration::hours(4), "{gone:?}");
+    assert_eq!(see(&bo).await.tools[0].next_grant_id, None);
+    assert!(find_ticket(&bo, &format!("{id}-claude-code")).await.is_err());
+
+    ana.store.inner.write().await.lending_enabled = false;
+    assert_eq!(member(&see(&ana).await, "Ana").shares[0].stopped, Some(ShareStop::Paused));
+}
+
+#[tokio::test]
+async fn shares_end_when_they_were_meant_to() {
+    let (_a, ana) = computer("Ana").await;
+    let id = squads::create(&ana, "The crew").await.unwrap().id;
+    let shares = || async { member(&see(&ana).await, "Ana").shares.clone() };
+    squads::contribute(&ana, weekly(&id, 10.0, Ends::Never)).await.unwrap();
+    squads::contribute(&ana, weekly(&id, 5.0, Ends::After { secs: 7200 })).await.unwrap();
+    let both = shares().await;
+    assert_eq!(both.len(), 2, "a short extra leaves the lasting share alone: {both:?}");
+    assert!(both[0].expires_at.is_none() && both[1].expires_at.is_some());
+
+    // A weekly share can end with the 5-hour limit, and dollars can end with either.
+    let session = Ends::Reset { window: PlanWindow::Session };
+    squads::contribute(&ana, weekly(&id, 20.0, session)).await.unwrap();
+    let dollars = ContributeInput { plan_share: None, usd: Some(5.0), ..weekly(&id, 1.0, RESET) };
+    squads::contribute(&ana, dollars.clone()).await.unwrap();
+    let hours = |s: &tokenshare_p2p::squads::PoolShare| (s.expires_at.unwrap() - Utc::now()).num_minutes() as f64 / 60.0;
+    let all = shares().await;
+    assert!((hours(&all[2]) - 3.0).abs() < 0.1 && (hours(&all[3]) - 90.0).abs() < 0.1, "{all:?}");
+
+    // There is only one plan to give away.
+    squads::contribute(&ana, weekly(&id, 100.0, Ends::Never)).await.unwrap();
+    assert_eq!(shares().await[0].plan_share.unwrap().percent, 75.0);
+    assert!(squads::contribute(&ana, weekly(&id, 1.0, Ends::Never)).await.is_err());
+
+    // Nothing says when an unreadable limit resets.
+    let unreadable = ContributeInput { local_provider_id: "opencode".into(), ..dollars };
+    let why = squads::contribute(&ana, unreadable).await.unwrap_err().to_string();
+    assert!(why.contains("OpenCode"), "{why}");
+
+    let made = codes::create(
+        &ana,
+        CreateGrantInput {
+            borrower_name: "Bo".into(),
+            local_provider_ids: vec![CLAUDE.into()],
+            mode: PolicyMode::PerFriendBudget,
+            plan_share: Some(PlanShare { window: PlanWindow::Session, percent: 20.0 }),
+            ends: session,
+            max_cost_usd: None,
+            max_tokens: None,
+            lender_min_remaining_pct: None,
+            window_secs: None,
+        },
+    )
+    .await
+    .unwrap();
+    let CodePreview::Friend { policy, .. } = codes::preview(&made.ticket_code).unwrap() else { panic!() };
+    assert!((policy.expires_at.unwrap() - Utc::now()).num_minutes() <= 180);
 }

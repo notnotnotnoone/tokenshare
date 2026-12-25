@@ -67,6 +67,8 @@ pub struct PoolAccount {
     pub label: String,
     pub used_percent: f64,
     pub anyone_online: bool,
+    /// Whose share the next session runs on.
+    pub next: Option<String>,
 }
 
 pub fn build_t3_quotas_payload(
@@ -138,7 +140,11 @@ pub fn build_t3_quotas_payload(
             windows: vec![T3QuotaWindow {
                 id: "pool".into(),
                 kind: T3WindowKind::Other,
-                label: if p.anyone_online { "Squad pool" } else { "Nobody online" }.into(),
+                label: match &p.next {
+                    Some(name) => format!("Squad pool, now on {name}'s"),
+                    None if p.anyone_online => "Squad pool, used up".into(),
+                    None => "Nobody online".into(),
+                },
                 used_percent: (p.used_percent.clamp(0.0, 100.0) * 10.0).round() / 10.0,
                 resets_at: None,
             }],

@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import type { ActiveSessionInfo, BorrowedGrant, DashboardSnapshot, Grant, GrantPolicy, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
+import type { ActiveSessionInfo, BorrowedGrant, DashboardSnapshot, Ends, Grant, GrantPolicy, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
 
 export const DEFAULT_FLOOR = 30;
 
@@ -68,14 +68,17 @@ export function planWindow(quota: ProviderQuota | null | undefined, window: Plan
   return quota?.windows.find((w) => match.test(w.id));
 }
 
+/** Whether something shared is over too soon to speak of "every" limit. */
+export const isOnce = (ends: Ends | null, window: PlanWindow) =>
+  ends?.kind === "reset" ? ends.window === window : ends?.kind === "after" && ends.secs <= WINDOW_SECS[window];
+
 /** Rounded, except that something left never reads as nothing. */
 export const percentText = (value: number) => (value > 0 && value < 1 ? "<1%" : `${Math.round(value)}%`);
 
-/** "20% of every 5-hour limit". With `lastsSecs`, a code too short to see a second window says "the" instead of "every". */
-export function shareText(policy: Pick<GrantPolicy, "mode" | "planShare" | "maxCostUsd" | "maxTokens" | "windowSecs">, lastsSecs?: number | null): string {
+/** "20% of every 5-hour limit". A code that ends before a second window starts (`once`) says "the" instead of "every". */
+export function shareText(policy: Pick<GrantPolicy, "mode" | "planShare" | "maxCostUsd" | "maxTokens" | "windowSecs">, once = false): string {
   const { planShare } = policy;
   if (planShare) {
-    const once = !!lastsSecs && lastsSecs <= WINDOW_SECS[planShare.window];
     return `${percentText(planShare.percent)} of ${once ? "the" : "every"} ${windowName(planShare.window)}`;
   }
   const caps = [policy.maxCostUsd ? usdShort(policy.maxCostUsd) : null, policy.maxTokens ? `${compactTokens(policy.maxTokens)} tokens` : null].filter(Boolean);
@@ -136,7 +139,7 @@ export type Limit =
   | { kind: "plan"; window: PlanWindow; cap: number; left: number }
   | { kind: "open" };
 
-type Stopped = "revoked" | "expired" | "paused" | "used-up" | "unreadable" | "floor";
+type Stopped = "revoked" | "expired" | "paused" | "used-up" | "drained" | "unreadable" | "floor";
 
 /** One code you made. It can cover several tools. */
 export interface Friend {
@@ -160,6 +163,8 @@ export interface Friend {
   resetsAt: number | null;
   expiresAt: number | null;
   createdAt: number;
+  /** The squad this reaches them through, or null for a code of their own. */
+  squad: string | null;
   /** Revoked or expired: the code is over either way. */
   revoked: boolean;
   session: ActiveSessionInfo | null;
@@ -190,7 +195,7 @@ function budgetOf(policy: GrantPolicy, spent: number, tokens: number): Limit {
 const past = (at: string | null | undefined, now: number) => !!at && Date.parse(at) <= now;
 
 /** What is left of a plan share on one tool, or null if that tool's limit can't be read. */
-function planLeft(grant: Grant, data: DashboardSnapshot, now: number): { left: number; resetsAt: number | null } | null {
+function planLeft(grant: Grant, data: DashboardSnapshot, now: number): { left: number; unused: number; resetsAt: number | null } | null {
   const share = grant.policy.planShare!;
   const plan = planWindow(data.providerQuotas[grant.localProviderId], share.window);
   if (!plan) return null;
@@ -199,6 +204,7 @@ function planLeft(grant: Grant, data: DashboardSnapshot, now: number): { left: n
   const remaining = past(plan.resetsAt, now) ? 100 : 100 - plan.usedPercent;
   return {
     left: Math.max(0, Math.min(share.percent - used, remaining)),
+    unused: share.percent - used,
     resetsAt: plan.resetsAt && !past(plan.resetsAt, now) ? Date.parse(plan.resetsAt) : null,
   };
 }
@@ -208,8 +214,9 @@ const REASONS: Record<Stopped, string> = {
   expired: "Code expired",
   paused: "Paused by you",
   "used-up": "Limit reached",
+  drained: "Your own plan ran out",
   unreadable: "Can't read your plan",
-  floor: "Stopped at your floor",
+  floor: "Stopped to save your plan",
 };
 
 /** One friend card from the grants that share a code. */
@@ -228,18 +235,22 @@ function toFriend(grants: Grant[], data: DashboardSnapshot, now: number): Friend
   const [spent, tokens, turns] = [sum("spent"), sum("tokens"), sum("turns")];
   const budget = budgetOf(policy, spent, tokens);
   const floor = floorOf(policy);
-  const expired = past(policy.expiresAt, now);
+  // Tools on one code can end at different times.
+  const ended = (g: Grant) => past(g.policy.expiresAt, now);
+  const ends = grants.map((g) => (g.policy.expiresAt ? Date.parse(g.policy.expiresAt) : Infinity));
+  const lastEnd = Math.max(...ends);
 
   const tools = grants.map((grant) => {
     const plan = share ? planLeft(grant, data, now) : null;
     const remaining = remainingOn(data, grant.localProviderId);
     let stopped: Stopped | null = null;
     if (grant.revoked) stopped = "revoked";
-    else if (expired) stopped = "expired";
+    else if (ended(grant)) stopped = "expired";
     else if (!data.lendingEnabled) stopped = "paused";
     else if (budget.kind !== "open" && budget.left <= 0) stopped = "used-up";
     else if (share && !plan) stopped = "unreadable";
-    else if (plan && plan.left <= 0) stopped = "used-up";
+    else if (plan && plan.unused <= 0) stopped = "used-up";
+    else if ((plan && plan.left <= 0) || (data.providerQuotas[grant.localProviderId]?.remainingPct ?? 100) <= 0) stopped = "drained";
     else if (floor !== null && remaining !== null && remaining <= floor) stopped = "floor";
     return { plan, stopped };
   });
@@ -267,9 +278,10 @@ function toFriend(grants: Grant[], data: DashboardSnapshot, now: number): Friend
     floor,
     windowSecs: share ? WINDOW_SECS[share.window] : (policy.windowSecs ?? null),
     resetsAt: earliest(share ? tools.map((t) => t.plan?.resetsAt ?? null) : usage.map((u) => u.end)),
-    expiresAt: policy.expiresAt ? Date.parse(policy.expiresAt) : null,
+    expiresAt: lastEnd === Infinity ? null : lastEnd,
     createdAt: Date.parse(first.createdAt),
-    revoked: expired || grants.every((g) => g.revoked),
+    squad: null,
+    revoked: grants.every((g) => g.revoked || ended(g)),
     session,
     stopped,
     status: stopped ? REASONS[stopped] : session ? "Running now" : "Not running",
@@ -287,22 +299,33 @@ export function friendsFrom(data: DashboardSnapshot, now: number): Friend[] {
   return [...codes.values()].map((grants) => toFriend(grants, data, now)).sort((a, b) => a.createdAt - b.createdAt);
 }
 
+/** Squad members running on what you put in a pool, one entry per session. The numbers are the whole squad's. */
+export function poolSessions(data: DashboardSnapshot, now: number): Friend[] {
+  return data.activeSessions.flatMap((session) => {
+    const grant = data.issuedGrants.find((g) => g.id === session.grantId);
+    if (!grant?.squadId) return [];
+    const squad = data.squads.find((s) => s.id === grant.squadId);
+    const friend = toFriend([{ ...grant, borrowerName: session.borrowerName }], data, now);
+    return [{ ...friend, id: `pool-${session.sessionId}`, session, squad: squad?.name ?? "your squad" }];
+  });
+}
+
 /** "Jonas's Claude Code" becomes "Claude Code". */
 export function ownedLabel(label: string, owner: string): string {
   const prefix = `${owner}'s `;
   return label.startsWith(prefix) ? label.slice(prefix.length) : label;
 }
 
-/** The headline number for a grant, and the words that follow it. */
-export function headline(friend: Friend): { value: string; caption: string } {
+/** The headline number for a grant, what it counts, and the words that follow: "19%", "left", "of the 30% you shared". */
+export function headline(friend: Friend): { value: string; unit: string; caption: string } {
   const { limit } = friend;
-  if (limit.kind === "usd") return { value: usd(limit.left), caption: `left of ${usdShort(limit.cap)}` };
+  if (limit.kind === "usd") return { value: usd(limit.left), unit: "left", caption: `of the ${usdShort(limit.cap)} you shared` };
   if (limit.kind === "plan") {
-    const whole = `${percentText(limit.cap)} of your ${windowName(limit.window)}`;
-    return friend.stopped === "unreadable" ? { value: "?", caption: `of ${whole}` } : { value: percentText(limit.left), caption: `left of ${whole}` };
+    const caption = `of the ${percentText(limit.cap)} you shared from your ${windowName(limit.window)}`;
+    return friend.stopped === "unreadable" ? { value: "?", unit: "left", caption } : { value: percentText(limit.left), unit: "left", caption };
   }
-  if (limit.kind === "tokens") return { value: compactTokens(limit.left), caption: `tokens left of ${compactTokens(limit.cap)}` };
-  return { value: usd(friend.spent), caption: "spent, no cap" };
+  if (limit.kind === "tokens") return { value: compactTokens(limit.left), unit: "tokens left", caption: `of the ${compactTokens(limit.cap)} you shared` };
+  return { value: usd(friend.spent), unit: "spent", caption: "with no cap" };
 }
 
 export function resetText(resetsAt: number | null, windowSecs: number | null, now: number): string {
@@ -330,7 +353,7 @@ export interface Borrowed {
   source: BorrowedGrant;
 }
 
-export function toBorrowed(source: BorrowedGrant, now: number): Borrowed {
+export function toBorrowed(source: BorrowedGrant, now: number, using: string[]): Borrowed {
   const { ticket, quota } = source;
   const remaining = quota.lenderRemainingPct ?? null;
   const floor = quota.policyMode === "perFriendBudget" ? null : (quota.lenderFloorPct ?? null);
@@ -350,9 +373,10 @@ export function toBorrowed(source: BorrowedGrant, now: number): Borrowed {
   else if (expired) status = "Code expired";
   else if (neverReached) status = "Not reached yet";
   else if (!quota.online) status = "Offline or paused";
-  else if (used) status = atFloor ? "At their floor" : "Limit reached";
+  else if (used) status = remaining !== null && remaining <= 0 ? "Their plan ran out" : atFloor ? "Stopped to save their plan" : "Limit reached";
 
   const ready = status === "Ready to use";
+  if (ready && using.includes(ticket.grantId)) status = "You're on it now";
   const left = over || unknown ? null : Math.max(0, Math.round(100 - quota.usedPercent));
 
   return {
@@ -362,10 +386,10 @@ export function toBorrowed(source: BorrowedGrant, now: number): Borrowed {
     color: friendColor(ticket.lenderName),
     ready,
     left,
-    caption: quota.revoked ? "They ended this code" : expired ? "This code ran out" : left === null ? "Nothing to show yet" : quota.online ? "left of your share" : "left when last seen",
+    caption: quota.revoked ? "They ended this code" : expired ? "This code ran out" : left === null ? "Nothing to show yet" : quota.online ? "left for you to use" : "left when last seen",
     status,
     resetsAt: over || !resetsAt || resetsAt <= now ? null : resetsAt,
-    theirQuota: remaining === null ? "Unknown" : `${Math.round(remaining)}%${floor === null ? "" : `, floor ${Math.round(floor)}%`}`,
+    theirQuota: remaining === null ? "Unknown" : `${Math.round(remaining)}%${floor === null ? "" : `. They stop you at ${Math.round(floor)}%`}`,
     share: shareText({ ...ticket.policy, planShare: quota.planShare ?? ticket.policy.planShare }),
     expiresAt: end ? Date.parse(end) : null,
     source,

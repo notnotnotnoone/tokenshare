@@ -35,7 +35,8 @@ export function LentTile({ friends }: { friends: Friend[] }) {
   return (
     <section className="tile" style={{ gridArea: "lent" }}>
       <div className="head">
-        <h2 title="Estimated at API prices">Lent to friends</h2>
+        <h2>Used by friends</h2>
+        <span className="muted">at API prices</span>
       </div>
       <div className="mt-1 flex items-baseline justify-between gap-2">
         <span className="num total">{usd(total)}</span>

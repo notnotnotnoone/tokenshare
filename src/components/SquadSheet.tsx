@@ -1,19 +1,18 @@
 import { useState, type FormEvent } from "react";
 import { api, explain } from "../lib/api";
-import { countdown, planWindow, usdShort } from "../lib/model";
-import type { DashboardSnapshot, PlanWindow, PoolShare, Squad } from "../types";
-import { isLive, memberColor, poolAmount, StartSquad, tidy, WINDOWS, type Contribute } from "./SquadTile";
+import { planWindow, usdShort } from "../lib/model";
+import { isLive, memberColor, poolAmount, poolEnd, poolHeadline, poolRows } from "../lib/pool";
+import type { DashboardSnapshot, PlanWindow, Squad } from "../types";
+import { endsOf, fitLasts, lastsFor, LastsPicker, resetsFor, type Lasts } from "./Lasts";
+import { PoolLine, StartSquad, type Contribute } from "./SquadTile";
 import { Avatar, CopyButton, Options, Problem, Sheet } from "./ui";
 
 type Unit = PlanWindow | "usd";
 
-const leftOf = (share: PoolShare) => {
-  const part = Math.max(0, 1 - share.usedPercent / 100);
-  return share.planShare ? `${tidy(share.planShare.percent * part)}% left` : `${usdShort(Math.round((share.maxCostUsd ?? 0) * part * 100) / 100)} left`;
-};
-
-const endOf = (share: PoolShare, now: number) =>
-  share.expiresAt ? `, ends in ${countdown(Date.parse(share.expiresAt) - now)}` : share.planShare ? ", refills every reset" : "";
+const LIMITS: { value: PlanWindow; label: string }[] = [
+  { value: "session", label: "5-hour limit" },
+  { value: "weekly", label: "Weekly limit" },
+];
 
 export function SquadSheet({
   data,
@@ -74,9 +73,8 @@ export function SquadSheet({
   }
 
   const code = () => api.squadCode(squad.id);
-  const members = [...squad.members].sort(
-    (a, b) => Number(b.peerId === data.nodeId) - Number(a.peerId === data.nodeId) || a.name.localeCompare(b.name),
-  );
+  const rows = poolRows(data, squad, now);
+  const idle = squad.members.filter((m) => !m.shares.some((s) => isLive(s, now)));
 
   return (
     <Sheet key="squad" title={squad.name} onClose={onClose}>
@@ -88,12 +86,12 @@ export function SquadSheet({
       </div>
 
       <div className="squad-invite">
-        <p>{members.length < 2 ? "It's just you so far. Send your friends the invite." : "Anyone with the invite can join and use the pool."}</p>
+        <p>{squad.members.length < 2 ? "It's just you so far. Send your friends the invite." : "Anyone with the invite can join and use the pool."}</p>
         <CopyButton text={code} onError={setProblem}>
           Copy code
         </CopyButton>
         <CopyButton
-          text={async () => `Join my TokenShare squad "${squad.name}". In TokenShare, press Redeem a code and paste this:\n\n${await code()}`}
+          text={async () => `Join my TokenShare squad "${squad.name}". Paste this into TokenShare:\n\n${await code()}`}
           className="btn solid"
           onError={setProblem}
         >
@@ -101,57 +99,46 @@ export function SquadSheet({
         </CopyButton>
       </div>
 
+      <h3>{poolHeadline(rows)}</h3>
+      <ul className="pool">
+        {rows.map((row) => (
+          <li key={row.share.grantId} className={row.usable ? "" : "off"} style={memberColor(row.owner, data.nodeId)}>
+            <PoolLine row={row} nodeId={data.nodeId} />
+            <span className="pool-end muted text-xs">
+              {poolEnd(row.share, now)}
+              {row.yours && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  aria-label={`Take back ${poolAmount(row.share)} of ${row.share.tool}`}
+                  onClick={() => void run(() => onTakeBack(squad.id, row.share.grantId))}
+                >
+                  Take back
+                </button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {idle.length > 0 && (
+        <div className="pool-idle muted text-[13px]">
+          {idle.map((m) => (
+            <Avatar key={m.peerId} name={m.name} color={memberColor(m, data.nodeId)} />
+          ))}
+          <span>Nothing in from {idle.map((m) => (m.peerId === data.nodeId ? "you" : m.name)).join(", ")}</span>
+        </div>
+      )}
+
       <h3>Put some in</h3>
       <GiveForm data={data} squad={squad} onContribute={onContribute} />
-
-      <h3>Who's in</h3>
-      <div className="rows">
-        {members.map((m) => {
-          const you = m.peerId === data.nodeId;
-          const shares = m.shares.filter((s) => isLive(s, now));
-          return (
-            <div key={m.peerId} className="squad-member">
-              <Avatar name={m.name} color={memberColor(m, data.nodeId)} />
-              <div className="squad-shares">
-                <p style={{ fontWeight: 600 }}>
-                  {you ? "You" : m.name}
-                  {!m.online && <span className="muted font-normal"> is offline</span>}
-                </p>
-                {!shares.length && <p className="muted text-[13px]">Nothing in the pool</p>}
-                {shares.map((s) => (
-                  <div key={s.grantId} className="squad-share">
-                    <span className="text-[13px]">
-                      {s.tool}: {poolAmount(s)}
-                      <span className="muted">
-                        , {leftOf(s)}
-                        {endOf(s, now)}
-                      </span>
-                    </span>
-                    {you && (
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busy}
-                        aria-label={`Take back ${poolAmount(s)} of ${s.tool}`}
-                        onClick={() => void run(() => onTakeBack(squad.id, s.grantId))}
-                      >
-                        Take back
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
 
       <h3>Use the pool</h3>
       <p>
         {inT3.length
           ? `In T3 Code, pick ${inT3.map((t) => `"${t.tool} (${squad.name})"`).join(" or ")} as the provider. `
           : `Once someone else puts something in, their tool shows up in T3 Code with "(${squad.name})" after its name. `}
-        It runs on whoever has the most left, and moves on when they run out. Start a new thread after it moves.
+        Each thread runs on one person's plan, whoever has the most left when it starts. When that runs out, start a new thread to move to the next.
       </p>
       <p className="muted mt-2 text-[13px]">Prompts run on the computer of whoever shared, signed in as them. Only invite people you trust.</p>
 
@@ -199,23 +186,27 @@ function GiveForm({ data, squad, onContribute }: { data: DashboardSnapshot; squa
   const [picked, setPicked] = useState<Unit>("weekly");
   const [percent, setPercent] = useState(20);
   const [dollars, setDollars] = useState("10");
-  const [keepGoing, setKeepGoing] = useState(false);
+  const [lastsPicked, setLasts] = useState<Lasts>(lastsFor("reset-weekly"));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [done, setDone] = useState("");
 
   const quota = data.providerQuotas[toolId];
   const units: { value: Unit; label: string }[] = [
-    ...WINDOWS.filter((w) => quota && planWindow(quota, w.value)).map((w) => ({ value: w.value, label: `${w.label} limit` })),
+    ...LIMITS.filter((w) => quota && planWindow(quota, w.value)),
     { value: "usd", label: "Dollars" },
   ];
   const unit = units.some((u) => u.value === picked) ? picked : units[0].value;
+  const resets = resetsFor(data, [toolId], unit);
+  const lasts = fitLasts(lastsPicked, resets);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
     const usd = Number(dollars.replace(/[$,\s]/g, ""));
     if (unit === "usd" && !(Number.isFinite(usd) && usd > 0)) return setProblem("Enter a dollar amount above zero.");
+    const ends = endsOf(lasts);
+    if (!ends) return setProblem("Enter how long to share it for.");
     setBusy(true);
     setProblem("");
     setDone("");
@@ -225,7 +216,7 @@ function GiveForm({ data, squad, onContribute }: { data: DashboardSnapshot; squa
         localProviderId: toolId,
         planShare: unit === "usd" ? null : { window: unit, percent },
         usd: unit === "usd" ? usd : null,
-        keepGoing,
+        ends,
       });
       setDone(`Added ${unit === "usd" ? usdShort(usd) : `${percent}%`} to the pool.`);
     } catch (error) {
@@ -248,20 +239,17 @@ function GiveForm({ data, squad, onContribute }: { data: DashboardSnapshot; squa
           <output className="num">{percent}%</output>
         </label>
       )}
-      <Options
-        label="For how long"
-        value={keepGoing ? "keep" : "once"}
-        onChange={(value) => setKeepGoing(value === "keep")}
-        options={[
-          { value: "once", label: unit === "usd" ? "For 7 days" : "Just this window" },
-          { value: "keep", label: "Keep it going" },
-        ]}
-      />
+      <LastsPicker label="For how long" value={lasts} resets={resets} invalid={!!problem && !endsOf(lasts)} onChange={setLasts} />
       <button type="submit" className="btn solid" disabled={busy}>
         {busy ? "Adding" : `Add ${unit === "usd" ? "dollars" : `${percent}%`} to the pool`}
       </button>
       <p className="muted text-[13px]" role="status">
-        {done || (unit === "usd" ? "Dollars are estimates at API prices." : "This adds to what you already put in.")}
+        {done ||
+          (unit === "usd"
+            ? `Dollars are estimates at API prices.${lasts.pick === "never" ? " They refill every week." : ""}`
+            : lasts.pick === `reset-${unit}`
+              ? "This adds to what you already put in."
+              : `Refills each time your ${unit === "session" ? "5-hour" : "weekly"} limit resets${lasts.pick === "never" ? "" : ", until the time is up"}.`)}
       </p>
       <Problem>{problem}</Problem>
     </form>

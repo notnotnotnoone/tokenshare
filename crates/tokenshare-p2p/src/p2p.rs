@@ -17,6 +17,7 @@ use tokenshare_core::protocol::{
 };
 use tokenshare_core::provider_quota::QuotaWindow;
 use tokenshare_core::quotas::BorrowedGrantQuotaState;
+use tokenshare_core::squad::short_name;
 use tokenshare_core::ticket::GrantTicket;
 
 use crate::lender::LenderSession;
@@ -235,10 +236,12 @@ impl TokenShareNode {
         self.store.active_sessions.write().await.push(ActiveSessionInfo {
             session_id: session_id.clone(),
             grant_id: grant.id.clone(),
-            borrower_name: hello.borrower_name.clone(),
+            borrower_name: short_name(&hello.borrower_name),
+            borrower_peer_id: conn.remote_node_id()?.to_string(),
             provider_label: provider.display_name.clone(),
             started_at: Utc::now(),
         });
+        self.tell_squad(&grant);
         let result = LenderSession::new(self, &hello, &grant, &provider)
             .run(&mut send, reader, quota_state)
             .await;
@@ -247,10 +250,19 @@ impl TokenShareNode {
             .write()
             .await
             .retain(|s| s.session_id != session_id);
+        self.tell_squad(&grant);
 
         let _ = send.finish();
         let _ = send.stopped().await;
         result
+    }
+
+    /// Lets a squad know that someone started or stopped using this computer's share.
+    fn tell_squad(&self, grant: &Grant) {
+        if let Some(id) = grant.squad_id.clone() {
+            let node = self.clone();
+            tokio::spawn(async move { squads::sync(&node, &id).await });
+        }
     }
 
     /// Sends one question to another computer and waits for the answer.
@@ -376,7 +388,18 @@ pub fn judge_grant(
     let reading = store.quota_reading(&grant.local_provider_id);
     let share = grant.policy.plan_share;
     let window = share.and_then(|s| reading.as_ref()?.window(s.window));
-    judge(&whole, state.lending_enabled, remaining, window)
+    let (decision, mut quota) = judge(&whole, state.lending_enabled, remaining, window);
+    // A weekly share is no use while the 5-hour limit is used up, and the other way round.
+    let empty = reading.as_ref().and_then(|r| r.empty_until(Utc::now()));
+    match (&decision, empty) {
+        (GrantDecision::Allowed { .. }, Some(back_at)) => {
+            quota.used_percent = 100.0;
+            quota.resets_at = back_at;
+            let reason = DenyReason::PlanEmpty;
+            (GrantDecision::Denied { reason, effective_used_percent: 100.0 }, quota)
+        }
+        _ => (decision, quota),
+    }
 }
 
 fn judge(
@@ -433,6 +456,9 @@ pub(crate) fn format_deny_reason(reason: &DenyReason) -> String {
             "Your friend's own {} limit is used up. It works again when that limit resets.",
             window.name()
         ),
+        DenyReason::PlanEmpty => {
+            "Your friend's own plan is used up for now. It works again when their limit resets.".into()
+        }
         DenyReason::PlanUnreadable => {
             "Your friend's TokenShare can't read how much of their plan is left, so it can't share it right now.".into()
         }

@@ -1,12 +1,12 @@
 //! Making codes for friends, and redeeming the ones they send.
 
 use anyhow::{bail, Context, Result};
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use tokenshare_core::grant::{Grant, GrantPolicy, PlanShare, PolicyMode};
+use tokenshare_core::grant::{Ends, Grant, GrantPolicy, PlanShare, PolicyMode};
 use tokenshare_core::quotas::BorrowedGrantQuotaState;
 use tokenshare_core::squad::{short_name, SquadInvite, SQUAD_PREFIX};
 use tokenshare_core::t3_config::{
@@ -15,10 +15,8 @@ use tokenshare_core::t3_config::{
 use tokenshare_core::ticket::{decode_tickets, encode_tickets, GrantTicket, TICKET_PREFIX};
 
 use crate::p2p::{TokenShareNode, PEER_TIMEOUT};
-use crate::squads::{self, checked_window, SquadView};
+use crate::squads::{self, checked_window, ends_at, SquadView};
 use crate::state::BorrowedGrant;
-
-const TEN_YEARS: u64 = 10 * 365 * 24 * 3600;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,7 +25,8 @@ pub struct CreateGrantInput {
     pub local_provider_ids: Vec<String>,
     pub mode: PolicyMode,
     pub plan_share: Option<PlanShare>,
-    pub expires_in_secs: Option<u64>,
+    /// A reset is each tool's own, so tools on one code can end at different times.
+    pub ends: Ends,
     pub max_cost_usd: Option<f64>,
     pub max_tokens: Option<u64>,
     pub lender_min_remaining_pct: Option<f64>,
@@ -102,7 +101,7 @@ pub async fn create(node: &TokenShareNode, input: CreateGrantInput) -> Result<Cr
     if input.max_cost_usd.is_some_and(|c| !(c.is_finite() && c > 0.0)) {
         bail!("Enter a dollar amount above zero.");
     }
-    if input.max_tokens == Some(0) || input.window_secs == Some(0) || input.expires_in_secs == Some(0) {
+    if input.max_tokens == Some(0) || input.window_secs == Some(0) {
         bail!("Limits have to be above zero.");
     }
     if input.lender_min_remaining_pct.is_some_and(|p| !(0.0..=100.0).contains(&p)) {
@@ -115,14 +114,13 @@ pub async fn create(node: &TokenShareNode, input: CreateGrantInput) -> Result<Cr
         lender_min_remaining_pct: input.lender_min_remaining_pct,
         window_secs: input.window_secs,
         plan_share: input.plan_share,
-        expires_at: input
-            .expires_in_secs
-            .map(|secs| Utc::now() + Duration::seconds(secs.min(TEN_YEARS) as i64)),
+        expires_at: None,
     };
 
     let grants = {
         let mut state = node.store.inner.write().await;
         let code_id = format!("code-{}", Uuid::new_v4().simple());
+        let now = Utc::now();
         let mut grants: Vec<Grant> = Vec::new();
         for id in &input.local_provider_ids {
             if grants.iter().any(|g| g.local_provider_id == *id) {
@@ -136,12 +134,13 @@ pub async fn create(node: &TokenShareNode, input: CreateGrantInput) -> Result<Cr
             if let Some(share) = policy.plan_share {
                 checked_window(&node.store, id, &provider.display_name, share)?;
             }
+            let expires_at = ends_at(&node.store, id, &provider.display_name, input.ends, now)?;
             let mut grant = Grant::new(
                 state.display_name.clone(),
                 borrower.clone(),
                 provider.display_name.clone(),
                 id.clone(),
-                policy.clone(),
+                GrantPolicy { expires_at, ..policy.clone() },
             );
             grant.code_id = Some(code_id.clone());
             grants.push(grant);
@@ -192,7 +191,11 @@ pub fn preview(text: &str) -> Result<CodePreview> {
         Code::Friend(tickets) => CodePreview::Friend {
             lender_name: tickets[0].lender_name.clone(),
             tools: tickets.iter().map(tool_name).collect(),
-            policy: tickets[0].policy.clone(),
+            policy: GrantPolicy {
+                // The code is good until its last tool ends.
+                expires_at: tickets.iter().map(|t| t.policy.expires_at).reduce(|a, b| Some(a?.max(b?))).flatten(),
+                ..tickets[0].policy.clone()
+            },
         },
         Code::Squad(invite) => CodePreview::Squad {
             squad_name: invite.name,

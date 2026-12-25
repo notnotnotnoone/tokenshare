@@ -108,7 +108,7 @@ export function Welcome({
           <h2>Use a friend's</h2>
           <p>Paste the code a friend or squad sent you. Their tools show up in your T3 Code.</p>
           <button type="button" className="btn" disabled={busy} onClick={() => void done("redeem")}>
-            Redeem a code
+            Enter a code
           </button>
         </section>
       </div>

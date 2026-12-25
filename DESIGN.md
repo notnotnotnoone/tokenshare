@@ -120,7 +120,7 @@ The look replaced a tabbed admin panel of forms and lists in emerald on near-bla
 
 **Key Characteristics:**
 
-- One board, no tabs. Share, Redeem and Settings open as sheets over it.
+- One board, no tabs. Share, Enter a code and Settings open as sheets over it.
 - Color identifies a person, never a status.
 - Oversized, tight, tabular numbers.
 - Solid tiles, with glass in four named places.
@@ -167,7 +167,7 @@ One family does everything. Contrast comes from size and tight tracking rather t
 
 ## Layout
 
-The board is a grid with 10px gaps that scrolls instead of cramming. Quota and squad share the top row at every size. From 900px wide, friend cards and the live tile stand two rows tall beside lent, resets and borrowed, with the ledger across the bottom. Below 900px, borrowed takes a full row of its own. The minimum window is 780 by 540. Content stops growing at 1440px wide.
+The board is a grid with 10px gaps that scrolls instead of cramming. Quota and squad share the top row at every size. From 900px wide, friend cards and the live tile stand two rows tall beside what you can borrow, with spend and resets under it and the ledger across the bottom. Below 900px, what you can borrow takes a full row of its own, straight under the top row. The minimum window is 780 by 540. Content stops growing at 1440px wide.
 
 Tiles use 14px by 16px padding. Sheets use 24px.
 

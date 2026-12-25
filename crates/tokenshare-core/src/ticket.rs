@@ -3,6 +3,7 @@ use base64::alphabet::URL_SAFE;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::Engine;
+use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -97,9 +98,13 @@ struct BundledTool {
     provider_instance_id: String,
     display_name: String,
     secret: String,
+    /// Set when the tools end at different times. Older versions show the first tool's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires_at: Option<DateTime<Utc>>,
 }
 
-/// Makes one code from the tickets of one lender. They must share a policy.
+/// Makes one code from the tickets of one lender. They must share a policy,
+/// except for when each one ends.
 pub fn encode_tickets(tickets: &[GrantTicket]) -> Result<String> {
     let first = match tickets {
         [] => bail!("Grant not found"),
@@ -113,6 +118,7 @@ pub fn encode_tickets(tickets: &[GrantTicket]) -> Result<String> {
             provider_instance_id: t.provider_instance_id.clone(),
             display_name: t.display_name.clone(),
             secret: t.secret.clone(),
+            expires_at: t.policy.expires_at.filter(|_| t.policy.expires_at != first.policy.expires_at),
         })
         .collect();
     let bundle = Bundle {
@@ -147,7 +153,10 @@ pub fn decode_tickets(text: &str) -> Result<Vec<GrantTicket>> {
                     lender_relay_url: bundle.lender_relay_url.clone(),
                     lender_direct_addrs: bundle.lender_direct_addrs.clone(),
                     secret: t.secret,
-                    policy: bundle.policy.clone(),
+                    policy: GrantPolicy {
+                        expires_at: t.expires_at.or(bundle.policy.expires_at),
+                        ..bundle.policy.clone()
+                    },
                 })
                 .collect()
         }
@@ -200,6 +209,12 @@ mod tests {
             assert!(code.starts_with("TS-"));
             assert_eq!(decode_tickets(&code).unwrap(), tickets);
         }
+        // Each tool can end when its own limit resets.
+        let mut tickets = [ticket("claude"), ticket("opencode")];
+        for (ticket, at) in tickets.iter_mut().zip(["2026-01-01T10:00:00Z", "2026-01-01T12:00:00Z"]) {
+            ticket.policy.expires_at = Some(at.parse().unwrap());
+        }
+        assert_eq!(decode_tickets(&encode_tickets(&tickets).unwrap()).unwrap(), tickets);
     }
 
     #[test]

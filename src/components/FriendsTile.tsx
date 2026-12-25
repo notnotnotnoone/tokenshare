@@ -61,14 +61,14 @@ export function FriendsTile({
               .filter((f) => stack.includes(f))
               .map((f) => {
                 const place = stack.indexOf(f);
-                const { value, caption } = headline(f);
+                const { value, unit, caption } = headline(f);
                 return (
                   <button
                     key={f.id}
                     type="button"
                     className={`card ${f === picked ? "front" : ""}`}
                     aria-pressed={f === picked}
-                    aria-label={`${f.name}, ${value} ${caption}, ${f.status}`}
+                    aria-label={`${f.name}, ${value} ${unit} ${caption}, ${f.status}`}
                     onClick={() => onFront(f.id)}
                     style={
                       {
@@ -81,7 +81,9 @@ export function FriendsTile({
                   >
                     <span className="card-top">
                       <span className="truncate">{f.name}</span>
-                      <span className="fig">{value}</span>
+                      <span className="fig">
+                        {value} <small>{unit}</small>
+                      </span>
                     </span>
                     <span className="card-body">
                       <Units limit={f.limit} />
@@ -234,10 +236,9 @@ export function FriendsSheet({
                   {f.share}. {f.expiresAt ? `Code ends ${expiryText(f.expiresAt, now).toLowerCase()}` : "No end date"}
                 </p>
               </div>
-              <div className="text-right">
-                <p className="fig">{headline(f).value}</p>
-                <p className="muted text-[13px]">{headline(f).caption}</p>
-              </div>
+              <p className="fig text-right">
+                {headline(f).value} {headline(f).unit}
+              </p>
               <CopyButton text={() => api.grantCode(f.id)} onError={setProblem}>
                 Copy code
               </CopyButton>

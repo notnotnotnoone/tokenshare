@@ -55,6 +55,8 @@ struct DashboardSnapshot {
     issued_grants: Vec<Grant>,
     borrowed_grants: Vec<BorrowedGrant>,
     active_sessions: Vec<ActiveSessionInfo>,
+    /// Friends' shares this computer is running on now, by grant id.
+    using_grants: Vec<String>,
     leaderboard: Vec<MemberScore>,
     squads: Vec<SquadView>,
 }
@@ -221,9 +223,10 @@ async fn get_dashboard(rt: State<'_, SharedRuntime>) -> Result<DashboardSnapshot
         local_providers: guard.local_providers.clone(),
         issued_grants: guard.issued_grants.clone(),
         borrowed_grants: guard.borrowed_grants.clone(),
+        squads: squads::views(&rt.node, &guard, &active),
+        using_grants: rt.node.store.using(),
         active_sessions: active,
         leaderboard: guard.ledger.leaderboard(),
-        squads: squads::views(&rt.node, &guard),
     })
 }
 

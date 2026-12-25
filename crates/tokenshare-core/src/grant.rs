@@ -56,6 +56,16 @@ pub struct PlanShare {
     pub percent: f64,
 }
 
+/// When something shared stops being shared.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Ends {
+    Never,
+    /// The next time this limit of the lender's own plan resets.
+    Reset { window: PlanWindow },
+    After { secs: u64 },
+}
+
 /// Composable grant policy supporting all 3 enforcement modes:
 /// 1. Per-friend budget (USD and/or tokens)
 /// 2. Lender personal safety floor (% remaining on lender's own plan)
@@ -227,6 +237,24 @@ impl Grant {
             .map(|s| self.usage.window_started_at + Duration::seconds(s as i64))
     }
 
+    /// Points of a plan share the borrowers have used since the plan last reset.
+    pub fn plan_used(&self, now: DateTime<Utc>) -> f64 {
+        match self.usage.plan_resets_at {
+            Some(at) if at <= now => 0.0,
+            _ => self.usage.plan_used_pct,
+        }
+    }
+
+    /// How much of the plan share or dollar cap the borrowers themselves used, from 0 to 100.
+    pub fn borrowed_percent(&self, now: DateTime<Utc>) -> f64 {
+        let (used, of) = match (self.policy.plan_share, self.policy.max_cost_usd) {
+            (Some(share), _) => (self.plan_used(now), share.percent),
+            (None, Some(cap)) if self.resets_at().is_none_or(|at| at > now) => (self.usage.used_cost_usd, cap),
+            _ => return 0.0,
+        };
+        if of > 0.0 { (used / of * 100.0).clamp(0.0, 100.0) } else { 0.0 }
+    }
+
     pub fn record_turn(&mut self, cost_usd: f64, tokens: u64, now: DateTime<Utc>) {
         self.maybe_reset_window(now);
         self.usage.used_cost_usd += cost_usd.max(0.0);
@@ -256,6 +284,8 @@ pub enum DenyReason {
     PlanShareUsed { share: PlanShare },
     /// The lender's own plan has nothing left in that window.
     PlanUsedUp { window: PlanWindow },
+    /// Nothing is left on one of the lender's own limits, whichever one the share is a slice of.
+    PlanEmpty,
     /// The share can't be measured, so nothing is handed out.
     PlanUnreadable,
     CostBudgetExceeded { used_usd: f64, limit_usd: f64 },
@@ -299,11 +329,7 @@ pub fn evaluate_grant(
         let Some(window) = plan_window else {
             return denied(DenyReason::PlanUnreadable);
         };
-        let used = match grant.usage.plan_resets_at {
-            Some(at) if at <= now => 0.0,
-            _ => grant.usage.plan_used_pct,
-        };
-        let share_left = share.percent - used;
+        let share_left = share.percent - grant.plan_used(now);
         let window_left = 100.0 - window.used_now(now);
         if share_left <= 1e-9 {
             return denied(DenyReason::PlanShareUsed { share });

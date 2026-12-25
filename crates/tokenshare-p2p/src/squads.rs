@@ -9,18 +9,19 @@ use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
-use tokenshare_core::grant::{Grant, GrantPolicy, PlanShare};
+use tokenshare_core::grant::{DenyReason, Ends, Grant, GrantDecision, GrantPolicy, PlanShare};
 use tokenshare_core::protocol::{ControlRequest, ControlResponse};
 use tokenshare_core::quotas::PoolAccount;
-use tokenshare_core::squad::{MemberRecord, SharedSlice, Squad, SquadInvite};
+use tokenshare_core::squad::{MemberRecord, PoolUser, ShareStop, SharedSlice, Squad, SquadInvite};
 use tokenshare_core::t3_config::{
     default_t3_settings_path, remove_t3_acp_provider, upsert_t3_acp_provider, upsert_t3_usage_source,
 };
 use tokenshare_core::ticket::GrantTicket;
 
 use crate::p2p::{judge_grant, peer_addr, TokenShareNode, PEER_TIMEOUT};
-use crate::state::{AppStore, PersistedState};
+use crate::state::{ActiveSessionInfo, AppStore, PersistedState};
 
+const TEN_YEARS: u64 = 10 * 365 * 24 * 3600;
 const GONE: &str = "That squad no longer exists here.";
 
 /* What the window shows */
@@ -52,6 +53,9 @@ pub struct PoolShare {
     pub max_cost_usd: Option<f64>,
     pub expires_at: Option<DateTime<Utc>>,
     pub used_percent: f64,
+    pub owner_used_percent: f64,
+    pub stopped: Option<ShareStop>,
+    pub users: Vec<PoolUser>,
     pub resets_at: Option<DateTime<Utc>>,
 }
 
@@ -60,6 +64,8 @@ pub struct PoolShare {
 pub struct PoolTool {
     pub tool: String,
     pub t3_configured: bool,
+    /// The share your next session runs on, as far as this computer knows.
+    pub next_grant_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -69,14 +75,19 @@ pub struct ContributeInput {
     pub local_provider_id: String,
     pub plan_share: Option<PlanShare>,
     pub usd: Option<f64>,
-    pub keep_going: bool,
+    pub ends: Ends,
 }
 
-pub fn views(node: &TokenShareNode, state: &PersistedState) -> Vec<SquadView> {
-    state.squads.iter().map(|squad| view(node, state, squad)).collect()
+pub fn views(node: &TokenShareNode, state: &PersistedState, active: &[ActiveSessionInfo]) -> Vec<SquadView> {
+    state.squads.iter().map(|squad| view(node, state, active, squad)).collect()
 }
 
-fn view(node: &TokenShareNode, state: &PersistedState, squad: &Squad) -> SquadView {
+fn view(
+    node: &TokenShareNode,
+    state: &PersistedState,
+    active: &[ActiveSessionInfo],
+    squad: &Squad,
+) -> SquadView {
     let (me, now) = (node.node_id_string(), Utc::now());
     let show = |s: SharedSlice| PoolShare {
         grant_id: s.grant_id,
@@ -85,9 +96,12 @@ fn view(node: &TokenShareNode, state: &PersistedState, squad: &Squad) -> SquadVi
         max_cost_usd: s.max_cost_usd,
         expires_at: s.expires_at,
         used_percent: s.used_percent,
+        owner_used_percent: s.owner_used_percent,
+        stopped: s.stopped,
+        users: s.users,
         resets_at: s.resets_at,
     };
-    let own = own_shares(&node.store, state, &squad.id);
+    let own = own_shares(&node.store, state, active, &squad.id);
     let mut members = vec![MemberView {
         peer_id: me.clone(),
         name: state.display_name.clone(),
@@ -107,7 +121,8 @@ fn view(node: &TokenShareNode, state: &PersistedState, squad: &Squad) -> SquadVi
     for tool in offered.chain(squad.t3_tools.iter().cloned()) {
         let id = squad.pool_id(&tool);
         let t3_configured = added.contains(&id);
-        tools.entry(id).or_insert(PoolTool { tool, t3_configured });
+        let next_grant_id = next_share(node, squad, &id, now).map(|(_, s)| s.grant_id.clone());
+        tools.entry(id).or_insert(PoolTool { tool, t3_configured, next_grant_id });
     }
     SquadView {
         id: squad.id.clone(),
@@ -132,9 +147,10 @@ pub async fn create(node: &TokenShareNode, name: &str) -> Result<SquadView> {
 }
 
 async fn view_of(node: &TokenShareNode, squad_id: &str) -> Result<SquadView> {
+    let active = node.store.active_sessions.read().await.clone();
     let state = node.store.inner.read().await;
     let squad = state.squads.iter().find(|s| s.id == squad_id).context(GONE)?;
-    Ok(view(node, &state, squad))
+    Ok(view(node, &state, &active, squad))
 }
 
 pub async fn invite_code(node: &TokenShareNode, squad_id: &str) -> Result<String> {
@@ -224,45 +240,60 @@ pub async fn contribute(node: &TokenShareNode, input: ContributeInput) -> Result
             .iter()
             .find(|p| p.id == input.local_provider_id && p.enabled)
             .with_context(|| format!("Local provider '{}' not found", input.local_provider_id))?;
-        let (policy, ends_at) = match (input.plan_share, input.usd) {
+        let mut policy = match (input.plan_share, input.usd) {
             (Some(share), None) => {
-                let window = checked_window(&node.store, &provider.id, &provider.display_name, share)?;
-                let resets = window.filter(|at| *at > now).unwrap_or(now + share.window.length());
-                (GrantPolicy { plan_share: Some(share), ..Default::default() }, resets)
+                checked_window(&node.store, &provider.id, &provider.display_name, share)?;
+                GrantPolicy { plan_share: Some(share), ..Default::default() }
             }
             (None, Some(usd)) if usd.is_finite() && usd > 0.0 => {
-                let week = Duration::days(7);
-                let window_secs = input.keep_going.then(|| week.num_seconds() as u64);
-                let policy = GrantPolicy { max_cost_usd: Some(usd), window_secs, ..Default::default() };
-                (policy, now + week)
+                // Dollars have no plan limit to refill with, so open-ended ones refill weekly.
+                let week = Duration::days(7).num_seconds() as u64;
+                let window_secs = (input.ends == Ends::Never).then_some(week);
+                GrantPolicy { max_cost_usd: Some(usd), window_secs, ..Default::default() }
             }
             (None, Some(_)) => bail!("Enter a dollar amount above zero."),
             _ => bail!("Pick a percentage or a dollar amount."),
         };
-        let expires_at = (!input.keep_going).then_some(ends_at);
+        policy.expires_at = ends_at(&node.store, &provider.id, &provider.display_name, input.ends, now)?;
 
-        let same = |g: &Grant| {
+        let window = |p: &GrantPolicy| p.plan_share.map(|s| s.window);
+        let own_window = window(&policy);
+        let same_kind = |g: &&Grant| {
             g.is_live(now)
                 && g.squad_id.as_deref() == Some(&input.squad_id)
                 && g.local_provider_id == input.local_provider_id
-                && g.policy.plan_share.map(|s| s.window) == policy.plan_share.map(|s| s.window)
+                && window(&g.policy) == own_window
         };
-        if let Some(grant) = state.issued_grants.iter_mut().find(|g| same(g)) {
+        if let Some(share) = &mut policy.plan_share {
+            let given = state.issued_grants.iter().filter(same_kind).filter_map(|g| g.policy.plan_share);
+            let free = 100.0 - given.map(|s| s.percent).sum::<f64>();
+            if free <= 0.0 {
+                bail!("All of that limit is in the pool already.");
+            }
+            share.percent = share.percent.min(free);
+        }
+        // Only parts that end together become one, so adding a little for two hours never cuts
+        // short what was already there.
+        let together = |g: &Grant| match (g.policy.expires_at, policy.expires_at) {
+            (None, None) => true,
+            (Some(a), Some(b)) => (a - b).abs() < Duration::minutes(10),
+            _ => false,
+        };
+        if let Some(grant) = state.issued_grants.iter_mut().find(|g| same_kind(&&**g) && together(g)) {
             if let (Some(had), Some(more)) = (&mut grant.policy.plan_share, policy.plan_share) {
-                had.percent = (had.percent + more.percent).min(100.0);
+                had.percent += more.percent;
             }
             if let (Some(had), Some(more)) = (&mut grant.policy.max_cost_usd, policy.max_cost_usd) {
                 *had += more;
             }
-            grant.policy.window_secs = policy.window_secs;
-            grant.policy.expires_at = expires_at;
+            grant.policy.expires_at = policy.expires_at;
         } else {
             let mut grant = Grant::new(
                 state.display_name.clone(),
                 squad.name.clone(),
                 provider.display_name.clone(),
                 provider.id.clone(),
-                GrantPolicy { expires_at, ..policy },
+                policy,
             );
             grant.squad_id = Some(input.squad_id.clone());
             state.issued_grants.push(grant);
@@ -271,24 +302,49 @@ pub async fn contribute(node: &TokenShareNode, input: ContributeInput) -> Result
     publish(node, &input.squad_id).await
 }
 
-/// When a plan limit resets, or why a percentage of it can't be shared.
+/// Checks that a percentage of a plan limit can be shared.
 pub(crate) fn checked_window(
     store: &AppStore,
     provider_id: &str,
     tool: &str,
     share: PlanShare,
-) -> Result<Option<DateTime<Utc>>> {
+) -> Result<()> {
     if !(share.percent > 0.0 && share.percent <= 100.0) {
         bail!("Pick a percentage between 1 and 100.");
     }
-    let reading = store.quota_reading(provider_id);
-    match reading.as_ref().and_then(|r| r.window(share.window)) {
-        Some(window) => Ok(window.resets_at),
-        None => bail!(
-            "TokenShare can't read {tool}'s {} limit, so it can't share a percentage of it. Share dollars instead.",
-            share.window.name()
-        ),
+    if store.quota_reading(provider_id).is_some_and(|r| r.window(share.window).is_some()) {
+        return Ok(());
     }
+    bail!(
+        "TokenShare can't read {tool}'s {} limit, so it can't share a percentage of it. Share dollars instead.",
+        share.window.name()
+    )
+}
+
+/// Turns a choice of how long to share into a time. `None` is no end.
+pub(crate) fn ends_at(
+    store: &AppStore,
+    provider_id: &str,
+    tool: &str,
+    ends: Ends,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>> {
+    Ok(Some(match ends {
+        Ends::Never => return Ok(None),
+        Ends::After { secs: 0 } => bail!("Limits have to be above zero."),
+        Ends::After { secs } => now + Duration::seconds(secs.min(TEN_YEARS) as i64),
+        Ends::Reset { window } => {
+            let reading = store.quota_reading(provider_id);
+            let Some(limit) = reading.as_ref().and_then(|r| r.window(window)) else {
+                bail!(
+                    "TokenShare can't read when {tool}'s {} limit resets. Pick a length of time instead.",
+                    window.name()
+                );
+            };
+            // A limit that has just reset starts again with the next use, which is about now.
+            limit.resets_at.filter(|at| *at > now).unwrap_or(now + window.length())
+        }
+    }))
 }
 
 pub async fn take_back(node: &TokenShareNode, squad_id: &str, grant_id: Option<&str>) -> Result<()> {
@@ -309,13 +365,32 @@ async fn publish(node: &TokenShareNode, squad_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn own_shares(store: &AppStore, state: &PersistedState, squad_id: &str) -> Vec<SharedSlice> {
+fn own_shares(
+    store: &AppStore,
+    state: &PersistedState,
+    active: &[ActiveSessionInfo],
+    squad_id: &str,
+) -> Vec<SharedSlice> {
     let now = Utc::now();
     let mine = state.issued_grants.iter();
     mine.filter(|g| g.squad_id.as_deref() == Some(squad_id) && g.is_live(now))
         .filter_map(|g| {
             let provider = state.local_providers.iter().find(|p| p.id == g.local_provider_id && p.enabled)?;
-            let (_, quota) = judge_grant(store, state, g);
+            let (decision, quota) = judge_grant(store, state, g);
+            let stopped = match decision {
+                GrantDecision::Allowed { .. } => None,
+                GrantDecision::Denied { reason, .. } => Some(match reason {
+                    DenyReason::LendingPaused => ShareStop::Paused,
+                    DenyReason::PlanUsedUp { .. } | DenyReason::PlanEmpty => ShareStop::PlanEmpty,
+                    DenyReason::PlanUnreadable => ShareStop::Unreadable,
+                    _ => ShareStop::Used,
+                }),
+            };
+            let owner_used_percent = match stopped {
+                None | Some(ShareStop::PlanEmpty) => (quota.used_percent - g.borrowed_percent(now)).max(0.0),
+                _ => 0.0,
+            };
+            let running = active.iter().filter(|s| s.grant_id == g.id);
             Some(SharedSlice {
                 grant_id: g.id.clone(),
                 secret: g.secret.clone(),
@@ -324,6 +399,15 @@ fn own_shares(store: &AppStore, state: &PersistedState, squad_id: &str) -> Vec<S
                 max_cost_usd: g.policy.max_cost_usd,
                 expires_at: g.policy.expires_at,
                 used_percent: quota.used_percent,
+                owner_used_percent,
+                stopped,
+                users: running
+                    .map(|s| PoolUser {
+                        peer_id: s.borrower_peer_id.clone(),
+                        name: s.borrower_name.clone(),
+                        since: s.started_at,
+                    })
+                    .collect(),
                 resets_at: quota.resets_at,
             })
         })
@@ -339,6 +423,7 @@ async fn refresh_own(node: &TokenShareNode) {
     }
     let contact = tokio::time::timeout(PEER_TIMEOUT, node.contact()).await;
     let me = node.node_id_string();
+    let active = node.store.active_sessions.read().await.clone();
     let mut guard = node.store.inner.write().await;
     let state = &mut *guard;
     let mut fresh = Vec::new();
@@ -346,7 +431,7 @@ async fn refresh_own(node: &TokenShareNode) {
         let mut own = squad.members.get(&me).cloned().unwrap_or_default();
         own.name = state.display_name.clone();
         own.left = false;
-        own.shares = own_shares(&node.store, state, &squad.id);
+        own.shares = own_shares(&node.store, state, &active, &squad.id);
         if let Ok(Ok((relay_url, direct_addrs))) = &contact {
             own.relay_url.clone_from(relay_url);
             own.direct_addrs.clone_from(direct_addrs);
@@ -501,6 +586,24 @@ async fn connect_pools(node: &TokenShareNode) {
     }
 }
 
+/// What `pick_share` would most likely choose, without asking anyone.
+fn next_share<'a>(
+    node: &TokenShareNode,
+    squad: &'a Squad,
+    pool_id: &str,
+    now: DateTime<Utc>,
+) -> Option<(&'a MemberRecord, &'a SharedSlice)> {
+    let last = squad.last_used.get(pool_id);
+    let shares = squad.shares_for(&node.node_id_string(), pool_id, now).into_iter();
+    shares
+        .filter(|(peer, _, s)| node.store.is_reached(peer) && s.used_percent < 100.0)
+        .map(|(_, m, s)| (m, s))
+        .max_by(|(_, a), (_, b)| {
+            let rank = |s: &SharedSlice| (Some(&s.grant_id) == last, s.left());
+            rank(a).0.cmp(&rank(b).0).then(rank(a).1.total_cmp(&rank(b).1))
+        })
+}
+
 /// Picks whose share a new session runs on. The last one used comes first while it still works,
 /// because only that computer can open its threads again. `None` when there is no such pool.
 pub async fn pick_share(node: &TokenShareNode, pool_id: &str) -> Option<Result<GrantTicket, String>> {
@@ -590,7 +693,9 @@ pub(crate) fn pool_accounts(node: &TokenShareNode, state: &PersistedState) -> Ve
                 .filter(|(peer, _, _)| node.store.is_reached(peer))
                 .map(|(_, _, s)| s.used_percent)
                 .collect();
+            let next = next_share(node, squad, &id, now).map(|(m, _)| m.name.clone());
             accounts.push(PoolAccount {
+                next,
                 id,
                 label: format!("{tool} ({})", squad.name),
                 used_percent: if used.is_empty() { 100.0 } else { used.iter().sum::<f64>() / used.len() as f64 },

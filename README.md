@@ -52,7 +52,7 @@ Only tools that pass the test can be shared. You can rerun setup, or change the 
 ## How sharing works
 
 1. **Share.** Pick a friend's name, one or more tools, how much, and how long the code lasts: say 20% of every 5-hour limit for 7 days, 10% of your weekly limit for 2 hours, or $15. **Create code** gives you one `TS-...` code that covers every tool you picked.
-2. **Redeem.** They paste the code into **Redeem a code** (or press Ctrl+V anywhere on the board) and see what it is before adding it. TokenShare adds each tool to their T3 Code settings as a local provider (something like *"Sam's Claude Code"*) and adds TokenShare's quota feed to T3 Code's usage limits. T3 Code picks up the change without a restart.
+2. **Enter the code.** They paste the code into **Enter a code** (or press Ctrl+V anywhere on the board) and see what it is before adding it. TokenShare adds each tool to their T3 Code settings as a local provider (something like *"Sam's Claude Code"*) and adds TokenShare's quota feed to T3 Code's usage limits. T3 Code picks up the change without a restart.
 3. **Work.** They open a project in T3 Code and pick your provider. Each turn runs on your computer, in its own copy of their project under `~/.tokenshare/worktrees/`, with its own tool process, so several friends can use your quota at once.
 4. **Sync back.** Before and after each turn, changes travel through the project's git remote. Uncommitted edits are included. Nothing touches their current branch or staging area, and the temporary `refs/tokenshare/<session>` ref on the remote is removed when the session ends. If a returning edit conflicts with something they changed, the patch is kept in the project's `.git` folder.
 
@@ -60,11 +60,13 @@ Your T3 Code chats and history stay yours. A borrower can open only threads they
 
 ## Squads
 
-A squad is a shared pool. Start one, send its `SQ-...` invite, and everyone in it can add a slice of their own limit in one tap: **+2%**, **+5%**, **+40%** of the weekly or 5-hour limit, or some dollars.
+A squad is a shared pool. Start one, send its `SQ-...` invite, and everyone in it can add a slice of their own limit in one tap: **Add 2%**, **Add 5%**, up to **Add 40%** of the weekly or 5-hour limit, or some dollars.
 
 Each tool in the pool shows up in T3 Code as one provider, named like "Claude Code (Your squad)". A session runs on whichever online member has the most left, and moves to someone else once that share runs out. A thread stays on the computer it started on, so start a new one after a move.
 
-A one-tap share ends when that limit resets. Choose **Keep it going** in the squad's sheet to refill it every time, or **Take back** to pull it out. There is no owner and no server: members keep each other up to date directly. Anyone with the invite can join and use the pool, and nobody can be removed, so only send it to people you'd trust with your computer.
+The squad tile lists every plan in the pool: whose it is, who is running on it right now, which one your next thread will use, and what's left. If someone uses up their own plan, their line says so, so it doesn't look like the squad took it.
+
+A one-tap share ends when that limit resets, unless you pick something else beside it: a set time, or no end, which refills it at every reset. The squad's sheet also takes a custom length. Parts that end at different times are kept apart, so adding 5% for two hours doesn't cut short the 10% you left in. **Take back** pulls a part out early. There is no owner and no server: members keep each other up to date directly. Anyone with the invite can join and use the pool, and nobody can be removed, so only send it to people you'd trust with your computer.
 
 ## The board
 
@@ -74,20 +76,20 @@ A one-tap share ends when that limit resets. Choose **Keep it going** in the squ
 
 Everything about your quota in one place:
 
-- **Your own quota** shows your 5-hour session limit and your weekly limit as separate bars, and the floor where friends get stopped.
+- **Your plan** shows your 5-hour session limit and your weekly limit as separate bars, and the floor where friends get stopped. It warns you when your own use eats into what you promised.
 - **Friends using yours** shows what each friend has spent this window; whoever is running right now is highlighted, with turns, tokens and estimated spend.
-- **Lent this window** and **Next resets** show your total and when each friend's limit resets.
+- **Used by friends** and **Next resets** show your total and when each friend's limit resets.
 - **Squad ledger** ranks the group by what they lent and took. It is the one place the app lets its hair down.
-- **Yours from friends** shows each friend's tool you can use: their remaining quota, yours left, status, and when it resets.
+- **A tile for each friend's tool you can use** shows each friend's tool you can use: their remaining quota, yours left, status, and when it resets.
 
 Limits are set per code in the Share sheet:
 
 - **5-hour limit** or **Weekly limit:** a percentage of your plan's own limit. It refills when that limit resets, and is counted separately for each tool.
 - **Dollars:** estimated at API prices, not what your plan actually costs. Shared by every tool the code covers.
-- **How long the code works:** 2 hours to 20 days, a length you type, or no end.
+- **How long the code works:** until your next reset, 2 hours to 20 days, a length you type, or no end. With several tools on one code, each stops at its own reset.
 - **More limits:** a safety floor that stops lending when your own remaining quota drops too low, how often a dollar amount refills, and a token cap.
 
-**Pause all lending** stops every friend at once without revoking anyone. **Revoke** cuts one friend off for good; TokenShare asks first.
+**Pause sharing with everyone** stops every friend at once without revoking anyone. **Revoke** cuts one friend off for good; TokenShare asks first.
 
 ## Where the quota numbers come from
 
@@ -99,6 +101,8 @@ Your quota is measured, not typed in.
 
 Remaining quota is 100 minus the most-used whole-plan window. Limits for a single model are ignored, a window past its reset counts as unused, and a failed check keeps the last known reading.
 
+A plan with nothing left on either limit stops every share of it until that limit resets, so a weekly share also waits while your 5-hour limit is used up.
+
 The safety floor for a friend is checked against this number for the tool you are sharing with them.
 
 **How percent shares are counted.** Tools don't report what one turn costs as a percentage of your plan, so TokenShare watches your limit move. Whatever it rises by while a friend is running counts as theirs. If you use the same tool at the same moment, some of your use is counted as theirs, so a friend can get a little less than you offered. A turn already running is allowed to finish, so the last one can go over.
@@ -108,7 +112,7 @@ The safety floor for a friend is checked against this number for the tool you ar
 Sharing here is generous, and it trusts people. Read this before you send a code.
 
 - **Their prompts run on your computer, signed in as you.** The tool can read and change any file your account can, not just the project copy. There is no sandbox. The borrower answers the tool's permission prompts. Only share with people you trust.
-- **Your accepted codes stay valid across restarts.** TokenShare saves a network identity in `~/.tokenshare/identity.key`, so codes you already sent keep working after you restart the app. Revoking a friend, or the **Lending on** switch, ends access.
+- **Your accepted codes stay valid across restarts.** TokenShare saves a network identity in `~/.tokenshare/identity.key`, so codes you already sent keep working after you restart the app. Revoking a friend, or the **Sharing on** switch, ends access.
 - **Borrowing sends your project through your git remote.** That includes uncommitted changes, to whoever controls that remote (in practice, your friend). Don't borrow on a project with secrets you don't want on that remote.
 - **Connections are peer-to-peer and encrypted.** TokenShare uses [Iroh](https://www.iroh.computer) (QUIC with hole punching and relay fallback). Iroh's public relay servers only help two machines find each other and forward encrypted packets when a direct connection isn't possible.
 

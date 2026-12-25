@@ -93,7 +93,7 @@ export function BorrowedTiles({
           </div>
           <p className="muted mt-px text-center">{b.caption}</p>
           <div className="facts">
-            <Line label="Status">{b.status}</Line>
+            {b.status === "Ready to use" && b.source.t3Configured ? <Line label="To use it">Pick it in T3 Code</Line> : <Line label="Status">{b.status}</Line>}
             <Line label="Resets in">{borrowedReset(b, now)}</Line>
             <Line label="Code ends">{expiryText(b.expiresAt, now)}</Line>
           </div>
@@ -113,7 +113,7 @@ export function BorrowedTiles({
             <Gauge left={null} faded />
           </div>
           <button type="button" className="btn mt-auto" onClick={onRedeem}>
-            Redeem a code
+            Enter a code
           </button>
         </section>
       )}
@@ -157,11 +157,11 @@ export function BorrowedSheet({
         </div>
         <div className="grid gap-1">
           <Line label="Status">{b.status}</Line>
-          <Line label="Your share">{b.share}</Line>
-          <Line label="Left of your share">{b.left === null ? "Unknown" : `${b.left}%`}</Line>
+          <Line label="You get">{b.share}</Line>
+          <Line label="Left for you">{b.left === null ? "Unknown" : `${b.left}%`}</Line>
           <Line label="Resets in">{borrowedReset(b, now)}</Line>
           <Line label="Code ends">{expiryText(b.expiresAt, now)}</Line>
-          <Line label="Their quota">{b.theirQuota}</Line>
+          <Line label="Left on their plan">{b.theirQuota}</Line>
           <Line label="In T3 Code">{t3Configured ? "Added" : "Not added"}</Line>
         </div>
 
