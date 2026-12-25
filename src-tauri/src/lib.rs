@@ -506,6 +506,9 @@ async fn sync_all_peers(rt: State<'_, SharedRuntime>) -> Result<(), String> {
 }
 
 pub fn run() {
+    // First, because it changes the environment that every later thread reads.
+    tools::adopt_shell_path();
+
     let _ = tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env().add_directive("info".parse().unwrap()))
         .try_init();
@@ -562,9 +565,13 @@ pub fn run() {
             let _tray = TrayIconBuilder::new()
                 .icon(icon)
                 .menu(&menu)
-                .show_menu_on_left_click(false)
+                // Mac menu bar icons open their menu on a left click.
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
                 .tooltip("TokenShare")
                 .on_tray_icon_event(|tray, event| {
+                    if cfg!(target_os = "macos") {
+                        return;
+                    }
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
@@ -602,6 +609,13 @@ pub fn run() {
             test_tool,
             set_background,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running TokenShare");
+        .build(tauri::generate_context!())
+        .expect("error while running TokenShare")
+        .run(|_app, _event| {
+            // Clicking the Dock icon after the window was closed to the menu bar.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_window(_app);
+            }
+        });
 }

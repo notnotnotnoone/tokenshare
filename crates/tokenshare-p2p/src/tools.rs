@@ -136,11 +136,55 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
         .find_map(|dir| with_extension(&dir.join(name)))
 }
 
-/// Apps started from a desktop launcher often don't get the shell's PATH.
+/// Apps opened from Finder or at login get a bare PATH, so tools installed through Homebrew or nvm,
+/// and the `node` their scripts ask for, would not be found. Call before starting any threads.
+pub fn adopt_shell_path() {
+    if cfg!(windows) {
+        return;
+    }
+    let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
+    let (send, receive) = std::sync::mpsc::channel();
+    // A shell profile can hang, and the app has to open regardless.
+    std::thread::spawn(move || {
+        let out = std::process::Command::new(shell)
+            .args(["-ilc", "/usr/bin/env"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+        let _ = send.send(out);
+    });
+    let from_shell = match receive.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(out)) => path_line(&String::from_utf8_lossy(&out.stdout)),
+        _ => None,
+    };
+
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for folder in std::env::split_paths(&from_shell.unwrap_or_default())
+        .chain(std::env::split_paths(&current))
+        .chain(usual_folders())
+    {
+        if !folder.as_os_str().is_empty() && !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    if let Ok(path) = std::env::join_paths(folders) {
+        std::env::set_var("PATH", path);
+    }
+}
+
+/// The PATH in the output of `env`, after anything the shell's profile printed.
+fn path_line(env_output: &str) -> Option<OsString> {
+    let line = env_output.lines().rev().find_map(|l| l.strip_prefix("PATH="));
+    line.map(OsString::from)
+}
+
+/// Where tools are usually installed, for when PATH doesn't say.
 fn usual_folders() -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Some(home) = dirs::home_dir() {
         folders.push(home.join(".local").join("bin"));
+        folders.push(home.join(".claude").join("local"));
         folders.push(home.join(".opencode").join("bin"));
         folders.push(home.join(".bun").join("bin"));
     }
@@ -374,6 +418,13 @@ mod tests {
             find_program(bare.to_str().unwrap()),
             Some(dir.path().join("agent.cmd"))
         );
+    }
+
+    #[test]
+    fn reads_the_path_past_whatever_the_shell_prints() {
+        let output = "Welcome back!\nHOME=/Users/sam\nPATH=/opt/homebrew/bin:/usr/bin\nTERM=dumb\n";
+        assert_eq!(path_line(output), Some("/opt/homebrew/bin:/usr/bin".into()));
+        assert_eq!(path_line("zsh: command not found"), None);
     }
 
     #[tokio::test]

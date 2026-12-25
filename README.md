@@ -4,7 +4,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/notnotnotnoone/tokenshare?style=flat-square&label=release)](https://github.com/notnotnotnoone/tokenshare/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/notnotnotnoone/tokenshare?style=flat-square&color=blue)](LICENSE)
-[![Platform: Windows x64](https://img.shields.io/badge/installer-Windows%20x64-4a4a4a?style=flat-square)](#download)
+[![Platform: Windows and macOS](https://img.shields.io/badge/installer-Windows%20%7C%20macOS-4a4a4a?style=flat-square)](#download)
 
 ![The TokenShare board in dark theme, showing sample data](docs/screenshots/board-dark.png)
 
@@ -17,6 +17,18 @@ Turns run on your computer, through the official CLI you are already signed in t
 **[Download the latest Windows installer](https://github.com/notnotnotnoone/tokenshare/releases/latest)** (Windows 10/11, x64, about 8 MB)
 
 The installer isn't code-signed yet. Windows SmartScreen will ask you to confirm: click **More info**, then **Run anyway**.
+
+### macOS
+
+For macOS 13.3 or newer, download the `.dmg` for your Mac from the [latest release](https://github.com/notnotnotnoone/tokenshare/releases/latest): `aarch64` for Apple Silicon (M1 and later), `x64` for Intel.
+
+1. Open the `.dmg` and drag TokenShare into **Applications**. Run it from there, because T3 Code is told where the app is.
+2. Open it once. macOS will refuse, since the app isn't signed with an Apple developer account.
+3. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+
+Git comes with Apple's command line tools. If you don't have it, run `xcode-select --install`.
+
+Closing the window can leave TokenShare in the menu bar. Click its Dock icon to bring the window back.
 
 Each person needs:
 
@@ -109,10 +121,10 @@ npm run quickstart          # picks quickstart.ps1 on Windows, quickstart.sh els
 | Run all Rust tests | `cargo test --workspace` |
 | Run the three opt-in live checks (real `claude` CLI, real tools, two nodes over the public relay; needs accounts and network) | `cargo test --workspace -- --ignored` |
 | Type-check and build the UI | `npm run build` |
-| Build a Windows installer into `target/release/bundle/nsis/` | `npm run installer` |
+| Build an installer for this computer into `target/release/bundle/` (`nsis/` on Windows, `dmg/` on macOS) | `npm run installer` |
 | Run the desktop app in dev mode | `npm run tauri dev` |
 
-`cargo test --workspace` runs 32 automated tests, including a full lender-and-borrower session over two local TokenShare nodes (needs Node.js and git).
+`cargo test --workspace` runs over 30 automated tests, including a full lender-and-borrower session over two local TokenShare nodes (needs Node.js and git).
 
 ### Project layout
 
@@ -128,12 +140,13 @@ npm run quickstart          # picks quickstart.ps1 on Windows, quickstart.sh els
 
 ## Status
 
-TokenShare is **0.1.0** and early. What has been checked and what hasn't:
+TokenShare is **0.1.1** and early. What has been checked and what hasn't:
 
 - **Tested on Windows 11, x64.** The installer is built and tested there, including setup, tray and startup, creating and revoking a code, and reading live quota from T3 Code.
-- **macOS and Linux build from source but are untested by us.** Tiles should bend light there too; the rest of the glass falls back to frosted blur.
+- **macOS has not been tried by hand on a Mac.** A GitHub Actions job runs the tests and builds the `.dmg` for Apple Silicon and Intel.
+- **Linux builds from source but is untested by us.** On macOS and Linux, tiles should bend light; the rest of the glass falls back to frosted blur.
 - **Sharing is covered by automated two-computer tests**, including a lender restart while a code is already in use. It has not yet been tried by hand between two separate computers, and redeeming a code into T3 Code on another person's machine has not been tested end to end.
-- **No sandbox**, no code signing, and no installer for platforms other than Windows x64 yet.
+- **No sandbox**, no code signing, and no installer for Linux.
 
 ## License
 

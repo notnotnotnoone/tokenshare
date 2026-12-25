@@ -1,0 +1,48 @@
+name: macOS
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            name: apple-silicon
+          - runner: macos-15-intel
+            name: intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # The desktop app embeds the built UI, so it has to exist before the Rust tests compile.
+      - run: npm run build
+      - run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+      - run: cargo test --workspace
+      - run: npm run installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TokenShare-macos-${{ matrix.name }}
+          path: target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+      - if: github.event_name == 'release'
+        run: gh release upload "$TAG" target/release/bundle/dmg/*.dmg --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
