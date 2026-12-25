@@ -1,8 +1,8 @@
 /**
  * Stand-in backend for `npm run dev` in a normal browser tab. Never loaded by the desktop app or a production build.
- * Pick a situation with ?sample=empty, manual, one, many, paused, drained, spent, onmaya, signedout, bare, nosquad or offline.
+ * Pick a situation with ?sample=empty, manual, one, many, paused, drained, spent, onmaya, signedout, bare, nosquad, port or offline.
  */
-import type { BorrowedGrant, CodePreview, DashboardSnapshot, Ends, Grant, GrantPolicy, MemberScore, PlanWindow, PoolShare, Redeemed, Setup, Squad, SquadMember, ToolCheck } from "../types";
+import type { BorrowedGrant, Check, CodePreview, DashboardSnapshot, Ends, Goal, Grant, GrantPolicy, MemberScore, PlanWindow, PoolShare, Redeemed, Report, Setup, Squad, SquadMember, ToolCheck } from "../types";
 import type { ContributeInput, CreateGrantInput } from "./api";
 import { planWindow } from "./model";
 
@@ -138,6 +138,7 @@ const state: DashboardSnapshot = {
   displayName: "Robin",
   lendingEnabled: scenario !== "paused",
   daemonPort: 4242,
+  portProblem: scenario === "port" ? "TokenShare can't use port 4242 on this computer (it is already in use)." : null,
   lenderRemainingPct: 62,
   providerQuotas: {
     "claude-code": {
@@ -272,6 +273,57 @@ function advance() {
       if (share) g.usage.planUsedPct = Math.min(share.percent, (g.usage.planUsedPct ?? 0) + cost);
     }
   }
+}
+
+function checks(goal: Goal, grantId: string | null): Report {
+  const row = (id: string, title: string, neededTo: Goal, status: Check["status"], detail: string, fix: Check["fix"] = null): Check => ({ id, title, neededTo, status, detail, fix });
+  const rows = [row("app", "TokenShare", "both", "ok", "Open and answering"), row("git", "Git", "both", "ok", "Ready")];
+  if (goal !== "share") {
+    rows.push(
+      setup.t3Installed
+        ? row("t3-code", "T3 Code", "borrow", "ok", "Ready")
+        : row("t3-code", "T3 Code", "borrow", "fail", "Not set up here. It's where you use a friend's plan.", {
+            what: "Install T3 Code from t3.codes/download, then open it once.",
+            command: "winget install --id T3Tools.T3Code -e",
+            askFirst: true,
+          }),
+    );
+  }
+  const from = state.borrowedGrants.find((b) => b.ticket.grantId === grantId);
+  if (from) {
+    const { displayName, lenderName } = from.ticket;
+    rows.push({
+      ...row(`friend:${grantId}`, displayName, "borrow", "friend", `${lenderName} can't be reached right now.`),
+      messageForFriend: `I can't reach your TokenShare, so "${displayName}" isn't working for me. Can you check that your computer is on and awake, TokenShare is open and sharing is switched on?`,
+    });
+  }
+  if (goal !== "borrow") {
+    const here = setup.tools.filter((t) => t.found);
+    const bad = here.some((t) => t.check?.status === "ready") ? "warn" : "fail";
+    if (!here.length) {
+      rows.push(
+        row("tools", "A tool to share", "share", "fail", "Claude Code and OpenCode aren't on this computer. You need one of them to share.", {
+          what: "Install the one you have a plan for, then sign in. This command is for Claude Code; OpenCode is at opencode.ai.",
+          command: "irm https://claude.ai/install.ps1 | iex",
+          askFirst: true,
+        }),
+      );
+    }
+    for (const tool of here) {
+      const title = state.localProviders.find((p) => p.id === tool.id)?.displayName ?? tool.id;
+      if (tool.check?.status === "ready") rows.push(row(`tool:${tool.id}`, title, "share", "ok", "Ready"));
+      else if (tool.check?.status === "signedOut") {
+        rows.push(row(`tool:${tool.id}`, title, "share", bad, "Signed out", { what: "Sign in yourself in a terminal, then test it again.", command: "claude auth login", askFirst: false }));
+      } else rows.push(row(`tool:${tool.id}`, title, "share", bad, tool.needsDownload ? "Needs a 380 MB add-on" : "Not tested yet"));
+    }
+    rows.push(
+      setup.keepRunning
+        ? row("background", "Running in the background", "share", "ok", "Stays on when you close the window")
+        : row("background", "Running in the background", "share", "warn", "Friends are cut off when you close the window."),
+    );
+  }
+  const ok = !rows.some((r) => r.status === "fail");
+  return { ok, goal, ready: { borrow: ok, share: ok }, paths: { cli: "tokenshare.exe" }, checks: rows };
 }
 
 const CODE = "x7Kq2mXr91Tb".repeat(24);
@@ -411,6 +463,11 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
       return;
     case "get_setup":
       return structuredClone(setup);
+    case "get_checks":
+      if (args.grantId) await wait(900);
+      return checks(args.goal as Goal, args.grantId as string | null);
+    case "get_agent_prompt":
+      return `Sample prompt. Goal: ${String(args.goal)}. Problem: ${String(args.problem)}`;
     case "install_claude_helper":
       await wait(2500);
       setup.tools.forEach((t) => (t.needsDownload = false));

@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type FormEvent } from "react";
 import { Check, ChevronRight } from "lucide-react";
-import { explain, type CreateGrantInput } from "../lib/api";
+import { explain, type CreateGrantInput, FRIEND_SETUP_PROMPT } from "../lib/api";
 import {
   compactTokens,
   DEFAULT_FLOOR,
@@ -179,6 +179,12 @@ export function ShareSheet({
             </CopyButton>
             <CopyButton text={made.code} className="btn solid" onError={(text) => setProblem({ field: "all", text })}>
               Copy code
+            </CopyButton>
+          </div>
+          <div className="help">
+            <p className="muted">New to TokenShare? Their own agent can set it up from this. Then they enter the code themselves.</p>
+            <CopyButton text={FRIEND_SETUP_PROMPT} onError={(text) => setProblem({ field: "all", text })}>
+              Copy setup instructions
             </CopyButton>
           </div>
           <Problem>{problem?.text}</Problem>

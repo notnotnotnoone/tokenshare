@@ -1590,16 +1590,18 @@
   .welcome {
     display: grid;
     gap: 10px;
-    height: 100%;
-    min-height: 476px;
-    max-height: 760px;
+    max-width: 1080px;
+    margin: 0 auto;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: minmax(0, 1.12fr) minmax(0, 1fr);
   }
 
-  .welcome .wide {
+  .welcome .intro {
+    display: flex;
     grid-column: 1 / -1;
-    padding: 24px 26px;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 4px 6px;
   }
 
   .welcome h2 {
@@ -1609,37 +1611,71 @@
     line-height: 1.15;
   }
 
-  .welcome .setup {
-    display: grid;
-    flex: 1;
-    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr);
-    gap: 34px;
-    margin-top: 18px;
+  .welcome .goal {
+    height: 158px;
+    /* Keeps the words clear of the drawing. */
+    padding: 18px 160px 18px 20px;
+    font-size: 14px;
+    text-align: left;
+    transition:
+      background-color 0.15s,
+      transform 0.15s var(--ease);
   }
 
-  .welcome .setup > div {
-    display: flex;
-    flex-direction: column;
+  .welcome .goal:hover {
+    background: var(--up);
   }
 
-  .welcome .label {
-    margin-top: 0;
+  .welcome .goal:active {
+    transform: scale(0.99);
   }
 
-  .welcome .flood {
-    padding: 22px 26px;
+  .welcome .goal[aria-pressed="true"] {
     background:
       linear-gradient(180deg, #ffffff40, #fff0 26%),
       linear-gradient(165deg, var(--a) 45%, var(--b));
     color: var(--ink);
   }
 
+  .welcome .goal strong {
+    margin-top: auto;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+
+  .welcome .goal strong + span {
+    max-width: 32ch;
+    margin-top: 2px;
+  }
+
+  .welcome .picked {
+    display: grid;
+    width: 22px;
+    height: 22px;
+    place-items: center;
+    border: 2px solid color-mix(in srgb, currentColor 45%, transparent);
+    border-radius: 7px;
+  }
+
+  .welcome .goal[aria-pressed="true"] .picked {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--a);
+  }
+
   .welcome .art {
     position: absolute;
-    right: 26px;
-    bottom: -30px;
-    width: 176px;
+    right: 20px;
+    bottom: -66px;
+    width: 130px;
     height: 176px;
+    opacity: 0.35;
+    transition: opacity 0.2s;
+  }
+
+  .welcome .goal[aria-pressed="true"] .art {
+    opacity: 1;
   }
 
   .welcome .art .card {
@@ -1647,30 +1683,96 @@
   }
 
   .welcome .art.dial {
-    right: 24px;
-    bottom: 24px;
+    bottom: 20px;
     height: auto;
   }
 
-  .welcome .flood p {
-    max-width: 34ch;
-    margin-top: 6px;
-    font-size: 14px;
-    font-weight: 500;
+  .welcome .wide {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) 268px;
+    gap: 34px;
+    min-height: 270px;
+    padding: 20px;
   }
 
-  .welcome .flood .btn {
-    align-self: flex-start;
+  .welcome .wide h3 {
+    margin-bottom: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .welcome .label {
+    margin-top: 0;
+  }
+
+  .welcome .ghost-rows {
+    margin-top: 18px;
+    gap: 18px;
+  }
+
+  .checks > * {
+    align-items: flex-start;
+    min-height: 0;
+    padding: 9px 0;
+  }
+
+  .checks .grow > * {
+    white-space: normal;
+  }
+
+  .command {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 7px;
+    padding: 5px 5px 5px 11px;
+    border-radius: 10px;
+    background: var(--up);
+  }
+
+  .command code {
+    flex: 1;
+    min-width: 0;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .command .btn {
+    background: var(--card);
+  }
+
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .next {
+    display: grid;
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .next .btn {
     height: 40px;
-    margin-top: auto;
-    padding: 0 18px;
     border-radius: 12px;
-    background: var(--ink);
-    color: var(--a);
   }
 
-  .welcome .flood :focus-visible {
-    outline-color: var(--ink);
+  /* A way out, under whatever went wrong */
+
+  .help {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .help p {
+    flex: 1 1 200px;
   }
 
   /* Messages */

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { explain } from "../lib/api";
 import type { SetupTools } from "../lib/useSetup";
 import type { LocalProvider } from "../types";
-import { Problem, Sheet } from "./ui";
+import { AgentPrompt, Problem, Sheet } from "./ui";
 
 /** Finds, installs and tests everything sharing needs, in one go. */
 export function SetupSheet({
@@ -44,6 +44,7 @@ export function SetupSheet({
     setWorking(false);
   }
 
+  const stuck = finished && !working ? waiting.filter((t) => s.state(t).fix) : [];
   const done = finished && !working && waiting.length === 0;
   const heading = !done ? "Set up TokenShare" : ready.length ? "You're ready to share" : "Setup is done";
 
@@ -111,6 +112,12 @@ export function SetupSheet({
       )}
 
       <Problem>{problem}</Problem>
+      {(stuck.length > 0 || problem) && (
+        <div className="help">
+          <p className="muted">Your own agent can look into it.</p>
+          <AgentPrompt goal="share" problem={problem || stuck.map((t) => `${t.displayName}: ${s.state(t).text}. ${s.state(t).fix}`).join("\n")} onError={setProblem} />
+        </div>
+      )}
       <div className="actions">
         <button type="button" className="btn" onClick={onClose}>
           {working ? "Hide" : done ? "Done" : "Not now"}

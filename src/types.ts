@@ -136,6 +136,28 @@ export interface Setup {
   startWithComputer?: boolean | null;
 }
 
+export type Goal = "borrow" | "share" | "both";
+
+/** One thing sharing or borrowing needs, as the `tokenshare doctor` command reports it. */
+export interface Check {
+  id: string;
+  title: string;
+  /** "friend" means nothing on this computer can fix it. */
+  status: "ok" | "warn" | "fail" | "friend" | "unknown";
+  neededTo: Goal;
+  detail: string;
+  fix?: { what: string; command?: string | null; askFirst: boolean } | null;
+  messageForFriend?: string | null;
+}
+
+export interface Report {
+  ok: boolean;
+  goal: Goal;
+  ready: { borrow: boolean; share: boolean };
+  paths: { cli: string };
+  checks: Check[];
+}
+
 /** What redeeming a code did. A friend's code adds one grant per tool; a squad's code joins the squad. */
 export type Redeemed =
   | { kind: "friend"; grants: BorrowedGrant[]; /** Whether T3 Code will show how much is left. */ usageConnected: boolean }
@@ -216,6 +238,8 @@ export interface DashboardSnapshot {
   displayName: string;
   lendingEnabled: boolean;
   daemonPort: number;
+  /** Why T3 Code can't reach TokenShare on this computer, while it can't. */
+  portProblem?: string | null;
   /** Typed in by the lender. Used only for tools missing from `providerQuotas`. */
   lenderRemainingPct?: number | null;
   providerQuotas: Record<string, ProviderQuota>;

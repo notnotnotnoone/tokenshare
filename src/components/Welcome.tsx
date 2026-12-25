@@ -1,117 +1,230 @@
-import { useState, type CSSProperties } from "react";
-import { explain } from "../lib/api";
-import { DEFAULT_FLOOR, quotaTools } from "../lib/model";
-import type { DashboardSnapshot } from "../types";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { Check as Tick } from "lucide-react";
+import { api, explain } from "../lib/api";
+import type { SetupTools } from "../lib/useSetup";
+import type { Check, DashboardSnapshot, Goal, Report } from "../types";
 import { Gauge } from "./BorrowedTiles";
-import { QuotaStrip } from "./QuotaTile";
-import { Problem } from "./ui";
+import { AgentPrompt, CopyButton, Problem } from "./ui";
 
 export type WelcomeNext = "setup" | "share" | "redeem" | "home";
 
+/** Often enough to follow an agent at work in another window. */
+const POLL_MS = 2500;
+
 const tint = (name: string) => ({ "--a": `var(--${name})`, "--b": `var(--${name}-2)` }) as CSSProperties;
+
+/** What this goal needs, kept up to date while someone or their agent fixes it. */
+function useChecks(goal: Goal | null) {
+  const [report, setReport] = useState<Report | null>(null);
+  const [problem, setProblem] = useState("");
+
+  useEffect(() => {
+    if (!goal) return setReport(null);
+    let stopped = false;
+    let timer: number;
+    const look = async () => {
+      try {
+        const next = await api.checks(goal);
+        if (stopped) return;
+        setReport(next);
+        setProblem("");
+      } catch (error) {
+        if (!stopped) setProblem(explain(error));
+      }
+      if (!stopped) timer = window.setTimeout(look, POLL_MS);
+    };
+    void look();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [goal]);
+
+  // Rows for the last goal would be wrong for this one.
+  return { report: report?.goal === goal ? report : null, problem };
+}
 
 export function Welcome({
   data,
-  onDone,
+  setup,
+  onNext,
 }: {
   data: DashboardSnapshot;
-  onDone: (name: string, remaining: number | null, next: WelcomeNext) => Promise<void>;
+  setup: SetupTools;
+  /** Saves the name first. "setup" opens over this screen; the rest leave it. */
+  onNext: (name: string, next: WelcomeNext) => Promise<void>;
 }) {
+  const [borrow, setBorrow] = useState(false);
+  const [share, setShare] = useState(false);
+  const goal: Goal | null = borrow && share ? "both" : borrow ? "borrow" : share ? "share" : null;
+  const { report, problem: checkProblem } = useChecks(goal);
   const [name, setName] = useState(data.displayName);
-  const [typed, setTyped] = useState(Math.round(data.lenderRemainingPct ?? 100));
-  const measured = quotaTools(data).find((t) => data.providerQuotas[t.id]);
-  const remaining = measured ? Math.round(data.providerQuotas[measured.id].remainingPct) : typed;
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function done(next: WelcomeNext) {
-    if (!name.trim()) return setProblem("Add your name first. Friends see it on your codes.");
-    setBusy(true);
-    try {
-      await onDone(name.trim(), measured ? (data.lenderRemainingPct ?? null) : typed, next);
-    } catch (error) {
-      setProblem(explain(error));
+  const go = useCallback(
+    async (next: WelcomeNext) => {
+      if (!name.trim()) return setProblem("Add your name first. Friends see it on your codes.");
+      setBusy(true);
+      setProblem("");
+      try {
+        await onNext(name.trim(), next);
+      } catch (error) {
+        setProblem(explain(error));
+      }
       setBusy(false);
-    }
-  }
+    },
+    [name, onNext],
+  );
+
+  const ready = !!report?.ok;
+  // The app can download and test tools itself. Installing programs is for the user or their agent.
+  const canSetUp = share && data.localProviders.some((p) => setup.found(p.id) && !setup.state(p).ready);
 
   return (
     <main className="scroll">
       <div className="welcome">
-        <section className="tile wide">
-          <div className="flex items-start justify-between gap-4">
-            <h2>Before you start</h2>
-            <div className="flex gap-2">
-              <button type="button" className="btn" disabled={busy} onClick={() => void done("home")}>
-                Look around first
-              </button>
-              <button type="button" className="btn solid" disabled={busy} onClick={() => void done("setup")}>
-                Set up for me
-              </button>
-            </div>
+        <div className="intro">
+          <div>
+            <h2>What do you want to do?</h2>
+            <p className="muted">Pick one or both.</p>
           </div>
-          <div className="setup">
-            <div>
-              <label className="label" htmlFor="welcome-name">
-                What friends call you
-              </label>
-              <input
-                id="welcome-name"
-                className="field"
-                maxLength={40}
-                autoComplete="off"
-                spellCheck={false}
-                value={name}
-                onChange={(event) => {
-                  setName(event.target.value);
-                  setProblem("");
-                }}
-              />
-              <Problem>{problem}</Problem>
-            </div>
-            <div className="quota">
-              <div className="flex items-end justify-between gap-4">
-                <div>
-                  <p className="label">Left on your own {measured ? `${measured.displayName} ` : ""}plan</p>
-                  <p className="muted max-w-[34ch]">
-                    {measured
-                      ? "TokenShare keeps this up to date for you."
-                      : "TokenShare can't read this yet, so check your plan's usage page."}{" "}
-                    Friends stop at {DEFAULT_FLOOR}% unless you change it.
-                  </p>
-                </div>
-                <div className="num">
-                  {remaining}
-                  <small>%</small>
-                </div>
-              </div>
-              <QuotaStrip value={remaining} low={DEFAULT_FLOOR} high={DEFAULT_FLOOR} onChange={measured ? undefined : setTyped} />
-            </div>
-          </div>
-        </section>
-        <section className="tile flood" style={tint("lime")}>
-          <div className="art" aria-hidden="true">
-            {["coral", "lilac", "yellow"].map((name, i) => (
-              <span key={name} className="card" style={{ ...tint(name), inset: `${i * 34}px ${(2 - i) * 7}px 0` }} />
+          <button type="button" className="btn" disabled={busy} onClick={() => void go("home")}>
+            Look around first
+          </button>
+        </div>
+
+        <button type="button" className="tile goal" style={tint("sky")} aria-pressed={borrow} onClick={() => setBorrow(!borrow)}>
+          <span className="art dial" style={{ "--a": "currentColor" } as CSSProperties} aria-hidden="true">
+            <Gauge left={70} faded={false} off="color-mix(in oklch, currentColor 22%, transparent)" />
+          </span>
+          <Picked on={borrow} />
+          <strong>Use a friend's plan</strong>
+          <span>Their Claude Code or OpenCode shows up in your T3 Code.</span>
+        </button>
+        <button type="button" className="tile goal" style={tint("lime")} aria-pressed={share} onClick={() => setShare(!share)}>
+          <span className="art" aria-hidden="true">
+            {["coral", "lilac", "yellow"].map((color, i) => (
+              <span key={color} className="card" style={{ ...tint(color), inset: `${i * 34}px ${(2 - i) * 7}px 0` }} />
             ))}
+          </span>
+          <Picked on={share} />
+          <strong>Share mine</strong>
+          <span>Send a friend a code for a slice of your plan, with a limit you set.</span>
+        </button>
+
+        <section className="tile wide" aria-label="Setup">
+          <div className="grow">
+            <h3 aria-live="polite">{!goal ? "What it needs shows up here" : !report ? "Checking this computer" : ready ? "This computer is ready" : "What's left to do"}</h3>
+            {report ? (
+              <div className="rows checks">
+                {report.checks.map((check) => (
+                  <CheckRow key={check.id} check={check} cli={report.paths.cli} onError={setProblem} />
+                ))}
+              </div>
+            ) : (
+              <div className="ghost-rows" aria-hidden="true">
+                {["34%", "22%", "46%"].map((width) => (
+                  <div key={width} style={{ "--w": width } as CSSProperties}>
+                    <i />
+                    <i />
+                  </div>
+                ))}
+              </div>
+            )}
+            <Problem>{checkProblem}</Problem>
           </div>
-          <h2>Share yours</h2>
-          <p>Pick a slice of your plan, like 20% of your 5-hour limit, and send a friend the code.</p>
-          <button type="button" className="btn" disabled={busy} onClick={() => void done("share")}>
-            Share with a friend
-          </button>
-        </section>
-        <section className="tile flood" style={tint("sky")}>
-          <div className="art dial" style={{ "--a": "var(--ink)" } as CSSProperties} aria-hidden="true">
-            <Gauge left={70} faded={false} off="color-mix(in oklch, var(--ink) 22%, transparent)" />
+
+          <div className="side">
+            <label className="label" htmlFor="welcome-name">
+              What friends call you
+            </label>
+            <input
+              id="welcome-name"
+              className="field"
+              maxLength={40}
+              autoComplete="off"
+              spellCheck={false}
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                setProblem("");
+              }}
+            />
+            <Problem>{problem}</Problem>
+            {share && <p className="muted">Friends' prompts run on this computer, signed in as you. Only share with people you trust.</p>}
+            {goal && report && (
+              <div className="next">
+                {ready ? (
+                  <>
+                    {borrow && (
+                      <button type="button" className="btn solid" disabled={busy} onClick={() => void go("redeem")}>
+                        Enter a friend's code
+                      </button>
+                    )}
+                    {share && (
+                      <button type="button" className={borrow ? "btn" : "btn solid"} disabled={busy} onClick={() => void go("share")}>
+                        Share with a friend
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {canSetUp && (
+                      <button type="button" className="btn solid" disabled={busy} onClick={() => void go("setup")}>
+                        Set up for me
+                      </button>
+                    )}
+                    <AgentPrompt goal={goal} className="btn solid" onError={setProblem} />
+                    <p className="muted">
+                      Paste the prompt into Claude Code, Codex or any agent that can use a terminal. This list updates as it works.
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
           </div>
-          <h2>Use a friend's</h2>
-          <p>Paste the code a friend or squad sent you. Their tools show up in your T3 Code.</p>
-          <button type="button" className="btn" disabled={busy} onClick={() => void done("redeem")}>
-            Enter a code
-          </button>
         </section>
       </div>
     </main>
+  );
+}
+
+function Picked({ on }: { on: boolean }) {
+  return (
+    <span className="picked" aria-hidden="true">
+      {on && <Tick size={14} strokeWidth={3} />}
+    </span>
+  );
+}
+
+const WORDS = { ok: "Ready", warn: "Could be better", fail: "To do", friend: "On their side", unknown: "Not checked" } as const;
+
+function CheckRow({ check, cli, onError }: { check: Check; cli: string; onError: (message: string) => void }) {
+  const { fix } = check;
+  // TokenShare's own commands are for agents. Here, a button does the same.
+  const command = fix?.command && !fix.command.includes(cli) ? fix.command : null;
+  const fine = check.status === "ok";
+  return (
+    <div>
+      <div className="grow">
+        <p style={{ fontWeight: 550 }}>{check.title}</p>
+        {!fine && <p className="muted">{check.detail}</p>}
+        {!fine && fix && command && (
+          <>
+            <p className="muted">{fix.what}</p>
+            <div className="command">
+              <code className="path">{command}</code>
+              <CopyButton text={command} onError={onError}>
+                Copy
+              </CopyButton>
+            </div>
+          </>
+        )}
+      </div>
+      <span className={fine ? "muted" : ""} role="status">
+        {WORDS[check.status]}
+      </span>
+    </div>
   );
 }

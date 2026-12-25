@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AlertCircle } from "lucide-react";
-import { explain } from "../lib/api";
+import { api, explain, type AgentPromptInput } from "../lib/api";
 import type { Limit } from "../lib/model";
 
 export function Line({ label, children }: { label: string; children: ReactNode }) {
@@ -72,16 +72,23 @@ export function CopyButton({
   useEffect(() => () => clearTimeout(timer.current), []);
 
   async function copy() {
-    let value: string;
+    let failure: unknown;
     try {
-      value = typeof text === "string" ? text : await text();
-    } catch (error) {
-      return onError(explain(error));
-    }
-    try {
-      await navigator.clipboard.writeText(value);
+      if (typeof text === "string") {
+        await navigator.clipboard.writeText(text);
+      } else {
+        // Started right on the click, because a slow answer would outlast the browser's permission to copy.
+        const blob = text().then(
+          (value) => new Blob([value], { type: "text/plain" }),
+          (error: unknown) => {
+            failure = error;
+            throw error;
+          },
+        );
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+      }
     } catch {
-      return onError("Couldn't reach the clipboard. Click the window and try again.");
+      return onError(failure ? explain(failure) : "Couldn't reach the clipboard. Click the window and try again.");
     }
     setCopied(true);
     clearTimeout(timer.current);
@@ -92,6 +99,15 @@ export function CopyButton({
     <button type="button" className={className} onClick={() => void copy()}>
       <span aria-live="polite">{copied ? "Copied" : children}</span>
     </button>
+  );
+}
+
+/** Hands the problem, and what TokenShare knows about it, to whichever agent the user has. */
+export function AgentPrompt({ className, onError, ...about }: AgentPromptInput & { className?: string; onError: (message: string) => void }) {
+  return (
+    <CopyButton text={() => api.agentPrompt(about)} className={className} onError={onError}>
+      Copy prompt for agent
+    </CopyButton>
   );
 }
 

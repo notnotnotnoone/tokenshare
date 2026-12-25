@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { CodePreview, DashboardSnapshot, Ends, Grant, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Setup, Squad, ToolCheck } from "../types";
+import type { CodePreview, DashboardSnapshot, Ends, Goal, Grant, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck } from "../types";
 
 export const inDesktopApp = isTauri();
 
@@ -45,6 +45,36 @@ export interface AddProviderInput {
   commandArgs: string[];
 }
 
+export interface AgentPromptInput {
+  goal: Goal;
+  /** What went wrong, in the words the user saw. */
+  problem?: string;
+  /** The borrowed tool it is about. */
+  grantId?: string;
+}
+
+const REPOSITORY = "https://github.com/notnotnotnoone/tokenshare";
+
+/** For someone who has nothing installed yet. The README has the same text. */
+export const FRIEND_SETUP_PROMPT = `Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read ${REPOSITORY}/blob/master/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
+
+Ask me before you install anything. When everything is ready, tell me to open TokenShare and enter my friend's code there. Never ask me to paste the code here.`;
+
+/** Still useful when the backend is what's broken. */
+const fallbackPrompt = (problem = "The window opens but nothing in it answers.") => `Find out why TokenShare isn't working on this computer and fix it.
+
+What I saw:
+> ${problem}
+
+Its own window couldn't gather more. The \`tokenshare\` command next to the app checks everything: run \`tokenshare doctor --json\` by its full path, and \`tokenshare guide\` for how the pieces connect. The log is in ~/.tokenshare/logs. The source is ${REPOSITORY}.
+
+Ask me before installing anything. Never ask me to paste a TS- or SQ- code here.`;
+
+/** Whether an agent could do something about an error, unlike a mistyped code or a missing name. */
+export function agentCanHelp(message: string) {
+  return !/^(That code|This code|This is your own code|That squad|Add |Enter |Pick |Limits have|Couldn't reach the clipboard)|no longer exists/.test(message);
+}
+
 export const api = {
   dashboard: () => call<DashboardSnapshot>("get_dashboard"),
   /** Overwrites both values, so callers always pass the current one for whichever they are not changing. */
@@ -70,6 +100,10 @@ export const api = {
   setup: () => call<Setup>("get_setup"),
   installClaudeHelper: () => call<void>("install_claude_helper"),
   testTool: (providerId: string) => call<ToolCheck>("test_tool", { providerId }),
+  /** Contacts a friend only when given their grant, which can take a few seconds. */
+  checks: (goal: Goal, grantId?: string) => call<Report>("get_checks", { goal, grantId: grantId ?? null }),
+  agentPrompt: ({ goal, problem, grantId }: AgentPromptInput) =>
+    call<string>("get_agent_prompt", { goal, problem: problem ?? null, grantId: grantId ?? null }).catch(() => fallbackPrompt(problem)),
   setBackground: (keepRunning: boolean, startWithComputer: boolean) =>
     call<void>("set_background", { keepRunning, startWithComputer }),
 };

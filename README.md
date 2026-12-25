@@ -38,16 +38,30 @@ Each person needs:
 
 ## First run
 
-Click **Set up for me**. It takes about 40 seconds on a normal connection and:
+Say whether you want to use a friend's plan, share your own, or both. TokenShare checks this computer for what that needs and lists what's left to do. Then pick a way to finish:
 
-- checks that T3 Code is installed;
-- finds Claude Code and OpenCode, asks before downloading the Claude Code add-on (about 380 MB, installed into TokenShare's own folder, nothing global), and starts each tool in an empty session to make sure it works;
-- offers to keep TokenShare running in the tray when you close the window and to start it with your computer;
-- explains what sharing means before you make your first code.
+- **Set up for me** gets your own tools ready to share. It asks before downloading the Claude Code add-on (about 380 MB, installed into TokenShare's own folder, nothing global), starts each tool in an empty session to make sure it works, and offers to keep TokenShare running in the background.
+- **Copy prompt for agent** hands the job to your own agent, with what TokenShare found. The list updates while it works.
 
-Only tools that pass the test can be shared. You can rerun setup, or change the tray and startup options, from **Settings** at any time.
+Only tools that pass the test can be shared. You can rerun setup, or change the background options, from **Settings** at any time.
 
-<img src="docs/screenshots/setup.png" alt="The setup summary after Set up for me: Claude Code, OpenCode and T3 Code are ready" width="720">
+<img src="docs/screenshots/setup.png" alt="The first screen: pick what you want to do, see what's left, and set it up yourself or with an agent" width="720">
+
+## Set up with your agent
+
+Any agent that can use a terminal can install TokenShare and T3 Code, set them up and find out why something stopped working. If you have nothing installed yet, paste this:
+
+```text
+Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read https://github.com/notnotnotnoone/tokenshare/blob/master/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
+
+Ask me before you install anything. When everything is ready, tell me to open TokenShare and enter my friend's code there. Never ask me to paste the code here.
+```
+
+To share your own plan, change the goal to "share".
+
+Once TokenShare is installed, errors an agent could fix have a **Copy prompt for agent** button, and there is one in **Settings** for everything else. If a friend's tool fails inside T3 Code, the error says which command to run, so you can hand that thread to your own agent. When the problem is on your friend's computer, TokenShare says so and gives you a message to send them.
+
+Agents use the `tokenshare` command that is installed next to the app. `tokenshare doctor` checks everything, `tokenshare setup` and `tokenshare repair-t3` fix what TokenShare owns, and `tokenshare guide` prints [AGENT_SETUP.md](AGENT_SETUP.md). It can't make codes, change limits or switch sharing on. Its output, the prompts and the log in `~/.tokenshare/logs` leave out codes and API keys.
 
 ## How sharing works
 
@@ -138,7 +152,7 @@ npm run quickstart          # picks quickstart.ps1 on Windows, quickstart.sh els
 | Build an installer for this computer into `target/release/bundle/` (`nsis/` on Windows, `dmg/` on macOS) | `npm run installer` |
 | Run the desktop app in dev mode | `npm run tauri dev` |
 
-`cargo test --workspace` runs over 40 automated tests, including a full lender-and-borrower session over two local TokenShare nodes (needs Node.js and git).
+`cargo test --workspace` runs over 50 automated tests, including a full lender-and-borrower session over two local TokenShare nodes (needs Node.js and git).
 
 ### Project layout
 
@@ -146,9 +160,11 @@ npm run quickstart          # picks quickstart.ps1 on Windows, quickstart.sh els
 | --- | --- |
 | `crates/tokenshare-core` | Grant policy and limits, `TS-...` codes, T3 Code quota format and `settings.json` patcher, shadow-ref git sync, shared ledger |
 | `crates/tokenshare-p2p` | Iroh node, lender sessions and worktree tool runner, quota reader, local HTTP/WebSocket daemon on `127.0.0.1:4242` |
+| `crates/tokenshare-cli` | The `tokenshare` command: checks, setup and repair |
 | `crates/tokenshare-shim` | Small CLI that T3 Code starts for a borrowed provider; bridges ACP over stdio to the local daemon |
 | `src-tauri` | Tauri v2 desktop app: tray, startup, commands, saved state in `~/.tokenshare/` |
 | `src` | React + TypeScript UI: the board and its sheets |
+| `AGENT_SETUP.md` | Setup and troubleshooting guide for agents, also printed by `tokenshare guide` |
 | `docs/SPEC.md` | Design specification |
 | `DESIGN.md` | Colors, type and layout rules |
 

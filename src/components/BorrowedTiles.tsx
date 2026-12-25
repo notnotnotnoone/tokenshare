@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { explain } from "../lib/api";
+import { api, explain } from "../lib/api";
 import { borrowedReset, expiryText, type Borrowed } from "../lib/model";
-import type { DashboardSnapshot } from "../types";
-import { Avatar, CopyButton, Line, Problem, Sheet } from "./ui";
+import type { Check, DashboardSnapshot } from "../types";
+import { AgentPrompt, Avatar, CopyButton, Line, Problem, Sheet } from "./ui";
 
 const TICKS = 31;
 
@@ -165,6 +165,7 @@ export function BorrowedSheet({
           <Line label="In T3 Code">{t3Configured ? "Added" : "Not added"}</Line>
         </div>
 
+        <BorrowedHelp borrowed={b} onError={setProblem} />
         {t3Configured && b.ready && <p className="mt-3">In T3 Code, pick "{ticket.displayName}" as the provider.</p>}
 
         <div>
@@ -242,5 +243,49 @@ export function BorrowedSheet({
         )}
       </div>
     </Sheet>
+  );
+}
+
+/** What to do when a friend's tool can't be used: ask the friend, or have an agent look here. */
+function BorrowedHelp({ borrowed: b, onError }: { borrowed: Borrowed; onError: (message: string) => void }) {
+  const { ticket, quota, t3Configured } = b.source;
+  const [friend, setFriend] = useState<Check | null>(null);
+  const [looking, setLooking] = useState(false);
+  const away = !quota.online && !quota.revoked;
+
+  useEffect(() => {
+    if (!away) return setFriend(null);
+    let closed = false;
+    setLooking(true);
+    api
+      .checks("borrow", ticket.grantId)
+      .then((report) => {
+        if (!closed) setFriend(report.checks.find((c) => c.id === `friend:${ticket.grantId}`) ?? null);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!closed) setLooking(false);
+      });
+    return () => {
+      closed = true;
+    };
+  }, [away, ticket.grantId]);
+
+  if (!away && t3Configured) return null;
+  const problem = away ? `${ticket.displayName} isn't working. ${friend?.detail ?? b.status}` : `${ticket.displayName} isn't in T3 Code yet.`;
+  return (
+    <div className="help" aria-busy={looking}>
+      <p role="status">{looking ? `Trying to reach ${b.name}` : away ? (friend?.detail ?? `${b.name} can't be reached right now.`) : "It isn't in T3 Code yet."}</p>
+      {!looking && (
+        <>
+          {friend?.messageForFriend && (
+            <CopyButton text={friend.messageForFriend} onError={onError}>
+              Copy a message for {b.name}
+            </CopyButton>
+          )}
+          <AgentPrompt goal="borrow" problem={problem} grantId={ticket.grantId} onError={onError} />
+        </>
+      )}
+    </div>
   );
 }

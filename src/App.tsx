@@ -12,8 +12,9 @@ import { ShareSheet } from "./components/ShareSheet";
 import { SquadSheet } from "./components/SquadSheet";
 import { SquadTile, type Contribute } from "./components/SquadTile";
 import { LentTile, ResetsTile } from "./components/SpendTiles";
+import { AgentPrompt } from "./components/ui";
 import { Welcome, type WelcomeNext } from "./components/Welcome";
-import { api, explain, inDesktopApp } from "./lib/api";
+import { agentCanHelp, api, explain, inDesktopApp } from "./lib/api";
 import { friendsFrom, poolSessions, toBorrowed } from "./lib/model";
 import { ownShares } from "./lib/pool";
 import { useDashboard } from "./lib/useDashboard";
@@ -53,6 +54,12 @@ export default function App() {
   const running = useMemo(() => (data ? [...friends, ...poolSessions(data, now)] : []), [data, friends, now]);
   const borrowed = useMemo(() => (data ? data.borrowedGrants.map((b) => toBorrowed(b, now, data.usingGrants)) : []), [data, now]);
 
+  // An agent may have tested or installed something since the last look.
+  const { load } = setup;
+  useEffect(() => {
+    if (open) load().catch(() => {});
+  }, [open, load]);
+
   // Pasting a code anywhere on the board is enough to redeem it.
   useEffect(() => {
     const paste = (event: ClipboardEvent) => {
@@ -79,6 +86,7 @@ export default function App() {
             <button type="button" className="btn solid" onClick={() => void refresh()}>
               Try again
             </button>
+            <AgentPrompt goal="both" problem={offline} onError={setError} />
           </>
         ) : (
           <p className="muted">Starting TokenShare</p>
@@ -157,22 +165,28 @@ export default function App() {
     setChecking(false);
   }
 
-  async function finishSetup(name: string, remaining: number | null, next: WelcomeNext) {
-    await api.setProfile(name, remaining);
+  async function leaveWelcome(name: string, next: WelcomeNext) {
+    await api.setProfile(name, data?.lenderRemainingPct ?? null);
     await refresh();
+    if (next === "setup") return setOpen({ sheet: "setup" });
+    finishSetup();
+    if (next !== "home") setOpen({ sheet: next });
+  }
+
+  function finishSetup() {
     try {
       localStorage.setItem(SETUP_KEY, "1");
     } catch {
       /* Setup shows again next time if nothing has been shared by then. */
     }
     setSetupDone(true);
-    if (next !== "home") setOpen({ sheet: next });
   }
 
   const firstRun = !setupDone && !data.issuedGrants.length && !data.borrowedGrants.length && !data.squads.length;
   const squad = data.squads.find((s) => s.id === squadId) ?? data.squads[0];
   const shown = open?.sheet === "borrowed" ? borrowed.find((b) => b.id === open.id) : undefined;
-  const message = error ?? (offline ? `These numbers may be old. ${offline}` : null);
+  const portProblem = data.portProblem ? `${data.portProblem} Tools from friends won't work in T3 Code until it's free.` : null;
+  const message = error ?? portProblem ?? (offline ? `These numbers may be old. ${offline}` : null);
 
   return (
     <div className="app">
@@ -202,7 +216,7 @@ export default function App() {
       </header>
 
       {firstRun ? (
-        <Welcome data={data} onDone={finishSetup} />
+        <Welcome data={data} setup={setup} onNext={leaveWelcome} />
       ) : (
         <main className="scroll">
           <div className="board">
@@ -238,7 +252,15 @@ export default function App() {
       )}
 
       {open?.sheet === "setup" && (
-        <SetupSheet tools={data.localProviders.filter((p) => p.enabled)} setup={setup} onClose={close} onShare={() => setOpen({ sheet: "share" })} />
+        <SetupSheet
+          tools={data.localProviders.filter((p) => p.enabled)}
+          setup={setup}
+          onClose={close}
+          onShare={() => {
+            finishSetup();
+            setOpen({ sheet: "share" });
+          }}
+        />
       )}
       {open?.sheet === "share" && (
         <ShareSheet
@@ -324,9 +346,12 @@ export default function App() {
         {message && (
           <div className="toast">
             <span>{message}</span>
-            <button type="button" className="btn" onClick={() => (error ? setError(null) : void refresh())}>
-              {error ? "Dismiss" : "Try again"}
-            </button>
+            {agentCanHelp(message) && <AgentPrompt goal="both" problem={message} onError={setError} />}
+            {(error || !portProblem) && (
+              <button type="button" className="btn" onClick={() => (error ? setError(null) : void refresh())}>
+                {error ? "Dismiss" : "Try again"}
+              </button>
+            )}
           </div>
         )}
       </div>

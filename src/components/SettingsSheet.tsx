@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { explain, type AddProviderInput } from "../lib/api";
 import { DOWNLOAD, type SetupTools } from "../lib/useSetup";
 import type { DashboardSnapshot, LocalProvider } from "../types";
-import { CopyButton, Problem, Sheet } from "./ui";
+import { AgentPrompt, CopyButton, Problem, Sheet } from "./ui";
 
 /** Splits typed arguments on spaces, keeping "quoted parts" together. */
 export function splitArgs(text: string): string[] {
@@ -137,6 +137,12 @@ export function SettingsSheet({
         <CopyButton text={data.quotasUrl} className="btn h-10!" onError={setProblem}>
           Copy address
         </CopyButton>
+      </div>
+
+      <h3>If something isn't working</h3>
+      <div className="help">
+        <p>Any agent that can use a terminal can find the cause. The prompt says what TokenShare sees right now, and leaves out your codes.</p>
+        <AgentPrompt goal="both" problem="Something in TokenShare isn't working the way I expect. Ask me what, if the checks don't show it." onError={setProblem} />
       </div>
 
       <button type="button" className="more mt-5!" aria-expanded={technical} onClick={() => setTechnical(!technical)}>

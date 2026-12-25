@@ -216,6 +216,14 @@ The squad's pool for one tool and one limit: a large total, then one bar split i
 
 Segments are small switches inside tiles. Options are larger choice buttons inside sheets. The picked one inverts to text on background.
 
+### First run
+
+Two large cards ask what you want to do, and either or both can be picked. Unpicked they are plain tiles; picked they fill with color. This is the one screen where color doesn't mean a person, because nobody is on it yet. Below them, one row per thing that goal needs, with its state in words and any command to run inside the row. "Set up for me" and "Copy prompt for agent" carry equal weight, so both are solid.
+
+### Help from an agent
+
+Wherever something fails that an agent could fix, "Copy prompt for agent" sits beside the message as a quiet button. Mistakes only the user can correct, such as a mistyped code, don't get one.
+
 ### Fields
 
 40px tall with a one-pixel border at 22% of the text color. Errors turn the border to danger and put the problem and the fix in words below.

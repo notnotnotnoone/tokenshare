@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { api, explain } from "../lib/api";
 import { countdown, joinNames, ownedLabel, plural, previewColor, shareText } from "../lib/model";
 import type { CodePreview, Redeemed } from "../types";
-import { CopyButton, Problem, Sheet } from "./ui";
+import { AgentPrompt, CopyButton, Problem, Sheet } from "./ui";
 
 const NO_CODE = "There's no code in that. Codes start with TS- or SQ-.";
 
@@ -261,6 +261,12 @@ function Success({
         </>
       )}
       {addToT3 && !inT3 && <Problem>We couldn't add it to T3 Code. Open T3 Code once on this computer, then enter the code again.</Problem>}
+      {addToT3 && !inT3 && !ended && (
+        <div className="help">
+          <p className="muted">Or let your own agent sort it out.</p>
+          <AgentPrompt goal="borrow" problem="My friend's code was accepted, but TokenShare couldn't add their tool to T3 Code." grantId={grants[0]?.ticket.grantId} onError={setProblem} />
+        </div>
+      )}
       {addToT3 && inT3 && !usageConnected && (
         <>
           <h3>See what's left inside T3 Code</h3>

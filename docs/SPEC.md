@@ -51,6 +51,7 @@ Each friend keeps their subscription logged into the **official, unmodified CLI*
 * `crates/tokenshare-core` — Shared domain models, Grant/Policy engine, `TS-...` ticket encoding/verification, ACP JSON-RPC framing, shadow-ref Git sync engine, T3 Code `settings.json` patcher, HTTP `/quotas` payload builder, and CRDT/gossip ledger types.
 * `crates/tokenshare-p2p` — Iroh endpoint wrapper, ALPN protocol handlers (`tokenshare/acp/1`, `tokenshare/control/1`, `tokenshare/gossip/1`), peer session multiplexing, and parallel worktree ACP process runner.
 * `crates/tokenshare-shim` — Lightweight CLI executable invoked by T3 Code (`tokenshare-shim --grant <grant-id> [--daemon-url http://127.0.0.1:4242]`). Bridges stdin/stdout ACP JSON-RPC to the local daemon's WebSocket/HTTP bridge and triggers pre-turn/post-turn shadow-ref Git sync.
+* `crates/tokenshare-cli` — The `tokenshare` command for people and agents: `doctor`, `setup`, `repair-t3` and `guide` (see 4.2.2).
 * `crates/tokenshare-p2p/src/lender.rs` — one borrower session on the lender's tool.
 * `src-tauri` — Tauri v2 desktop shell, system tray, embedded daemon lifecycle, saved state (`~/.tokenshare/state.json`), a saved network identity (`~/.tokenshare/identity.key`, which keeps sent codes working), and Tauri IPC commands for the React UI.
 * `src/` — React + TypeScript + Vite + Tailwind UI. One board shows your own quota, friends using yours, who is live, what you lent, upcoming resets, the squad ledger, and what you can borrow. Share, Enter a code and Settings open as sheets over it. The visual system is in `DESIGN.md`.
@@ -77,6 +78,15 @@ The first sync happens when a thread opens, then before every prompt that starts
 
 ### 4.2.1 Tools and setup
 `tools.rs` finds programs on `PATH` and in the usual install folders (including npm's `.cmd` files on Windows). Testing a tool starts it, opens an empty session and sends no prompt. Claude Code runs through `@agentclientprotocol/claude-agent-acp`, pinned and installed into `~/.tokenshare/tools` with install scripts turned off.
+
+### 4.2.2 Checks, repair and agents
+`doctor.rs` holds every check. The first-run screen, the `tokenshare` command and the prompt for agents all use it. Each check has a status, raw evidence and a suggested fix. The status `friend` means nothing on this computer can fix it.
+
+While the app is open, the command asks it to make changes through `POST /local`, so they never overwrite each other's saved state. The request needs the key in `~/.tokenshare/local.key`, which web pages can't read. While the app is closed, the command takes the lock on `~/.tokenshare/app.lock` and edits the saved state itself. If the app is open but its port doesn't answer, nothing is changed.
+
+A friend's prompt runs unsandboxed on the lender's computer, so it could run the command too. The command therefore covers checks, setup and repair only. Making codes, limits and switching sharing on exist only in the window. This removes an easy route and is not a security boundary.
+
+`private.rs` hides codes and API keys in reports, prompts and the log. If the local port is taken, the daemon says so on the board and retries every five seconds.
 
 ### 4.3 Grant Policy & T3 `/quotas` Schema
 Each grant has:
