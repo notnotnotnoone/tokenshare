@@ -1,0 +1,427 @@
+// Adds and removes TokenShare's providers in T3 Code's settings.json without disturbing anything else.
+import { promises as fs } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { applyEdits, modify, parse, type FormattingOptions, type ParseError } from "jsonc-parser";
+import { sanitizeT3Id, serial, sleep, writeAtomic } from "../util";
+
+const BOM = "\uFEFF";
+const LOCK_STALE_MS = 30_000;
+const LOCK_WAIT_MS = 5_000;
+const USAGE_SOURCE_SENTINEL = "usageLimitSources";
+const NOT_SET_UP = "T3 Code is not set up on this computer";
+const READ_ERROR = "T3 Code's settings can't be read";
+const INVALID_JSON = "T3 Code's settings.json isn't valid JSON";
+const NOT_OBJECT = "T3 Code's settings.json isn't a JSON object";
+const EDIT_ROOT_NOT_OBJECT = "T3 Code's settings.json root must be a JSON object";
+
+export interface T3Entry {
+  providerId: string;
+  displayName: string;
+  /** What the connector is started with: a grant or a squad's pool. */
+  grantId: string;
+}
+
+export interface T3Match {
+  missing: string[];
+  outdated: string[];
+  switchedOff: string[];
+  usageConnected: boolean;
+  usageSwitchedOff: boolean;
+}
+
+type JsonObject = Record<string, unknown>;
+type JsonPath = (string | number)[];
+
+interface Doc {
+  text: string;
+  value: JsonObject;
+}
+
+interface ConnectorConfig {
+  source: "local";
+  commandPath: string;
+  commandArgs: string[];
+}
+
+function isObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasOwn(object: JsonObject, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+function isOurs(id: string): boolean {
+  return id.startsWith("ts-");
+}
+
+function assertOurs(id: string): void {
+  if (!isOurs(id)) throw new Error("Only TokenShare's providers (ids starting with ts-) can be changed");
+}
+
+/** Resolves T3 Code's home folder from T3CODE_HOME, defaulting to ~/.t3. */
+export function resolveT3Home(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.T3CODE_HOME?.trim();
+  return configured ? configured : join(homedir(), ".t3");
+}
+
+export function t3SettingsPath(t3Home: string): string {
+  return join(t3Home, "userdata", "settings.json");
+}
+
+/** Returns the default T3 Code v2 settings.json path (~/.t3/userdata/settings.json). */
+export function defaultT3SettingsPath(env: NodeJS.ProcessEnv = process.env): string {
+  return t3SettingsPath(resolveT3Home(env));
+}
+
+/** Whether T3 Code has been opened on this computer. */
+export async function isT3SetUp(settingsPath: string): Promise<boolean> {
+  try {
+    return (await fs.stat(dirname(settingsPath))).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function quotasUrl(port: number): string {
+  return `http://127.0.0.1:${port}/quotas`;
+}
+
+function usageSource(url: string) {
+  return { kind: "http", label: "TokenShare", url, enabled: true };
+}
+
+function connectorConfig(shimCommandPath: string, grantId: string, port: number): ConnectorConfig {
+  const commandArgs = ["--grant", grantId];
+  if (port !== 4242) commandArgs.push("--daemon-url", `http://127.0.0.1:${port}`);
+  return { source: "local", commandPath: shimCommandPath, commandArgs };
+}
+
+function providerInstance(displayName: string, shimCommandPath: string, grantId: string, port: number) {
+  return {
+    driver: "acpRegistry",
+    displayName,
+    enabled: true,
+    usageAccess: "allowed",
+    config: connectorConfig(shimCommandPath, grantId, port),
+  };
+}
+
+function normalizeCommandPath(path: string): string {
+  const slashes = path.replace(/\\/g, "/").replace(/\/+/g, "/");
+  return process.platform === "win32" ? slashes.toLowerCase() : slashes;
+}
+
+function sameCommandPath(a: string, b: string): boolean {
+  return normalizeCommandPath(a) === normalizeCommandPath(b);
+}
+
+function startsConnector(entry: unknown, shimCommandPath: string, grantId: string, port: number): boolean {
+  if (!isObject(entry) || entry.driver !== "acpRegistry") return false;
+  if (!isObject(entry.config)) return false;
+  const expected = connectorConfig(shimCommandPath, grantId, port);
+  return (
+    entry.config.source === expected.source &&
+    typeof entry.config.commandPath === "string" &&
+    sameCommandPath(entry.config.commandPath, expected.commandPath) &&
+    isDeepStrictEqual(entry.config.commandArgs, expected.commandArgs)
+  );
+}
+
+function usageSourcesWithUrl(root: JsonObject, url: string): JsonObject[] {
+  const sources = root.usageLimitSources;
+  if (!isObject(sources)) return [];
+  return Object.values(sources).filter((source): source is JsonObject => isObject(source) && source.url === url);
+}
+
+function hasUsageSource(root: JsonObject, url: string): boolean {
+  return usageSourcesWithUrl(root, url).length > 0;
+}
+
+function parseSettingsBody(body: string, invalidMessage: string, rootMessage: string): JsonObject {
+  if (body.trim() === "") return {};
+  const errors: ParseError[] = [];
+  const value = parse(body, errors, { allowTrailingComma: true });
+  if (errors.length > 0) throw new Error(invalidMessage);
+  if (!isObject(value)) throw new Error(rootMessage);
+  return value;
+}
+
+function formattingFor(text: string): FormattingOptions {
+  const indent = /\n([ \t]+)\S/.exec(text)?.[1];
+  const insertSpaces = indent ? indent.startsWith(" ") : true;
+  return {
+    insertSpaces,
+    tabSize: insertSpaces ? Math.min(indent?.length ?? 2, 8) : 2,
+    eol: text.includes("\r\n") ? "\r\n" : "\n",
+  };
+}
+
+function setPath(doc: Doc, path: JsonPath, value: unknown): Doc {
+  const edits = modify(doc.text, path, value, { formattingOptions: formattingFor(doc.text) });
+  const text = applyEdits(doc.text, edits);
+  const errors: ParseError[] = [];
+  const parsed = parse(text, errors, { allowTrailingComma: true });
+  if (errors.length > 0 || !isObject(parsed)) throw new Error(INVALID_JSON);
+  return { text, value: parsed };
+}
+
+function ensureMap(doc: Doc, key: string): Doc {
+  const current = doc.value[key];
+  if (isObject(current)) return doc;
+  // A null map slot is effectively missing, not a corrupt file.
+  if (current === undefined || current === null) return setPath(doc, [key], {});
+  throw new Error(`${key} must be a JSON object`);
+}
+
+async function readOptional(path: string, readErrorMessage: string): Promise<string | null> {
+  try {
+    return await fs.readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error(readErrorMessage, { cause: error });
+  }
+}
+
+async function acquireLock(lockPath: string): Promise<() => Promise<void>> {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const handle = await fs.open(lockPath, "wx", 0o600);
+      try {
+        await handle.writeFile(`${process.pid}\n`);
+      } finally {
+        await handle.close();
+      }
+      return async () => {
+        await fs.rm(lockPath, { force: true }).catch(() => {});
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        throw new Error("Couldn't lock T3 Code's settings.json", { cause: error });
+      }
+      try {
+        const info = await fs.stat(lockPath);
+        if (Date.now() - info.mtimeMs > LOCK_STALE_MS) {
+          await fs.rm(lockPath, { force: true }).catch(() => {});
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error("T3 Code's settings.json is being edited by another program; try again");
+      }
+      await sleep(Math.min(20 + attempt * 10, 150));
+    }
+  }
+}
+
+const editQueue = serial();
+
+async function editT3<T>(settingsPath: string, change: (doc: Doc) => { doc: Doc; value: T }): Promise<T> {
+  return editQueue(async () => {
+    const parent = dirname(settingsPath);
+    const hasParent = await fs.stat(parent).then((info) => info.isDirectory(), () => false);
+    // Creating the folder would report success with no T3 Code there to read it.
+    if (!hasParent) throw new Error(NOT_SET_UP);
+
+    const release = await acquireLock(`${settingsPath}.tokenshare.lock`);
+    try {
+      const raw = await readOptional(settingsPath, "Couldn't read T3 Code's settings.json");
+      const hadBom = raw?.startsWith(BOM) ?? false;
+      const body = raw === null ? "" : hadBom ? raw.slice(1) : raw;
+      const before =
+        raw === null
+          ? {}
+          : parseSettingsBody(body, INVALID_JSON, EDIT_ROOT_NOT_OBJECT);
+      const text = body.trim() === "" ? "{}" : body;
+      const doc: Doc = { text, value: before };
+      const { doc: next, value } = change(doc);
+      if (isDeepStrictEqual(before, next.value)) return value;
+
+      if (raw !== null) {
+        const backupPath = `${settingsPath}.tokenshare.bak`;
+        const exists = await fs.access(backupPath).then(() => true, () => false);
+        // Keep the first pre-TokenShare backup so later edits can't clobber it.
+        if (!exists) {
+          await writeAtomic(backupPath, raw).catch((error) => {
+            throw new Error("Couldn't back up T3 Code's settings.json", { cause: error });
+          });
+        }
+      }
+      const output = (hadBom ? BOM : "") + next.text;
+      await writeAtomic(settingsPath, output).catch((error) => {
+        throw new Error("Couldn't save T3 Code's settings.json", { cause: error });
+      });
+      return value;
+    } finally {
+      await release();
+    }
+  });
+}
+
+/** Compares T3 Code's settings with what TokenShare needs there. Changes nothing. */
+export async function inspectT3(
+  settingsPath: string,
+  entries: readonly T3Entry[],
+  shimCommandPath: string,
+  port: number,
+): Promise<T3Match> {
+  const raw = await readOptional(settingsPath, READ_ERROR);
+  let root: JsonObject = {};
+  if (raw !== null) {
+    const body = raw.startsWith(BOM) ? raw.slice(1) : raw;
+    root = parseSettingsBody(body, INVALID_JSON, NOT_OBJECT);
+  }
+  const url = quotasUrl(port);
+  const sources = usageSourcesWithUrl(root, url);
+  const found: T3Match = {
+    missing: [],
+    outdated: [],
+    switchedOff: [],
+    usageConnected: sources.some((source) => source.enabled !== false),
+    usageSwitchedOff: sources.some((source) => source.enabled === false),
+  };
+  const instances = isObject(root.providerInstances) ? root.providerInstances : {};
+  for (const entry of entries) {
+    const id = sanitizeT3Id(entry.providerId);
+    if (!hasOwn(instances, id)) {
+      found.missing.push(id);
+      continue;
+    }
+    const at = instances[id];
+    if (!startsConnector(at, shimCommandPath, entry.grantId, port)) found.outdated.push(id);
+    if (isObject(at) && at.enabled === false) found.switchedOff.push(id);
+  }
+  return found;
+}
+
+/** Adds or corrects TokenShare's own entries, in one edit with one backup. Names and switches the user changed stay. */
+export async function repairT3(
+  settingsPath: string,
+  entries: readonly T3Entry[],
+  shimCommandPath: string,
+  port: number,
+): Promise<string[]> {
+  const ids = entries.map((entry) => {
+    const id = sanitizeT3Id(entry.providerId);
+    assertOurs(id);
+    return id;
+  });
+  const wanted = new Set(ids);
+  return editT3(settingsPath, (initial) => {
+    let doc = initial;
+    const changed: string[] = [];
+    if (entries.length > 0) doc = ensureMap(doc, "providerInstances");
+    for (let index = 0; index < entries.length; index++) {
+      const entry = entries[index];
+      const id = ids[index];
+      const instances = doc.value.providerInstances as JsonObject;
+      const existing = hasOwn(instances, id) ? instances[id] : undefined;
+      if (existing !== undefined && startsConnector(existing, shimCommandPath, entry.grantId, port)) {
+        continue;
+      }
+      const expectedConfig = connectorConfig(shimCommandPath, entry.grantId, port);
+      if (isObject(existing)) {
+        if (existing.driver !== "acpRegistry") {
+          doc = setPath(doc, ["providerInstances", id, "driver"], "acpRegistry");
+        }
+        if (isObject(existing.config)) {
+          const config = existing.config;
+          if (config.source !== expectedConfig.source) {
+            doc = setPath(doc, ["providerInstances", id, "config", "source"], expectedConfig.source);
+          }
+          if (typeof config.commandPath !== "string" || !sameCommandPath(config.commandPath, expectedConfig.commandPath)) {
+            doc = setPath(doc, ["providerInstances", id, "config", "commandPath"], expectedConfig.commandPath);
+          }
+          if (!isDeepStrictEqual(config.commandArgs, expectedConfig.commandArgs)) {
+            doc = setPath(doc, ["providerInstances", id, "config", "commandArgs"], expectedConfig.commandArgs);
+          }
+        } else {
+          doc = setPath(doc, ["providerInstances", id, "config"], expectedConfig);
+        }
+      } else {
+        doc = setPath(
+          doc,
+          ["providerInstances", id],
+          providerInstance(entry.displayName, shimCommandPath, entry.grantId, port),
+        );
+      }
+      changed.push(id);
+    }
+
+    // Revoked or expired grants drop out of `entries`; remove only TokenShare's leftover providers.
+    const instances = doc.value.providerInstances;
+    if (isObject(instances)) {
+      for (const key of Object.keys(instances)) {
+        if (isOurs(key) && !wanted.has(key)) {
+          doc = setPath(doc, ["providerInstances", key], undefined);
+          changed.push(key);
+        }
+      }
+    }
+
+    const url = quotasUrl(port);
+    const sources = doc.value.usageLimitSources;
+    if (entries.length > 0) {
+      if (!hasUsageSource(doc.value, url)) {
+        doc = ensureMap(doc, "usageLimitSources");
+        doc = setPath(doc, ["usageLimitSources", "tokenshare"], usageSource(url));
+        changed.push(USAGE_SOURCE_SENTINEL);
+      }
+    } else if (isObject(sources) && hasOwn(sources, "tokenshare")) {
+      doc = setPath(doc, ["usageLimitSources", "tokenshare"], undefined);
+      changed.push(USAGE_SOURCE_SENTINEL);
+    }
+    return { doc, value: changed };
+  });
+}
+
+/** Adds TokenShare to T3 Code's usage providers, unless one already reads this address. */
+export async function upsertT3UsageSource(settingsPath: string, url: string): Promise<void> {
+  await editT3(settingsPath, (initial) => {
+    if (hasUsageSource(initial.value, url)) return { doc: initial, value: undefined };
+    let doc = ensureMap(initial, "usageLimitSources");
+    doc = setPath(doc, ["usageLimitSources", "tokenshare"], usageSource(url));
+    return { doc, value: undefined };
+  });
+}
+
+/** Upserts a TokenShare Local ACP provider into T3 Code's settings.json. */
+export async function upsertT3AcpProvider(
+  settingsPath: string,
+  providerInstanceId: string,
+  displayName: string,
+  shimCommandPath: string,
+  grantId: string,
+  daemonPort: number,
+): Promise<void> {
+  const safeId = sanitizeT3Id(providerInstanceId);
+  assertOurs(safeId);
+  await editT3(settingsPath, (initial) => {
+    let doc = ensureMap(initial, "providerInstances");
+    doc = setPath(
+      doc,
+      ["providerInstances", safeId],
+      providerInstance(displayName, shimCommandPath, grantId, daemonPort),
+    );
+    return { doc, value: undefined };
+  });
+}
+
+/** Removes a TokenShare provider instance from T3 Code's settings.json. */
+export async function removeT3AcpProvider(settingsPath: string, providerInstanceId: string): Promise<boolean> {
+  const safeId = sanitizeT3Id(providerInstanceId);
+  if (!isOurs(safeId)) return false;
+  const exists = await fs.access(settingsPath).then(() => true, () => false);
+  if (!exists) return false;
+  return editT3(settingsPath, (initial) => {
+    const instances = initial.value.providerInstances;
+    if (!isObject(instances) || !hasOwn(instances, safeId)) return { doc: initial, value: false };
+    const doc = setPath(initial, ["providerInstances", safeId], undefined);
+    return { doc, value: true };
+  });
+}
