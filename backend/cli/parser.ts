@@ -198,6 +198,8 @@ export function parseCli(argv: readonly string[]): Parsed {
       daemonUrlPort = portFromUrl(value);
     } else if (arg.startsWith("-")) {
       throw new UsageError(`error: unexpected argument '${arg}' found`);
+    } else if (arg === "help" && subcommand === null) {
+      wantsHelp = true;
     } else if (subcommand === null) {
       if (!["doctor", "setup", "repair-t3", "guide"].includes(arg)) {
         throw new UsageError(`error: unrecognized subcommand '${arg}'`);

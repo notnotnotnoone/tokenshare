@@ -4,7 +4,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/notnotnotnoone/tokenshare?style=flat-square&label=release)](https://github.com/notnotnotnoone/tokenshare/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/notnotnotnoone/tokenshare?style=flat-square&color=blue)](LICENSE)
-[![Platform: Windows and macOS](https://img.shields.io/badge/installer-Windows%20%7C%20macOS-4a4a4a?style=flat-square)](#download)
+[![Platform: Windows x64 and Apple Silicon macOS](https://img.shields.io/badge/installer-Windows%20x64%20%7C%20Apple%20Silicon-4a4a4a?style=flat-square)](#download)
 
 ![The TokenShare board in dark theme, showing sample data](docs/screenshots/board-dark.png)
 
@@ -12,38 +12,60 @@ TokenShare lets a few friends share the unused part of their AI coding plans. Yo
 
 Turns run on your computer, through the official CLI you are already signed in to. Your login never leaves your machine, and there is no TokenShare server in the middle.
 
+Version 0.4.0 is the TypeScript + Electron rewrite. It replaces the Rust + Tauri app and ships only for **Windows x64** and **Apple Silicon macOS**.
+
 ## Download
 
-**[Download the latest Windows installer](https://github.com/notnotnotnoone/tokenshare/releases/latest)** (Windows 10/11, x64, about 8 MB)
+**[Download the latest release](https://github.com/notnotnotnoone/tokenshare/releases/latest)**
 
-The installer isn't code-signed yet. Windows SmartScreen will ask you to confirm: click **More info**, then **Run anyway**.
+Each release has two installers:
+
+- Windows: `TokenShare-<version>-setup.exe` (Windows 10/11, x64)
+- macOS: `TokenShare-<version>-arm64.dmg` (Apple Silicon: M1 or later)
+
+### Windows
+
+Run the installer. It installs for the current user. The installer isn't code-signed yet, so Windows SmartScreen will ask you to confirm: click **More info**, then **Run anyway**.
 
 ### macOS
 
-For macOS 13.3 or newer, download the `.dmg` from the [latest release](https://github.com/notnotnotnoone/tokenshare/releases/latest). It needs a Mac with Apple Silicon (M1 or later). Intel Macs can [build from source](#build-from-source).
+Download the `.dmg` and open it. It is for Apple Silicon Macs only; there is no Intel Mac or Linux build.
 
-1. Open the `.dmg` and drag TokenShare into **Applications**. Run it from there, because T3 Code is told where the app is.
-2. Open it once. macOS will refuse, since the app isn't signed with an Apple developer account.
+1. Drag TokenShare into **Applications** and run it from there. T3 Code is told where the app is, and running from the disk image or a translocated copy breaks that. `tokenshare doctor` checks this.
+2. The first time, macOS Gatekeeper will refuse it because it is ad-hoc signed, not signed with an Apple Developer ID or notarized. The ad-hoc signature is what lets an Apple Silicon Mac run the app at all.
 3. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
 
-Git comes with Apple's command line tools. If you don't have it, run `xcode-select --install`.
+Don't disable Gatekeeper or remove the quarantine flag. Git comes with Apple's command line tools; if you don't have it, run `xcode-select --install`.
 
-Closing the window can leave TokenShare in the menu bar. Click its Dock icon to bring the window back.
+Closing the window leaves TokenShare running in the tray when **Keep running when I close the window** is on (off by default; setup offers to turn it on). Click its Dock or tray icon to bring the window back.
 
-Each person needs:
+## Upgrading from 0.3.0
+
+v0.4.0 is a new app under the same name, but it keeps your saved data. Before you upgrade, read this:
+
+- **Both friends must upgrade to 0.4.0.** v0.4.0 speaks a new protocol (`tokenshare/*/2`). Codes made by v0.3.0 stop working with v0.4.0, and v0.4.0 codes don't work with v0.3.0. After both of you have opened v0.4.0, make new codes and enter them again. Old borrowed tools left in T3 Code can be removed from TokenShare or replaced by entering a new code.
+- **Saved data carries over.** On first launch v0.4.0 reads the existing `~/.tokenshare/state.json` and upgrades it in place: your name, settings, tools, codes, squads, borrowed tools and ledger stay. The untouched pre-upgrade file is kept next to it as `~/.tokenshare/state.v030.json`, so you can recover old data or copy it back (with TokenShare closed) if you need to return to v0.3.0.
+- **Safety floors need a known plan reading.** v0.3.0 treated a typed-in "100% left" as the whole plan. v0.4.0 treats that old value as unknown, and a safety floor refuses to lend while the lender's remaining plan is unknown. Share a real reading from T3 Code or the `claude` CLI, or enter the percentage again.
+- **An unreadable `state.json` is never wiped.** If the file can't be read, TokenShare copies it to `state.unreadable-<timestamp>.json` in the same folder, starts with fresh settings, and says so on the board where you can dismiss the warning.
+
+Your `identity.key` is kept. It keeps this computer's network identity stable, though old codes still have to be replaced because the protocol changed.
+
+## What each person needs
 
 - **T3 Code**, to use a friend's tool and to see your own quota.
 - **Git**, plus a shared remote. To borrow a friend's tool on a project, the project needs an `origin` remote that both of you can push to, such as a shared GitHub repo.
-- **Something to share:** [OpenCode](https://opencode.ai), or Claude Code with **Node.js 22 or newer** (TokenShare downloads the add-on Claude Code needs; see below).
+- **Something to share:** [OpenCode](https://opencode.ai), or Claude Code with **Node.js 22 or newer** (including npm). TokenShare downloads the Claude Code add-on itself; see below.
+
+TokenShare runs on Windows x64 and Apple Silicon macOS only. There are no Linux or Intel Mac builds.
 
 ## First run
 
 Say whether you want to use a friend's plan, share your own, or both. TokenShare checks this computer for what that needs and lists what's left to do. Then pick a way to finish:
 
-- **Set up for me** gets your own tools ready to share. It asks before downloading the Claude Code add-on (about 380 MB, installed into TokenShare's own folder, nothing global), starts each tool in an empty session to make sure it works, and offers to keep TokenShare running in the background. The add-on then updates itself, so friends get new Claude models.
+- **Set up for me** gets your own tools ready to share. It asks before downloading the Claude Code add-on (about 380 MB, installed into TokenShare's own folder, nothing global), starts each tool in an empty session to make sure it works, and offers to keep TokenShare running in the background and start it with the computer. The add-on updates itself, so friends get new Claude models.
 - **Copy prompt for agent** hands the job to your own agent, with what TokenShare found. The list updates while it works.
 
-Only tools that pass the test can be shared. You can rerun setup, or change the background options, from **Settings** at any time.
+Only tools that pass the test can be shared. You can rerun tests, add or remove custom ACP tools, or change the background options from **Settings** at any time.
 
 <img src="docs/screenshots/setup.png" alt="The first screen: pick what you want to do, see what's left, and set it up yourself or with an agent" width="720">
 
@@ -59,16 +81,34 @@ Ask me before you install anything. When everything is ready, tell me to open To
 
 To share your own plan, change the goal to "share".
 
-Once TokenShare is installed, errors an agent could fix have a **Copy prompt for agent** button, and there is one in **Settings** for everything else. If a friend's tool can't open in a T3 Code chat, the chat says why and, when it needs repair, which command to run, so you can hand that thread to your own agent. When the problem is on your friend's computer, TokenShare says so and gives you a message to send them.
+Once TokenShare has opened once, errors an agent could fix have a **Copy prompt for agent** button, and there is one in **Settings** for everything else. If a friend's tool can't open in a T3 Code chat, the chat says why and, when it needs repair, which command to run, so you can hand that thread to your own agent. When the problem is on your friend's computer, TokenShare says so and gives you a message to send them.
 
-Agents use the `tokenshare` command that is installed next to the app. `tokenshare doctor` checks everything, `tokenshare setup` and `tokenshare repair-t3` fix what TokenShare owns, and `tokenshare guide` prints [AGENT_SETUP.md](AGENT_SETUP.md). It can't make codes, change limits or switch sharing on. Its output, the prompts and the log in `~/.tokenshare/logs` leave out codes and API keys.
+### The `tokenshare` command
+
+The app writes two small launcher scripts when it starts:
+
+- Windows: `%USERPROFILE%\.tokenshare\bin\tokenshare.cmd` and `tokenshare-connector.cmd`
+- macOS: `~/.tokenshare/bin/tokenshare` and `tokenshare-connector`
+
+They aren't on `PATH`. Run them by their full path (in PowerShell, put `&` before a quoted path). They run the installed app's own binary as Node, so they need no separate Node install. They use the same data folder as the app; `TOKENSHARE_HOME` moves it, and `T3CODE_HOME` moves T3 Code's folder.
+
+| Command | What it does |
+| --- | --- |
+| `tokenshare doctor [--json] [--goal borrow\|share\|both]` | Checks everything the goal needs and prints what is wrong. Changes nothing. |
+| `tokenshare doctor --json --test --goal share` | Also starts each of your tools and opens an empty session. Sends no prompt. |
+| `tokenshare doctor --json --test --grant <id>` | Checks one borrowed tool, then opens a session on it the way T3 Code does. Sends no prompt. |
+| `tokenshare setup [--goal <goal>] [--install-claude-addon] [--keep-running on\|off] [--start-with-computer on\|off]` | Tests your tools and corrects T3 Code's TokenShare entries. Downloads and background changes only happen when asked for. |
+| `tokenshare repair-t3 [--grant <id>] [--json]` | Adds or corrects TokenShare's own entries in T3 Code's settings, after a backup. |
+| `tokenshare guide` | Prints the setup and troubleshooting guide for agents. |
+
+While the app is open, commands that change things ask it to do the work, so they never overwrite each other's saved state. While it is closed, `setup` and `repair-t3` can still test tools, download the add-on, fix T3 Code's settings and change keep-running by taking the data-folder lock; `doctor` only reads. Changing **start with the computer** needs TokenShare open. Opening a borrowed session (`doctor --test --grant <id>`) also needs the app open. The command covers checks, setup and repair only. It can't make codes, change limits or switch sharing on. Its output, the prompts and the log in `~/.tokenshare/logs` leave out codes and API keys.
 
 ## How sharing works
 
 1. **Share.** Pick a friend's name, one or more tools, how much, and how long the code lasts: say 20% of every 5-hour limit for 7 days, 10% of your weekly limit for 2 hours, or $15. **Create code** gives you one `TS-...` code that covers every tool you picked.
-2. **Enter the code.** They paste the code into **Enter a code** (or press Ctrl+V anywhere on the board) and see what it is before adding it. TokenShare adds each tool to their T3 Code settings as a local provider (something like *"Sam's Claude Code"*) and adds TokenShare's quota feed to T3 Code's usage limits. T3 Code picks up the change without a restart.
-3. **Work.** They open a project in T3 Code and pick your provider. Each turn runs on your computer, in its own copy of their project under `~/.tokenshare/worktrees/`, with its own tool process, so several friends can use your quota at once.
-4. **Sync back.** Before and after each turn, changes travel through the project's git remote. Uncommitted edits are included. Nothing touches their current branch or staging area, and the temporary `refs/tokenshare/<session>` ref on the remote is removed when the session ends. If a returning edit conflicts with something they changed, the patch is kept in the project's `.git` folder.
+2. **Enter the code.** They paste the code into **Enter a code** (or press Ctrl+V / Cmd+V anywhere on the board) and see what it is before adding it. TokenShare adds each tool to their T3 Code settings as a local provider (something like *"Sam's Claude Code"*) and adds TokenShare's quota feed to T3 Code's usage limits. T3 Code picks up the change without a restart.
+3. **Work.** They open a project in T3 Code and pick your provider. Each turn runs on your computer, in its own copy of their project under `~/.tokenshare/worktrees/`, with its own tool process, so several friends can use your quota at once. A thread reopened later gets the same folder, because tools look threads up by folder.
+4. **Sync back.** Before and after each turn, changes travel through the project's git remote. Uncommitted edits are included. Nothing touches their current branch or staging area. Temporary `refs/tokenshare/<session>` refs on the remote are removed when the session ends. If a returning edit conflicts with something they changed, their files are left as they are, the friend's version is kept as a `.patch` file in the project's `.git` folder, and files as they were before the turn are kept under `refs/tokenshare-backup`.
 
 Your T3 Code chats and history stay yours. A borrower can open only threads they started, and requests to list your other sessions, start their own MCP servers, or change your setup are refused.
 
@@ -80,7 +120,7 @@ Each tool in the pool shows up in T3 Code as one provider, named like "Claude Co
 
 The squad tile lists every plan in the pool: whose it is, who is running on it right now, which one your next thread will use, and what's left. If someone uses up their own plan, their line says so, so it doesn't look like the squad took it.
 
-A one-tap share ends when that limit resets, unless you pick something else beside it: a set time, or no end, which refills it at every reset. The squad's sheet also takes a custom length. Parts that end at different times are kept apart, so adding 5% for two hours doesn't cut short the 10% you left in. **Take back** pulls a part out early. There is no owner and no server: members keep each other up to date directly. Anyone with the invite can join and use the pool, and nobody can be removed, so only send it to people you'd trust with your computer.
+A one-tap share ends when that limit resets, unless you pick something else beside it: a set time, or no end, which refills it at every reset. The squad's sheet also takes a custom length. Parts that end at different times are kept apart, so adding 5% for two hours doesn't cut short the 10% you left in. **Take back** pulls a part out early, and **Leave** ends your shares in a squad. There is no owner and no server: members keep each other up to date directly. Each member's record is signed with their computer's key, so nobody else can speak for them. Anyone with the invite can join and use the pool, and nobody can be removed, so only send it to people you'd trust with your computer.
 
 ## The board
 
@@ -94,7 +134,7 @@ Everything about your quota in one place:
 - **Friends using yours** shows what each friend has spent this window; whoever is running right now is highlighted, with turns, tokens and estimated spend.
 - **Used by friends** and **Next resets** show your total and when each friend's limit resets.
 - **Squad ledger** ranks the group by what they lent and took. It is the one place the app lets its hair down.
-- **A tile for each friend's tool you can use** shows each friend's tool you can use: their remaining quota, yours left, status, and when it resets.
+- **A tile for each friend's tool you can use** shows their remaining quota, yours left, status, and when it resets.
 
 Limits are set per code in the Share sheet:
 
@@ -103,21 +143,21 @@ Limits are set per code in the Share sheet:
 - **How long the code works:** until your next reset, 2 hours to 20 days, a length you type, or no end. With several tools on one code, each stops at its own reset.
 - **More limits:** a safety floor that stops lending when your own remaining quota drops too low, how often a dollar amount refills, and a token cap.
 
-**Pause sharing with everyone** stops every friend at once without revoking anyone. **Revoke** cuts one friend off for good; TokenShare asks first.
+**Sharing on** / **Sharing paused** in the top bar stops every friend at once without revoking anyone; current turns can finish and codes keep. **Revoke** cuts one friend's code off for good; TokenShare asks first.
 
 ## Where the quota numbers come from
 
 Your quota is measured, not typed in.
 
-1. **T3 Code first.** TokenShare reads the provider snapshots T3 Code saves in `~/.t3/caches/` (for Claude Code and OpenCode). It refreshes its reading every minute.
-2. **Claude Code backup.** If T3 Code's copy is more than five minutes old (30 seconds after you press Refresh), TokenShare asks the official `claude` CLI the same `get_usage` question T3 Code asks. No prompt runs, and TokenShare never sees your login token.
+1. **T3 Code first.** TokenShare reads the provider snapshots T3 Code saves in `~/.t3/caches/` (or `$T3CODE_HOME/caches/`) for Claude Code and OpenCode. It refreshes its reading every minute.
+2. **Claude Code backup.** If T3 Code's copy is more than five minutes old (30 seconds after you press Refresh), TokenShare asks the official `claude` CLI the same `get_usage` question T3 Code asks. No prompt runs, and TokenShare never sees your login token. A failed check waits five minutes before asking again.
 3. **Typed in by hand.** A tool neither route can read uses the percentage you enter, and the board says it was set by you.
 
-Remaining quota is 100 minus the most-used whole-plan window. Limits for a single model are ignored, a window past its reset counts as unused, and a failed check keeps the last known reading.
+Remaining quota is 100 minus the most-used whole-plan window. Limits for a single model are ignored, a window past its reset counts as unused, and a failed check keeps the last known reading until it is too old (15 minutes) to trust.
 
 A plan with nothing left on either limit stops every share of it until that limit resets, so a weekly share also waits while your 5-hour limit is used up.
 
-The safety floor for a friend is checked against this number for the tool you are sharing with them.
+The safety floor for a friend is checked against this number for the tool you are sharing with them. If the remaining plan can't be read and you haven't typed one in, the safety floor refuses use rather than guess.
 
 **How percent shares are counted.** Tools don't report what one turn costs as a percentage of your plan, so TokenShare watches your limit move. Whatever it rises by while a friend is running counts as theirs. If you use the same tool at the same moment, some of your use is counted as theirs, so a friend can get a little less than you offered. A turn already running is allowed to finish, so the last one can go over.
 
@@ -126,58 +166,87 @@ The safety floor for a friend is checked against this number for the tool you ar
 Sharing here is generous, and it trusts people. Read this before you send a code.
 
 - **Their prompts run on your computer, signed in as you.** The tool can read and change any file your account can, not just the project copy. There is no sandbox. The borrower answers the tool's permission prompts. Only share with people you trust.
-- **Your accepted codes stay valid across restarts.** TokenShare saves a network identity in `~/.tokenshare/identity.key`, so codes you already sent keep working after you restart the app. Revoking a friend, or the **Sharing on** switch, ends access.
+- **Your accepted codes stay valid across restarts.** TokenShare saves a network identity in `~/.tokenshare/identity.key`, so codes you already sent keep working after you restart the app. Revoking a friend, or the **Sharing on** switch, ends access. Upgrading from v0.3.0 still requires new codes because the protocol changed.
 - **Borrowing sends your project through your git remote.** That includes uncommitted changes, to whoever controls that remote (in practice, your friend). Don't borrow on a project with secrets you don't want on that remote.
 - **Connections are peer-to-peer and encrypted.** TokenShare uses [Iroh](https://www.iroh.computer) (QUIC with hole punching and relay fallback). Iroh's public relay servers only help two machines find each other and forward encrypted packets when a direct connection isn't possible.
+- **The local helper port is locked down.** The local daemon listens only on `127.0.0.1` and requires the secret in `~/.tokenshare/local.key`; web pages can't use it. The window is sandboxed and talks to the backend only through a narrow preload bridge.
+
+## Troubleshooting
+
+Start with the log and the checks:
+
+- **Log:** `~/.tokenshare/logs/tokenshare.log` on macOS, `%USERPROFILE%\.tokenshare\logs\tokenshare.log` on Windows. Codes and API keys are hidden.
+- **Checks:** run `tokenshare doctor --json` by its full path (see above), or press **Copy prompt for agent** in TokenShare or in an error message.
+- **Everything else:** `tokenshare guide` explains the pieces and every command.
+
+Common problems:
+
+- **"This code came from a different version of TokenShare."** One of you is on v0.3.0 and the other on v0.4.0. Both update to v0.4.0, then make a new code. v0.3.0 codes can't be carried across.
+- **"This page only works inside the TokenShare desktop app."** You opened the UI in a browser, or the app's files are missing. Run TokenShare from its installed app (`npm run build` first if running from source).
+- **A borrowed tool doesn't appear in T3 Code.** Make sure T3 Code has been opened once on that computer, then run `tokenshare repair-t3`. It edits only TokenShare's entries in `~/.t3/userdata/settings.json` and keeps the first backup as `settings.json.tokenshare.bak`. In T3 Code's settings, open Providers → Usage providers and check TokenShare's HTTP source is on; the address is on the board's Settings sheet.
+- **Borrowed tools or shared quotas aren't updating.** TokenShare must be open on both computers and **Sharing on** must be on for the lender. Check both are online; Iroh needs outgoing HTTPS and UDP. `tokenshare doctor --goal borrow` asks the friend's computer through the running app.
+- **TokenShare says its port is busy.** The local daemon uses port `4242` by default (`daemonPort` in `state.json`), and retries every five seconds while another program holds it. Close that program, or quit TokenShare, change `daemonPort` in `state.json`, open it again and run `tokenshare repair-t3`. On Windows an excluded port range can block it; `netsh interface ipv4 show excludedportrange protocol=tcp` shows it.
+- **macOS won't open the app.** Make sure it's in **Applications** and open it from there, then allow it once in **System Settings → Privacy & Security → Open Anyway**. It is ad-hoc signed, not notarized.
+- **Claude Code can't be shared.** Claude Code sharing needs Node.js 22 or newer (with npm, which Node includes) and the 380 MB add-on in `~/.tokenshare/tools/claude/<version>/`. Download it from Settings or with `tokenshare setup --goal share --install-claude-addon`. Sign in by running `claude` once; OpenCode uses `opencode auth login`.
+- **TokenShare shows a saved-data warning.** `state.json` couldn't be read, so the old file was copied to `state.unreadable-<timestamp>.json` and a fresh state loaded. Don't delete that copy: it still has your codes and squads. Fix its JSON or restore it with TokenShare closed; `tokenshare doctor` reports the same warning.
+- **You want to go back to v0.3.0.** Quit TokenShare, keep a copy of `state.json`, then copy `state.v030.json` to `state.json` (the old app expects its original file). Remember both friends must be on the same version to share codes.
 
 ## Build from source
 
 To build or change TokenShare you need:
 
-- Rust (stable, via [rustup](https://rustup.rs)) and Node.js 20+ with npm
-- Git
-- On Linux, Tauri's system dependencies ([listed here](https://v2.tauri.app/start/prerequisites/))
+- **Node.js 22 or newer** (with npm) and Git
+- On macOS: Apple's command line tools (`xcode-select --install`)
 
-From the repo root, one command installs frontend dependencies, builds the shim, and launches the app in development mode:
+There is no Rust toolchain and no Cargo build. The Electron shell and the scripts bundled into `dist-app/` are built by `scripts/build.mjs` with esbuild; the UI is built by Vite.
+
+From the repo root:
 
 ```powershell
-npm run quickstart          # picks quickstart.ps1 on Windows, quickstart.sh elsewhere
+npm ci
+npm start          # build the UI and app bundles, then launch Electron
 ```
 
 | Task | Command |
 | --- | --- |
-| Run all Rust tests | `cargo test --workspace` |
-| Run the three opt-in live checks (real `claude` CLI, real tools, two nodes over the public relay; needs accounts and network) | `cargo test --workspace -- --ignored` |
-| Type-check and build the UI | `npm run build` |
-| Build an installer for this computer into `target/release/bundle/` (`nsis/` on Windows, `dmg/` on macOS) | `npm run installer` |
-| Run the desktop app in dev mode | `npm run tauri dev` |
+| Install dependencies exactly from the lockfile | `npm ci` |
+| Type-check everything (UI, Electron, backend, tests) | `npm run typecheck` |
+| Run the automated unit and component tests | `npm test` |
+| Build the UI (`dist/`) and app bundles (`dist-app/`) | `npm run build` |
+| Build the app bundles only (connector and command) | `npm run build:app` |
+| Build the UI only | `npm run build:ui` |
+| Run the two-computer end-to-end tests over real Iroh and real git | `npm run test:e2e` |
+| Run the desktop app in development after building | `npm start` |
+| Preview the UI in a browser with sample data | `npm run dev` |
+| Build installers into `release/` (dmg arm64 on macOS, NSIS setup exe on Windows) | `npm run dist` |
 
-`cargo test --workspace` runs over 50 automated tests, including a full lender-and-borrower session over two local TokenShare nodes (needs Node.js and git).
+`npm run test:e2e` rebuilds `dist-app/` itself, needs network access for Iroh, uses temporary folders, and runs one test file at a time. `npm run dist` runs the full `npm run build` and then electron-builder from `electron-builder.yml`; pass `-- --publish never` to `npm run dist` to build without any chance of uploading. The macOS build uses ad-hoc signing (`mac.identity: "-"` in `electron-builder.yml`) and disabled hardened runtime, matching how v0.3.0 signed its `.dmg`.
+
+To try things without touching your real data, set `TOKENSHARE_HOME` to a temporary folder; `T3CODE_HOME` moves T3 Code's folder the same way. Tests and isolated copies use temporary directories.
 
 ### Project layout
 
 | Path | What it is |
 | --- | --- |
-| `crates/tokenshare-core` | Grant policy and limits, `TS-...` codes, T3 Code quota format and `settings.json` patcher, shadow-ref git sync, shared ledger |
-| `crates/tokenshare-p2p` | Iroh node, lender sessions and worktree tool runner, quota reader, local HTTP/WebSocket daemon on `127.0.0.1:4242` |
-| `crates/tokenshare-cli` | The `tokenshare` command: checks, setup and repair |
-| `crates/tokenshare-shim` | Small CLI that T3 Code starts for a borrowed provider; bridges ACP over stdio to the local daemon |
-| `src-tauri` | Tauri v2 desktop app: tray, startup, commands, saved state in `~/.tokenshare/` |
-| `src` | React + TypeScript UI: the board and its sheets |
-| `AGENT_SETUP.md` | Setup and troubleshooting guide for agents, also printed by `tokenshare guide` |
+| `backend/` | Backend in strict TypeScript with no Electron imports: grant policy, share codes, squads, usage ledger, quota readings, git sync, ACP runner, tool discovery/setup, Iroh peer layer, local daemon, T3 Code settings, doctor checks, CLI and connector |
+| `electron/` | Electron shell: window, tray, single instance, close-to-tray, start-with-computer, narrow preload bridge (`main.ts`, `preload.ts`) |
+| `src/` | React + TypeScript + Vite + Tailwind UI: the board and its sheets |
+| `scripts/build.mjs` | Bundles `electron/main.ts`, `electron/preload.ts`, `backend/shim/main.ts` and `backend/cli/main.ts` into `dist-app/*.cjs` with esbuild |
+| `test/` | End-to-end tests for two isolated TokenShare copies over real Iroh, with a fake ACP tool and a real git remote |
+| `electron-builder.yml` | Packaging config: app id, files, icons, Windows NSIS x64, macOS DMG arm64 with ad-hoc signing |
+| `build/` | App icons used by the tray and installers |
+| `AGENT_SETUP.md` | Setup and troubleshooting guide for agents; `tokenshare guide` prints the same guidance |
 | `docs/SPEC.md` | Design specification |
 | `DESIGN.md` | Colors, type and layout rules |
 
 ## Status
 
-TokenShare is **0.3.0** and early. What has been checked and what hasn't:
+TokenShare is **0.4.0** and early. What has been checked and what hasn't:
 
-- **Built and tested on Windows 11, x64.** Percentage shares, multi-tool codes and squads are new in 0.2.0 and covered by automated tests, but not yet used by hand between real people.
-- **Setup with an agent is new in 0.3.0.** The `tokenshare` command and the setup screen were tried on a computer that already had the tools. An agent hasn't yet done a full setup on a clean one.
-- **macOS has not been tried by hand on a Mac.** A GitHub Actions job runs the tests and builds the `.dmg` for Apple Silicon.
-- **Linux builds from source but is untested by us.**
-- **Sharing is covered by automated two-computer tests**, including a lender restart while a code is already in use. It has not yet been tried by hand between two separate computers, and redeeming a code into T3 Code on another person's machine has not been tested end to end.
-- **No sandbox**, no code signing, and no installer for Linux.
+- **Windows x64 and Apple Silicon macOS are the only targets.** The TypeScript + Electron rewrite is covered by unit tests and by automated two-computer end-to-end tests over real Iroh and git. The GitHub Actions workflow builds and tests both platforms.
+- **v0.4.0 hasn't yet been tried by hand between two separate computers.** Treat it as early until it has been tried that way; v0.3.0's real-world testing does not carry over to the new protocol.
+- **macOS is built by CI but not yet tried by hand on a Mac.** The `.dmg` is ad-hoc signed, not notarized.
+- **No sandbox, no Apple Developer ID or Windows code signing, and no Linux or Intel Mac build.**
 
 ## License
 

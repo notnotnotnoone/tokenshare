@@ -19,6 +19,11 @@ extraResources:
 mac:
   category: public.app-category.developer-tools
   icon: build/icon.icns
+  # Ad-hoc signature, like v0.3.0 (Tauri "signingIdentity": "-"). Apple Silicon requires a valid
+  # signature to launch at all, and this needs no Apple developer account.
+  identity: "-"
+  # Ad-hoc signatures have no Apple Team ID; hardened runtime would reject Electron's pre-signed frameworks.
+  hardenedRuntime: false
   target:
     - target: dmg
       arch:
