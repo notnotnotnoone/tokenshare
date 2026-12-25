@@ -18,5 +18,9 @@ tokenshare-core = { path = "../tokenshare-core" }
 tracing.workspace = true
 uuid.workspace = true
 
+# Iroh's netwatch needs socket2's raw sockets on macOS but doesn't ask for them.
+[target.'cfg(target_os = "macos")'.dependencies]
+socket2 = { version = "0.5", features = ["all"] }
+
 [dev-dependencies]
 tempfile.workspace = true
