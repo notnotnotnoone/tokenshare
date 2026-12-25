@@ -1,7 +1,7 @@
 # Status: TypeScript + Electron rewrite (0.4.1)
 
 Branch `rewrite/typescript`, from `master` (= v0.3.0). `master` is left alone. The published copy of
-this branch is `release/v0.4.0`: the same commits without the internal audit notes.
+this branch is `release/v0.4.1`: the same commits without the internal audit notes.
 
 ## Next
 
