@@ -41,7 +41,7 @@ Each person needs:
 Click **Set up for me**. It takes about 40 seconds on a normal connection and:
 
 - checks that T3 Code is installed;
-- finds Claude Code and OpenCode, asks before downloading the Claude Code add-on (about 380 MB, installed into TokenShare's own folder, nothing global), and starts each tool in an empty session to make sure it works;
+- finds Claude Code and OpenCode, asks before downloading the Claude Code add-on (about 380 MB, installed into TokenShare's own folder, nothing global), and starts each tool in an empty session to make sure it works. The add-on then updates itself, so friends get new Claude models;
 - offers to keep TokenShare running in the tray when you close the window and to start it with your computer;
 - explains what sharing means before you make your first code.
 

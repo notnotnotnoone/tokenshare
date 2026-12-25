@@ -76,7 +76,7 @@ The first sync happens when a thread opens, then before every prompt that starts
 **What crosses the connection.** The lender swaps folder paths in ACP messages between the borrower's project and its copy. It accepts only the requests in `acp::is_shared`, only for threads that grant opened, and drops the borrower's MCP servers, extra folders and `_meta` options. New prompts are checked against the grant; a turn already running may finish.
 
 ### 4.2.1 Tools and setup
-`tools.rs` finds programs on `PATH` and in the usual install folders (including npm's `.cmd` files on Windows). Testing a tool starts it, opens an empty session and sends no prompt. Claude Code runs through `@agentclientprotocol/claude-agent-acp`, pinned and installed into `~/.tokenshare/tools` with install scripts turned off.
+`tools.rs` finds programs on `PATH` and in the usual install folders (including npm's `.cmd` files on Windows). Testing a tool starts it, opens an empty session and sends no prompt. Claude Code runs through `@agentclientprotocol/claude-agent-acp`, installed into `~/.tokenshare/tools/claude/<version>` with install scripts turned off. The helper brings its own Claude Code, which decides the models friends see, so once it is installed TokenShare looks for a new release at startup and once a day. A new one is used only after it has opened a session; the one before it is kept.
 
 ### 4.3 Grant Policy & T3 `/quotas` Schema
 Each grant has:
