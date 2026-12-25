@@ -1,4 +1,4 @@
-name: macOS
+name: Build
 
 on:
   push:
@@ -18,10 +18,18 @@ jobs:
       matrix:
         include:
           - runner: macos-15
-            name: apple-silicon
+            name: macos-apple-silicon
+            files: target/release/bundle/dmg/*.dmg
           - runner: macos-15-intel
-            name: intel
+            name: macos-intel
+            files: target/release/bundle/dmg/*.dmg
+          - runner: windows-2022
+            name: windows
+            files: target/release/bundle/nsis/*-setup.exe
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,11 +46,11 @@ jobs:
       - run: npm run installer
       - uses: actions/upload-artifact@v4
         with:
-          name: TokenShare-macos-${{ matrix.name }}
-          path: target/release/bundle/dmg/*.dmg
+          name: TokenShare-${{ matrix.name }}
+          path: ${{ matrix.files }}
           if-no-files-found: error
       - if: github.event_name == 'release'
-        run: gh release upload "$TAG" target/release/bundle/dmg/*.dmg --clobber
+        run: gh release upload "$TAG" ${{ matrix.files }} --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
