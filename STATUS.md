@@ -6,11 +6,14 @@ this branch is `release/v0.4.0`: the same commits without the internal audit not
 ## Next
 
 1. Try 0.4.0 between two real computers, ideally one Windows and one Mac.
-2. If it works, `gh release edit v0.4.0 --prerelease=false --latest`, then bring `master` up to date
-   so the front page links to 0.4.0.
-3. The low-priority review findings left over are in the local audit notes.
+2. Decide on the in-app update button. It was written for 0.3.0 but never shipped or ported (commit
+   `c6a35cf` on `t3/t3-opus-5-6-visibility`, Tauri). Adding it before friends install 0.4.0 saves
+   them a second manual install.
+3. Bring `master` up to date: its front page still describes 0.3.0, though its download link now
+   gives 0.4.0. Needs the owner's OK.
+4. The low-priority review findings left over are in the local audit notes.
 
-v0.4.0 is published as a pre-release. v0.3.0 has no auto-updater, so nothing installs by itself.
+v0.4.0 is the latest release on GitHub. v0.3.0 has no auto-updater, so nothing installs by itself.
 
 ## Layout
 
