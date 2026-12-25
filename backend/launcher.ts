@@ -1,0 +1,84 @@
+// The connector and the `tokenshare` command, as small scripts that run the app's own binary as Node.
+import { promises as fs } from "node:fs";
+import { join } from "node:path";
+import type { Launcher } from "./host";
+import { writeAtomic } from "./util";
+
+export interface LauncherPaths {
+  connector: string;
+  cli: string;
+}
+
+function checkText(label: string, value: string): void {
+  if (value.includes("\0") || value.includes("\n") || value.includes("\r")) {
+    throw new Error(`${label} can't contain line breaks or null characters.`);
+  }
+}
+
+function checkEnv(env: Record<string, string>): void {
+  for (const [key, value] of Object.entries(env)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error(`Invalid environment variable name: ${key}`);
+    checkText(key, value);
+  }
+}
+
+/** `%` is expanded even inside quotes in a batch file, so double it for a literal percent sign. */
+const batchValue = (value: string) => value.replace(/%/g, "%%");
+
+function batchScript(launcher: Launcher, script: string): string {
+  checkEnv(launcher.env);
+  checkText("nodeExec", launcher.nodeExec);
+  checkText("script", script);
+  const values: [string, string][] = [["nodeExec", launcher.nodeExec], ["script", script], ...Object.entries(launcher.env)];
+  for (const [label, value] of values) {
+    if (value.includes('"')) throw new Error(`${label} can't contain a double quote.`);
+  }
+  const env = Object.entries(launcher.env).map(([key, value]) => `set "${key}=${batchValue(value)}"`);
+  return [
+    "@echo off",
+    "setlocal",
+    ...env,
+    `"${batchValue(launcher.nodeExec)}" "${batchValue(script)}" %*`,
+    "exit /b %ERRORLEVEL%",
+    "",
+  ].join("\r\n");
+}
+
+function shQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function shScript(launcher: Launcher, script: string): string {
+  checkEnv(launcher.env);
+  checkText("nodeExec", launcher.nodeExec);
+  checkText("script", script);
+  const lines = ["#!/bin/sh"];
+  for (const [key, value] of Object.entries(launcher.env)) lines.push(`export ${key}=${shQuote(value)}`);
+  lines.push(`exec ${shQuote(launcher.nodeExec)} ${shQuote(script)} "$@"`);
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Writes `<dataDir>/bin/tokenshare-connector` and `<dataDir>/bin/tokenshare`
+ * (`.cmd` on Windows) and returns their paths.
+ */
+export async function writeLaunchers(
+  dataDir: string,
+  launcher: Launcher,
+  platform: NodeJS.Platform = process.platform,
+): Promise<LauncherPaths> {
+  const windows = platform === "win32";
+  const suffix = windows ? ".cmd" : "";
+  const binDir = join(dataDir, "bin");
+  await fs.mkdir(binDir, { recursive: true, mode: 0o700 });
+  const connector = join(binDir, `tokenshare-connector${suffix}`);
+  const cli = join(binDir, `tokenshare${suffix}`);
+  const render = (script: string) => (windows ? batchScript(launcher, script) : shScript(launcher, script));
+  await writeAtomic(connector, render(launcher.shimScript), windows ? 0o600 : 0o755);
+  await writeAtomic(cli, render(launcher.cliScript), windows ? 0o600 : 0o755);
+  if (!windows) {
+    await fs.chmod(connector, 0o755);
+    await fs.chmod(cli, 0o755);
+  }
+  return { connector, cli };
+}

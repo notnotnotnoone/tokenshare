@@ -1,0 +1,50 @@
+appId: dev.tokenshare.app
+productName: TokenShare
+directories:
+  output: release
+  buildResources: build
+# The connector and CLI run the app's own binary with ELECTRON_RUN_AS_NODE=1 on dist-app/*.cjs.
+# Leaving the app unpacked keeps those scripts as real files the binary can run.
+asar: false
+files:
+  - dist/**/*
+  - dist-app/**/*
+  - package.json
+# The iroh binary ships prebuilt for each platform.
+npmRebuild: false
+# The tray needs the icon at runtime; build/ itself is not copied into the app.
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.icns
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  files:
+    - "!node_modules/@number0/iroh-darwin-x64{,/**/*}"
+    - "!node_modules/@number0/iroh-win32-*{,/**/*}"
+    - "!node_modules/@number0/iroh-linux-*{,/**/*}"
+    - "!node_modules/@number0/iroh-android-*{,/**/*}"
+    - "!node_modules/@number0/iroh-freebsd-*{,/**/*}"
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  files:
+    - "!node_modules/@number0/iroh-darwin-*{,/**/*}"
+    - "!node_modules/@number0/iroh-win32-arm64-msvc{,/**/*}"
+    - "!node_modules/@number0/iroh-linux-*{,/**/*}"
+    - "!node_modules/@number0/iroh-android-*{,/**/*}"
+    - "!node_modules/@number0/iroh-freebsd-*{,/**/*}"
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: TokenShare-${version}-setup.${ext}
+dmg:
+  artifactName: TokenShare-${version}-${arch}.${ext}
