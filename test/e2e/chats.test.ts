@@ -1,7 +1,7 @@
 // Friends' chats between two real copies: only with a yes, live, stoppable, and gone after a no.
 import { existsSync, promises as fs } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { ChatPage, ChatSummary, DashboardSnapshot, OwnTurnPage, TurnPage } from "../../src/types";
 import { removeDriverBundle } from "../support/build";
 import type { Copy } from "../support/copy";
@@ -25,6 +25,12 @@ describe("friends' chats", () => {
   const chats = () => world.a.invoke<ChatSummary[]>("get_chats");
   const chat = async (at = 0) => world.a.invoke<ChatPage>("get_chat", { chatId: (await chats())[at].id, epoch: null, since: 0 });
   const running = async () => (await board(world.a)).runningTurns;
+
+  // A turn left hanging by a failed test would make the next ones fail too.
+  afterEach(async () => {
+    for (const { id } of await running()) await world.a.invoke("stop_turn", { turnId: id });
+    await waitFor("every turn to end", async () => (await running()).length === 0, 20_000);
+  }, 30_000);
 
   async function lend(toolName: string, shareChats: boolean | null) {
     const tool = await addFakeTool(world.a, { displayName: toolName });
@@ -68,7 +74,11 @@ describe("friends' chats", () => {
   it("shows a running turn live and stops it, and tells the friend", async () => {
     const { client, grant, thread } = await lend("Second Agent", true);
     const turn = client.prompt(thread, "run npm test\nhang");
-    await waitFor("the chat", async () => (await running())[0]?.chatId != null, 20_000);
+    await waitFor("the step in the chat", async () => {
+      if ((await running())[0]?.chatId == null) return false;
+      const last = (await chat()).items.at(-1);
+      return last?.kind === "step" && last.status === "done";
+    }, 20_000);
     const live = await chat();
     expect(live.chat.running).toMatchObject({ now: "Thinking" });
     expect(live.items.at(-1)).toMatchObject({ kind: "step", command: "npm test", status: "done" });
@@ -107,6 +117,7 @@ describe("friends' chats", () => {
       expect(JSON.stringify(update)).not.toContain(`"tokenshare/picture"`);
       await world.a.invoke("stop_turn", { turnId: (await running())[0].id });
       await turn;
+      await waitFor("the turn to end", async () => (await running()).length === 0, 20_000);
       expect(existsSync(join(world.project.dir, `${how}.png`))).toBe(true);
     }
     expect(await chats()).toHaveLength(0);
