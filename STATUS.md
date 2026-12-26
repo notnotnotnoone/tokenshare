@@ -19,6 +19,10 @@ On `feat/usage-history`, release 1 of `docs/plans/1.0.md`. Only the lender has t
 - Each limit says whether it will last until it resets.
 - Blocked tries to leave the shared project are counted.
 
+Checked on Windows: all tests, sample data in light and dark at both window sizes, and the real app
+lending to a second local copy. Not tried: two real computers, a Mac, a real T3 Code, touch, a screen
+reader or the packaged app.
+
 ## In 0.4.3
 
 - Borrowed tools work in T3 Code on Windows again. T3 Code refused them because TokenShare's entries

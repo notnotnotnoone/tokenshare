@@ -191,7 +191,7 @@ The safety floor for a friend is checked against this number for the tool you ar
 
 **How percent shares are counted.** Tools don't report what one turn costs as a percentage of your plan, so TokenShare watches your limit move. Whatever it rises by while a friend is running counts as theirs. If you use the same tool at the same moment, some of your use is counted as theirs, so a friend can get a little less than you offered. A turn already running is allowed to finish, so the last one can go over.
 
-**Who used what is partly worked out.** TokenShare knows what each friend's turn cost, and sees your limits move. "You" is what is left over, so it is an estimate. What was used while TokenShare was closed is shown apart, because nobody can tell whose it was.
+**Who used what is partly worked out.** TokenShare knows what each friend's turn cost, and sees your limits move. "You" is what is left over, so it is an estimate. What was used while TokenShare was closed, or before it kept a record, is shown apart, because nobody can tell whose it was.
 
 ## What you're agreeing to
 

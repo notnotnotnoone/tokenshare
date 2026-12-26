@@ -68,7 +68,8 @@ function Block({ share, small }: { share: Share; small?: boolean }) {
   return (
     <div
       className={`slab ${small ? "small" : ""} ${share.color ? "" : "rest"}`}
-      style={{ ...share.color, flexGrow: share.spent }}
+      // Below 1 in all, flex would leave part of the tile empty.
+      style={{ ...share.color, flexGrow: share.spent * 1000 }}
       title={`${share.name}: ${usd(share.spent)}`}
     >
       <span className="truncate">{share.name}</span>
