@@ -87,12 +87,20 @@ function fill(data: HistoryData, state: DashboardSnapshot, providerId: string, n
 
   // Bends the current limits to what the board says, so the parts and the whole agree.
   const inside = (row: UsageRow, kind: "session" | "weekly") => row.at >= ends[kind] - WINDOW_MS[kind];
-  const recent = (hoursAgo: number, who: Who, points: number, usd: number) => use(readAt - hoursAgo * HOUR_MS, 5 * MINUTE, who, points, usd);
-  recent(1.5, "you", 0.8, 0);
-  recent(1.1, FRIENDS[providerId]?.[0].who ?? "you", 1.6, 4);
-  recent(0.6, FRIENDS[providerId]?.[1]?.who ?? "you", 0.9, 2.4);
-  recent(0.4, "you", 0.5, 0);
-  recent(0.2, FRIENDS[providerId]?.[0].who ?? "you", 0.7, 1.9);
+  const recent = (hoursAgo: number, friend: Someone | undefined, points: number, usd: number, why: TurnReason | null = null) => {
+    const [at, ms] = [readAt - hoursAgo * HOUR_MS, 5 * MINUTE];
+    use(at, ms, friend?.who ?? "you", points, friend ? usd : 0);
+    if (!friend) return;
+    const { who, name } = friend;
+    const id = `sample-${providerId}-${data.turns.size}`;
+    data.loadTurn({ id, at, ms, who, name, grantId: "sample", providerId, tool, project: PROJECTS[0], model: null, usd, tokens: Math.round(usd * 290_000), steps: 23, end: why ? "failed" : "done", why });
+  };
+  const [first, second] = FRIENDS[providerId] ?? [];
+  recent(1.5, undefined, 0.8, 0);
+  recent(1.1, first, 1.6, 4);
+  recent(0.6, second, 0.9, 2.4, "connection");
+  recent(0.4, undefined, 0.5, 0);
+  recent(0.2, first, 0.7, 1.9);
   const scale = (list: UsageRow[], field: "session" | "weekly", want: number) => {
     const is = list.reduce((sum, row) => sum + row[field], 0);
     if (is > 0) for (const row of list) row[field] *= want / is;
