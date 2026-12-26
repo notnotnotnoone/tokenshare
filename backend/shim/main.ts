@@ -16,7 +16,7 @@ import {
   type Project,
   type SyncOptions,
 } from "../git/sync";
-import type { Log } from "../log";
+import { createLog, details, type Log } from "../log";
 import { LineBuffer } from "../net/lines";
 import { redact } from "../redact";
 import { defaultDataDir } from "../store";
@@ -170,11 +170,13 @@ function wsUrl(daemonUrl: string, grant: string): string {
   return `${base}/ws/acp/${encodeURIComponent(grant)}`;
 }
 
-interface StreamLogOptions {
-  stream: NodeJS.WritableStream;
-}
+/** Where the connector writes. T3 Code starts one per thread, so they share a file of their own. */
+const connectorLogPath = (dataDir: string) => join(dataDir, "logs", "connector.log");
 
-function streamLog({ stream }: StreamLogOptions): Log {
+/** To stderr, which T3 Code may show, and to the connector's log, which stays. */
+function connectorLog(stream: NodeJS.WritableStream, dataDir: string): Log {
+  const file = createLog(connectorLogPath(dataDir), false);
+  const mark = `[${process.pid}]`;
   const write = (message: string, error?: unknown) => {
     const detail = error === undefined ? "" : `: ${errorText(error)}`;
     try {
@@ -184,9 +186,16 @@ function streamLog({ stream }: StreamLogOptions): Log {
     }
   };
   return {
-    info: (message) => write(message),
-    warn: (message, error) => write(message, error),
-    error: (message, error) => write(message, error),
+    // Routine lines go to the file only: T3 Code can take stderr for trouble.
+    info: (message) => file.info(`${mark} ${message}`),
+    warn: (message, error) => {
+      write(message, error);
+      file.warn(`${mark} ${message}`, error);
+    },
+    error: (message, error) => {
+      write(message, error);
+      file.error(`${mark} ${message}`, error);
+    },
   };
 }
 
@@ -320,6 +329,7 @@ interface PendingRequest {
   rawId: unknown;
   method: string;
   thread: string | null;
+  startedAt: number;
 }
 
 interface TaskToken {
@@ -648,14 +658,38 @@ class Shim {
     return this.#opened;
   }
 
+  #note(what: string, fields: Parameters<typeof details>[0] = {}): string {
+    return what + details({ session: this.#sessionId, ...fields });
+  }
+
+  #logAnswer(pending: PendingRequest, reply: JsonObject): void {
+    const failed = reply.error !== undefined && reply.error !== null;
+    const fields = {
+      method: pending.method,
+      thread: pending.thread,
+      ms: Date.now() - pending.startedAt,
+      stopReason: objectOf(reply.result)?.stopReason as string | undefined,
+      error: failed ? this.#errorText(reply.error) || "no reason given" : undefined,
+    };
+    if (failed) this.#log.warn(this.#note("Request failed", fields));
+    else this.#log.info(this.#note("Request answered", fields));
+  }
+
   #newToken(kind: string): TaskToken {
     return { id: ++this.#taskSeq, kind };
   }
 
   #launch(token: TaskToken, work: Promise<unknown>): void {
+    const since = Date.now();
     void work.then(
-      (value) => this.#queue.push({ kind: "task", token, ok: true, value }),
-      (error) => this.#queue.push({ kind: "task", token, ok: false, error }),
+      (value) => {
+        this.#log.info(this.#note("Project uploaded", { for: token.kind, ms: Date.now() - since }));
+        this.#queue.push({ kind: "task", token, ok: true, value });
+      },
+      (error) => {
+        this.#log.warn(this.#note("Project upload failed", { for: token.kind, ms: Date.now() - since }), error);
+        this.#queue.push({ kind: "task", token, ok: false, error });
+      },
     );
   }
 
@@ -686,6 +720,7 @@ class Shim {
   async #showNotice(thread: string | null, why: string): Promise<void> {
     if (!thread) return;
     const clean = redact(why).replace(/[\s.]+$/, "");
+    this.#log.info(this.#note("Told the person in the chat", { thread, notice: clean }));
     const text = `\n\n**TokenShare:** ${clean}.\n\n`;
     await this.#writeJson(chatMessage(thread, text));
   }
@@ -732,6 +767,7 @@ class Shim {
       shadowRef: this.#shadowRef,
       commitOid: commit,
       gitRemoteUrl: sync.remoteUrl,
+      git: sync.gitFor(commit),
       acpSessionId: request.thread,
     });
     this.#syncWait = {
@@ -749,6 +785,7 @@ class Shim {
       shadowRef: this.#shadowRef,
       commitOid: commit,
       gitRemoteUrl: sync.remoteUrl,
+      git: sync.gitFor(commit),
       acpSessionId: request.thread,
     });
     this.#syncWait = { kind: "beforeOpen", request };
@@ -845,12 +882,14 @@ class Shim {
     const idle = ![...this.#pending.values()].some((request) => request.method === "session/prompt");
     const info = this.#infoOf(line, message);
     info.method = method;
+    this.#log.info(this.#note("T3 Code asked", { method, thread: info.thread, chars: line.length }));
     if (info.hasId && info.idKey) {
       this.#pending.set(info.idKey, {
         key: info.idKey,
         rawId: info.rawId,
         method: info.method,
         thread: info.thread,
+        startedAt: Date.now(),
       });
     }
     if (acp.opensSession(info.method) && idle) {
@@ -1034,6 +1073,7 @@ class Shim {
     const answer = await this.#fromLender(line);
     if (!answer) return;
     this.#pending.delete(answer.key);
+    this.#logAnswer(answer.pending, answer.reply);
     if (acp.opensSession(answer.pending.method) && answer.reply.error === undefined) this.#opened = true;
     await this.#writeJson(answer.reply);
   }
@@ -1042,6 +1082,7 @@ class Shim {
     const answer = await this.#fromLender(line);
     if (!answer) return;
     const { reply: message, key, pending } = answer;
+    this.#logAnswer(pending, message);
     if (message.error !== undefined && message.error !== null) {
       const why = this.#errorText(message.error);
       if (this.#inChat && ((pending.method === "initialize" && !this.#opened) || pending.method === "session/new")) {
@@ -1111,6 +1152,9 @@ class Shim {
 
   async #onSyncAck(ack: Extract<LenderFrame, { type: "syncAck" }>): Promise<void> {
     const wait = this.#syncWait!;
+    const synced = this.#note("Friend's computer synced the project", { step: wait.kind, ok: ack.ok, changed: ack.newCommitOid !== null, error: ack.error });
+    if (ack.ok) this.#log.info(synced);
+    else this.#log.warn(synced);
     if (wait.kind === "beforeOpen") {
       this.#syncWait = null;
       if (!ack.ok) {
@@ -1145,14 +1189,32 @@ class Shim {
       return;
     }
     const result = ack.newCommitOid;
+    let filesIn = true;
     if (result) {
+      filesIn = false;
       try {
         const applied = await wait.sync.bringBack(wait.base, String(result));
+        filesIn = !applied.conflicts.length && !applied.refused.length;
         const note = describeApplied(applied);
+        this.#log.info(this.#note("Added the changes to your files", { notice: note }));
         if (note) await this.#showNotice(wait.thread, note);
       } catch (error) {
         const why = redact(errorText(error) || "the changes couldn't be added to your files");
+        this.#log.warn(this.#note("Couldn't add the changes to your files"), error);
         await this.#showNotice(wait.thread, why);
+      }
+    }
+    // The files came back, but not what was done in git.
+    if (ack.error) await this.#showNotice(wait.thread, redact(ack.error));
+    if (ack.git) {
+      // After the files, so a commit never shows up here before what it holds.
+      try {
+        const notes = await wait.sync.adopt(wait.base, ack.git, filesIn);
+        this.#log.info(this.#note("Took in what was done in git", { notices: notes.length, pushes: ack.git.pushes.length, branches: ack.git.branches.length }));
+        if (notes.length) await this.#showNotice(wait.thread, notes.join("; "));
+      } catch (error) {
+        this.#log.warn(this.#note("Couldn't take in what was done in git"), error);
+        await this.#showNotice(wait.thread, redact(errorText(error)));
       }
     }
     this.#pending.delete(wait.pending.key);
@@ -1162,6 +1224,8 @@ class Shim {
 
   async #onFatal(why: string, extraUnopened: Array<{ rawId: unknown; method: string }> = []): Promise<RunResult> {
     const reason = redact(why);
+    const unanswered = [...this.#pending.values()].map((one) => one.method).join(",");
+    this.#log.warn(this.#note("The session broke off", { why: reason, unanswered: unanswered || undefined }));
     this.#clearOpeningTimer();
     const unopened = [...extraUnopened];
     for (const [key, request] of [...this.#pending]) {
@@ -1197,6 +1261,7 @@ class Shim {
       try {
         if (event.kind === "line") await this.#onLine(event.line);
         else if (event.kind === "end") {
+          this.#log.info(this.#note("T3 Code closed the session", { unanswered: this.#pending.size }));
           await this.#sendClose();
           return { code: 0 };
         } else if (event.kind === "lender") await this.#onLender(event.frame);
@@ -1265,9 +1330,11 @@ export interface ShimRunOptions {
 export async function runShim(options: ShimRunOptions): Promise<number> {
   const { args, io } = options;
   const errorStream = io.error ?? process.stderr;
-  const log = options.log ?? streamLog({ stream: errorStream });
-  const out = new Output(io.output);
   const dataDir = options.dataDir ?? defaultDataDir(options.env ?? process.env);
+  const log = options.log ?? connectorLog(errorStream, dataDir);
+  const out = new Output(io.output);
+  const since = Date.now();
+  log.info("Connector started" + details({ grant: args.grant, gitSync: !args.noGitSync }));
   const diagnose = howToDiagnose(args.grant, dataDir);
 
   let connection: Connection;
@@ -1275,6 +1342,7 @@ export async function runShim(options: ShimRunOptions): Promise<number> {
     connection = await connectShim(args, dataDir, diagnose);
   } catch (error) {
     const why = redact(errorText(error) || "TokenShare couldn't open this plan.");
+    log.warn("Couldn't open the plan" + details({ ms: Date.now() - since, why }));
     const queue = new EventQueue();
     const input = attachStdin(io.input, queue);
     try {
@@ -1287,6 +1355,7 @@ export async function runShim(options: ShimRunOptions): Promise<number> {
     return 1;
   }
 
+  log.info("Connected to the friend's computer" + details({ session: connection.sessionId, ms: Date.now() - since }));
   const input = attachStdin(io.input, connection.queue);
   const shim = new Shim(connection, out, log, { args, syncOptions: options.syncOptions }, diagnose);
   let result: RunResult;
@@ -1318,6 +1387,7 @@ export async function runShim(options: ShimRunOptions): Promise<number> {
     input.close();
     await shim.cleanUp();
   }
+  log.info("Connector finished" + details({ session: connection.sessionId, code: result.code, ms: Date.now() - since }));
   return result.code;
 }
 

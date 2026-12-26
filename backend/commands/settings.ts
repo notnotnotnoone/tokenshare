@@ -95,3 +95,11 @@ export async function acknowledgeStateRecovery(runtime: Runtime): Promise<void> 
   // Saving replaces the unreadable file with a good one, so the warning doesn't come back.
   await runtime.store.save();
 }
+
+/** Chooses what a friend's or group's Claude may use. Null goes back to not having chosen. */
+export async function setExtras(runtime: Runtime, { key, ids }: Args<"set_extras">): Promise<void> {
+  await runtime.store.update((state) => {
+    if (ids) state.extras[key] = [...new Set(ids)];
+    else delete state.extras[key];
+  });
+}

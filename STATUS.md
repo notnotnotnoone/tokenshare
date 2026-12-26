@@ -1,23 +1,28 @@
-# Status: TypeScript + Electron rewrite (0.4.2)
+# Status: TypeScript + Electron rewrite (0.4.3)
 
-`master` is what's released. v0.4.2 is the latest release on GitHub.
+`master` is what's released. v0.4.3 is the latest release on GitHub.
 
 In 0.4.2 squads became the people you share with, instead of a pool (`docs/squads-redesign.md`), and
 everyone in a squad sees how much the others have left. Tested on Windows with sample data and two
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
 
-## Going into 0.4.3
-
-Fixed on the `release/0.4.3` branch, not released yet. Put these in the release notes.
+## In 0.4.3
 
 - Borrowed tools work in T3 Code on Windows again. T3 Code refused them because TokenShare's entries
   started a `.cmd` file. Opening 0.4.3 corrects existing entries.
+- Git works on a borrowed tool: commits, branches and pushes land in the borrower's own repository,
+  under their name and sign-in. Both computers need 0.4.3.
+- A friend's session is kept to their project, without the lender's accounts, setup or connectors.
+- Skills and 21st.dev can be shared per group and per friend.
+- Claude turns that are stopped or cut off are charged for what they used. Before, a killed turn cost
+  nothing. Prices used for estimates are up to date.
+- Much more detailed logs of sessions, usage and syncing.
 
 ## Next
 
-1. Try 0.4.2 between two real computers, ideally one Windows and one Mac.
-2. Check that an installed 0.4.1 updates itself to 0.4.2. 0.4.0 and older install it by hand.
+1. Try 0.4.3 between two real computers, ideally one Windows and one Mac.
+2. Check that an installed 0.4.2 updates itself to 0.4.3. 0.4.0 and older install it by hand.
 3. The low-priority review findings left over are in the local audit notes.
 
 ## Layout

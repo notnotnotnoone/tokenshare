@@ -20,7 +20,7 @@ Ask which one if you don't know. They need different things.
 - **Creating codes, setting limits and switching sharing on.** These exist only in the window.
 - **Security prompts.** The app isn't code-signed. Windows SmartScreen will warn about the installer, and macOS Gatekeeper will ask about the ad-hoc-signed `.dmg` app. Tell the user why and let them decide. Don't turn those checks off, remove the quarantine flag or add antivirus exceptions.
 
-Before someone shares, make sure they know this: a friend's prompts run on their computer, signed in as them, with no sandbox. They should only share with people they trust.
+Before someone shares, make sure they know this: a friend's prompts run on their computer, on their plan. TokenShare keeps Claude to a copy of the friend's project and blocks files and commands that name anything outside it, but this is a guard and not a sandbox: a script the friend's tool runs could still open their files. They should only share with people they trust.
 
 ## Installing TokenShare
 
@@ -108,7 +108,7 @@ T3 Code ── starts ──> tokenshare-connector ── 127.0.0.1:4242 ──>
 - **The connector** is a launcher script the app writes. It runs the installed app binary with `ELECTRON_RUN_AS_NODE=1` on the app's own `dist-app/shim.cjs`, reads `local.key`, opens a WebSocket to the local daemon, and carries ACP JSON-RPC and git sync between T3 Code and the running app. The app must be installed and open.
 - **The settings file** is `~/.t3/userdata/settings.json`, or under `$T3CODE_HOME` if that is set. `repair-t3` keeps the first pre-TokenShare backup next to it as `settings.json.tokenshare.bak` and only edits entries whose ids start with `ts-`.
 - **The app has to be open on both computers.** Its local port `4242` also has to be free. If another program holds it, TokenShare keeps trying every five seconds and takes it once it's free; the board and `doctor` say when it can't. Change `daemonPort` in `state.json` (with the app closed), reopen, then run `repair-t3` to move it.
-- **Projects travel through git.** The project needs an `origin` remote that both people can push to. Without one, a session still opens, but the friend's computer can't see the files; the chat says so. Uncommitted changes are included, but the user's branch, index and staging area are left alone. Conflicts are left as the user has them; the friend's version is saved as a patch in the project's `.git` folder.
+- **Projects travel through git.** The project needs an `origin` remote that both people can push to. Without one, a session still opens, but the friend's computer can't see the files; the chat says so. Uncommitted changes are included, but the user's branch and staging area only change when the tool made commits. Those, with any branches and tags, are added to the user's repository after the turn, and pushes are made from the user's own computer with their own sign-in. If a branch changed in the meantime, the commits go on `tokenshare/<branch>`. Conflicts are left as the user has them; the friend's version is saved as a patch in the project's `.git` folder.
 - **Sharing Claude Code** needs Node.js 22 or newer (with npm) and the 380 MB add-on, kept under `~/.tokenshare/tools/claude/<version>/`; the app updates it at startup and once a day. OpenCode needs neither.
 - **Local tools** are found on `PATH` and in usual install folders (including npm's `.cmd` shims on Windows). Only tools that passed a test (started, opened an empty session, sent no prompt) can be shared. A custom ACP command can be added under Settings.
 

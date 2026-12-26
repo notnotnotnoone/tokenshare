@@ -72,7 +72,7 @@ export function SetupSheet({
     <Sheet title="Set up TokenShare" locked={working} onClose={done ? onDone : onClose}>
       <h2 aria-live="polite">{heading}</h2>
       <p>
-        When you share, your friend's prompts run on this computer, signed in as you. They can have the tool read and change files here, so only share
+        When you share, your friend's prompts run on this computer, on your plan. They're kept to a copy of their project, but not sandboxed, so only share
         with people you trust.
       </p>
 

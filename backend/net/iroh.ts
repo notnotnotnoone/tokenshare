@@ -147,8 +147,14 @@ export async function startIroh({ secretKey, protocols, log }: IrohOptions): Pro
             continue;
           }
           incoming += 1;
-          void answer(next, handlers)
-            .catch((error) => log.warn("A connection from a peer failed", error))
+          // Nobody has proved who they are until the handshake is over, so the address is all there is.
+          let from = "unknown";
+          void next
+            .remoteAddr()
+            .then((addr) => (from = JSON.stringify(addr)))
+            .catch(() => {})
+            .then(() => answer(next, handlers))
+            .catch((error) => log.warn(`A connection from a peer failed (from ${from})`, error))
             .finally(() => (incoming -= 1));
         }
       })().catch((error) => closed || log.error("Stopped answering peers", error));

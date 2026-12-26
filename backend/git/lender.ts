@@ -7,13 +7,19 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { silentLog } from "../log";
 import { renameRetrying, serial } from "../util";
 import { safePath } from "./apply";
-import { alternateUrl, checkRemoteUrl, isOid, isSessionId, shadowRefName, withoutCredentials } from "./remote";
+import { alternateUrl, checkRemoteUrl, historyRefs, isOid, isSessionId, shadowRefName, withoutCredentials } from "./remote";
 import {
   addAll, config, copyIndex, exists, gitAt, GitError, NETWORK, quietSsh, reason, removeFolder, signInProblem,
   SyncError, unlockIndex, type Git, type SyncOptions,
 } from "./run";
 
+import {
+  detachWorkspace, objectsOf, openWorkspace, workspaceChange, workspaceObjects, type CopyGit, type GitChange, type Workspace,
+} from "./workspace";
+
 export const copiesDir = (dataDir: string) => join(dataDir, "worktrees");
+/** Each copy's own git repository, kept out of the copy so it is never taken for a project file. */
+const spacesDir = (dataDir: string) => join(dataDir, "gits");
 const reposDir = (dataDir: string) => join(dataDir, "repos");
 
 /** Unused cached projects are deleted after this long. */
@@ -99,6 +105,8 @@ export interface CopyRequest {
   remoteUrl: string;
   shadowRef: string;
   commit: string;
+  /** Their branch and name, so git works in the copy. Older versions don't send it. */
+  git?: CopyGit | null;
 }
 
 export interface LenderCopies {
@@ -108,6 +116,8 @@ export interface LenderCopies {
   prepare(request: CopyRequest): Promise<string>;
   /** Pushes back what the tool changed since `prepare`. Null if it changed nothing. */
   commit(name: string): Promise<string | null>;
+  /** What the tool did to git since `prepare`, sent where the borrower can fetch it. Null if nothing. */
+  history(name: string): Promise<GitChange | null>;
   /** Stops whatever is downloading and removes this session's copies. */
   close(): Promise<void>;
   /** Takes the session's ref off the shared remote. Needs the network, so call it after `close`. */
@@ -126,6 +136,9 @@ export function lenderCopies(
   const names = new Map<string, Set<string>>();
   const ready = new Map<string, { bare: string; admin: string; url: string; base: string }>();
   const remotes = new Map<string, string>();
+  const spaces = new Map<string, Workspace>();
+  /** Refs of ours on the shared remote, by project. */
+  const waiting = new Map<string, Set<string>>();
   const settled = settings(dataDir);
   const copyOf = (name: string) => {
     if (!isSessionId(name)) throw new SyncError("invalid session id");
@@ -180,8 +193,8 @@ export function lenderCopies(
         }
       };
       const fetch = async () => {
-        await git(["fetch", "--no-write-fetch-head", "--no-tags", "--no-recurse-submodules", "--quiet", "--",
-          address, `+${ref}:${ref}`], { extraEnv });
+        await git(["fetch", "--no-write-fetch-head", "--no-tags", "--no-recurse-submodules", "--quiet", "--prune", "--",
+          address, `+${ref}:${ref}`, "+refs/heads/*:refs/origin/*", "+refs/tags/*:refs/tags/*"], { extraEnv });
       };
 
       const healthy = await git.line(["rev-parse", "--is-bare-repository"]).then((said) => said === "true", () => false);
@@ -281,6 +294,26 @@ export function lenderCopies(
     }
   }
 
+  async function history(name: string): Promise<GitChange | null> {
+    const copy = ready.get(name);
+    const space = spaces.get(name);
+    if (!copy || !space) return null;
+    const change = await workspaceChange(space, settled, options, stop.signal);
+    if (!change) return null;
+    const refs = objectsOf(change).map((oid, i) => [oid, `${historyRefs(sessionId)}${i}`]);
+    if (refs.length) {
+      const bare = gitAt([...NETWORK, `--git-dir=${copy.bare}`, ...config(settled)], options, stop.signal);
+      const ours = waiting.get(copy.bare) ?? waiting.set(copy.bare, new Set()).get(copy.bare)!;
+      for (const [, there] of refs) ours.add(there);
+      await bare(
+        ["push", "--force", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", "--quiet", "--",
+          copy.url, ...refs.map(([oid, there]) => `${oid}:${there}`)],
+        { extraEnv: { ...(await quietSsh(bare, options)), ...workspaceObjects(space) } },
+      );
+    }
+    return change;
+  }
+
   const forget = (bare: string) =>
     locked(bare, async () => {
       const git = inBare(bare);
@@ -331,7 +364,7 @@ export function lenderCopies(
       });
     },
 
-    async prepare({ name, remoteUrl, shadowRef, commit: wanted }) {
+    async prepare({ name, remoteUrl, shadowRef, commit: wanted, git: theirs }) {
       // Refuse before anything is created.
       const folder = copyOf(name);
       if (shadowRef !== ref) throw new SyncError("invalid session id");
@@ -344,7 +377,27 @@ export function lenderCopies(
         const { bare, url: used } = await download(url, wanted);
         remotes.set(bare, used);
         claim(folder);
-        const admin = await locked(bare, () => locked(folder, () => checkOut(folder, bare, wanted)));
+        const dir = join(spacesDir(dataDir), name);
+        spaces.delete(name);
+        const admin = await locked(bare, () =>
+          locked(folder, async () => {
+            await detachWorkspace(dir, folder);
+            const own = await checkOut(folder, bare, wanted);
+            if (theirs) {
+              const head = await inBare(bare).line(["rev-parse", `${wanted}^1`]);
+              const place = { dir, folder, admin: own, bare, head, url, git: theirs, settled };
+              // The files matter more: without this, git in the copy only shows a snapshot.
+              await openWorkspace(place, options, stop.signal).then(
+                (space) => spaces.set(name, space),
+                async (error) => {
+                  log.warn("git couldn't be set up in a project copy", error);
+                  await detachWorkspace(dir, folder);
+                },
+              );
+            }
+            return own;
+          }),
+        );
         // A thread opened in a subfolder that git doesn't keep still needs it to be there.
         for (const inside of opened(name)) await fs.mkdir(inside, { recursive: true });
         ready.set(name, { bare, admin, url: used, base: wanted });
@@ -354,6 +407,8 @@ export function lenderCopies(
 
     commit: (name) => queue(() => commit(name)).catch(explain),
 
+    history: (name) => queue(() => history(name)).catch(explain),
+
     async close() {
       stop.abort();
       await queue(async () => {
@@ -361,12 +416,14 @@ export function lenderCopies(
           const folder = copyOf(name);
           const bare = ready.get(name)?.bare;
           const claimed = claim(folder);
+          await removeFolder(join(spacesDir(dataDir), name));
           if (!(await locked(folder, () => removeFolder(folder)))) {
             removeLater(folder, claimed, options.retryRemoveMs ?? RETRY_REMOVE_MS, bare);
           }
         }
         for (const bare of remotes.keys()) await forget(bare);
         ready.clear();
+        spaces.clear();
         names.clear();
       });
     },
@@ -375,7 +432,8 @@ export function lenderCopies(
       await queue(async () => {
         for (const [bare, url] of remotes) {
           const git: Git = gitAt([...NETWORK, `--git-dir=${bare}`, ...config(settled)], options);
-          await git(["push", "--no-verify", "--quiet", "--", url, `:${ref}`], {
+          const left = [...(waiting.get(bare) ?? [])].map((one) => `:${one}`);
+          await git(["push", "--no-verify", "--quiet", "--", url, `:${ref}`, ...left], {
             extraEnv: await quietSsh(git, options),
             timeoutMs: 20_000,
           }).catch(() => {});
@@ -398,6 +456,9 @@ export async function sweepCopies(
   const list = (folder: string) => fs.readdir(folder).catch(() => [] as string[]);
   for (const name of await list(copiesDir(dataDir))) {
     if (!inUse.has(name)) await removeFolder(join(copiesDir(dataDir), name));
+  }
+  for (const name of await list(spacesDir(dataDir))) {
+    if (!inUse.has(name)) await removeFolder(join(spacesDir(dataDir), name));
   }
   for (const name of await list(reposDir(dataDir))) {
     const path = join(reposDir(dataDir), name);

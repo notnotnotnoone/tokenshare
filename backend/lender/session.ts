@@ -21,13 +21,14 @@ import {
   lenderCopies,
   shadowRefName,
   SyncError,
+  type GitChange,
   type LenderCopies,
 } from "../git/sync";
-import { silentLog, type Log } from "../log";
+import { details, silentLog, type Log } from "../log";
 import type { Channel, Network } from "../net/channel";
 import type { Turns } from "../quota/turns";
 import type { Store } from "../store";
-import { findTool } from "../tools";
+import { findProgram, findTool } from "../tools";
 import type { ActiveSession, BorrowedQuota, Grant, LocalProvider, SharedThread } from "../types";
 import { errorText, randomHex, shortName, sleep, withTimeout } from "../util";
 import {
@@ -40,7 +41,10 @@ import {
   type LenderFrame,
 } from "../wire";
 import { admit, judgeNow, shareEnded } from "./admit";
-import { Meter, type Charge, type Tally } from "./meter";
+import { boxDir, boxEnv, claudeMeta, guardPrompt, guardWorks, hideCommands, makeBox, removeBox, stopOwnServer, type Guard } from "./box";
+import { chosenExtras, NO_EXTRAS, prepareExtras, type SessionExtras } from "./extras";
+import { Meter, RAW_MESSAGE, type Charge, type Tally } from "./meter";
+import { TurnTrace } from "./trace";
 
 const NOT_FOUND = -32601;
 const REFUSED = -32029;
@@ -58,6 +62,8 @@ export const MAX_SESSIONS_PER_PEER = 8;
 /** A friend who makes new identities would otherwise get the per-friend limit again each time. */
 export const MAX_SESSIONS_PER_GRANT = 32;
 const REVOKE_CHECK_MS = 500;
+/** A message that takes longer than this to reach a friend is worth a line in the log. */
+const SLOW_SEND_MS = 2_000;
 /** How much a friend's computer may have waiting here before its session is closed. */
 const MAX_HELD = 2 * MAX_ACP_LINE;
 /** One running prompt per grant, so parallel prompts cannot spend past a tight budget at once. */
@@ -128,6 +134,8 @@ export interface LenderContext {
   now?: () => number;
   /** Environment for finding and starting the tool and running git. */
   env?: NodeJS.ProcessEnv;
+  /** The script that checks a friend's Claude before each tool call. Claude isn't lent without it. */
+  guardScript?: string;
   /** For tests only: accept local and file remotes in project sync. */
   allowLocalRemotes?: boolean;
   openingWaitMs?: number;
@@ -151,6 +159,7 @@ interface Prompt {
   thread: string;
   name: string;
   tally: Tally;
+  trace: TurnTrace;
   done: boolean;
 }
 
@@ -159,6 +168,7 @@ interface Pending {
   method: string;
   thread: string | null;
   name: string | null;
+  startedAt: number;
   prompt?: Prompt;
 }
 
@@ -204,6 +214,12 @@ class LenderSession {
   readonly #synced = new Set<string>();
   readonly #newNames: string[] = [];
   readonly #meter = new Meter();
+  readonly #box: string;
+  #guard: Guard | null = null;
+  #extras: SessionExtras = NO_EXTRAS;
+  /** Their version takes back commits and pushes, not only files. */
+  #gitWorks = false;
+  #stopServer: (() => Promise<void>) | null = null;
   #newNameSeq = 0;
   #child: AcpChildHandle | null = null;
   #pump: Promise<void> | null = null;
@@ -215,6 +231,12 @@ class LenderSession {
   #loopStopped = false;
   #closing = false;
   #cleanupStarted = false;
+  /** Why the session is over, for the log. The first reason is the real one. */
+  #ending: string | null = null;
+  #unsent = 0;
+  #turnCount = 0;
+  #charged = 0;
+  readonly #openedAt = Date.now();
 
   constructor(
     channel: Channel,
@@ -243,6 +265,7 @@ class LenderSession {
     this.#borrowerName = values.borrowerName;
     this.#initialQuota = values.quota;
     this.#planShare = values.planShare;
+    this.#box = boxDir(this.#store.dataDir, this.#hello.sessionId);
     this.#copiesApi = lenderCopies(this.#store.dataDir, this.#hello.sessionId, {
       log: this.#log,
       env: context.env,
@@ -250,11 +273,20 @@ class LenderSession {
     });
   }
 
+  #note(what: string, fields: Parameters<typeof details>[0] = {}): string {
+    return what + details({ session: this.#hello.sessionId, ...fields });
+  }
+
+  #endBecause(why: string): void {
+    this.#ending ??= why;
+  }
+
   async run(): Promise<void> {
     const startFolder = copiesDir(this.#store.dataDir);
     try {
       await fs.mkdir(startFolder, { recursive: true });
     } catch (error) {
+      this.#endBecause("the project copy folder couldn't be made");
       this.#log.error("Couldn't make the project copy folder", error);
       await this.#send(this.#toolProblem("wouldn't start")).catch(() => {});
       return;
@@ -265,21 +297,50 @@ class LenderSession {
       log: this.#log,
     });
     if (!launch) {
+      this.#endBecause("the tool isn't set up");
+      this.#log.warn(this.#note(`${this.#provider.displayName} isn't set up`));
       await this.#send(this.#toolProblem("isn't set up")).catch(() => {});
       return;
     }
+    const { kind } = this.#provider;
+    if (kind === "claudeCode") {
+      const node = findProgram("node", { env: this.#context.env });
+      const guard = node && this.#context.guardScript ? { node, script: this.#context.guardScript } : null;
+      if (!guardWorks(guard)) {
+        this.#endBecause("nothing could keep the session inside the project");
+        this.#log.error(this.#note("Claude isn't lent without its guard", { node, script: this.#context.guardScript }));
+        await this.#send(this.#toolProblem("can't be kept to your project")).catch(() => {});
+        return;
+      }
+      this.#guard = guard;
+    }
     try {
+      await makeBox(this.#box, this.#borrowerName);
+      const env = boxEnv(this.#context.env ?? process.env, this.#box, kind);
+      if (this.#guard) {
+        // Going without them is better than not starting.
+        this.#extras = await prepareExtras(this.#context.env ?? process.env, chosenExtras(this.#store.state, this.#liveGrant(), this.#peerId), this.#box).catch(
+          (error) => {
+            this.#log.warn(this.#note("Couldn't share skills with this session"), error);
+            return NO_EXTRAS;
+          },
+        );
+        this.#log.info(this.#note("Shared skills and connectors", { names: this.#extras.names.join(", ") || "none" }));
+      }
+      if (kind === "openCode") this.#stopServer = () => stopOwnServer(launch, this.#box, env);
       this.#child = await AcpChildHandle.spawn(launch, startFolder, {
         log: this.#log,
-        env: this.#context.env,
+        env,
       });
     } catch (error) {
+      this.#endBecause("the tool wouldn't start");
       this.#log.error(`Couldn't start ${this.#provider.displayName}`, error);
       await this.#send(this.#toolProblem("wouldn't start")).catch(() => {});
       return;
     }
     this.#log.info(
-      `Started session ${this.#hello.sessionId} for '${this.#borrowerName}' on '${this.#provider.displayName}'`,
+      `Started session ${this.#hello.sessionId} for '${this.#borrowerName}' on '${this.#provider.displayName}'` +
+        details({ grant: this.#grantId, peer: this.#peerId.slice(0, 10), pid: this.#child.pid, relayed: this.#channel.isRelayed() }),
     );
     await this.#send({ type: "ready", sessionId: this.#hello.sessionId, quota: this.#initialQuota });
     this.#pump = this.#pumpChild();
@@ -296,6 +357,7 @@ class LenderSession {
     if (this.#promptByThread.size === 0) return;
     if (!shareEnded(this.#store.state, this.#liveGrant(), this.#peerId)) return;
     clearInterval(this.#revokeCheck);
+    this.#endBecause("the share was taken back during a turn");
     const message = "Your friend has stopped sharing this with you.";
     const quota = this.#currentQuota();
     void this.#send(quota ? { type: "denied", message, quota } : { type: "error", message }).catch(() => {});
@@ -305,6 +367,8 @@ class LenderSession {
   async closeLocal(): Promise<void> {
     if (this.#cleanupStarted) return;
     this.#cleanupStarted = true;
+    this.#endBecause("unknown");
+    this.#log.info(this.#note("Session closing", { why: this.#ending, unsent: this.#unsent, runningTurns: this.#promptByThread.size }));
     clearInterval(this.#revokeCheck);
     this.#closing = true;
     this.#loopStopped = true;
@@ -314,6 +378,7 @@ class LenderSession {
     if (this.#child) {
       await this.#child.stop().catch((error) => this.#log.warn("Couldn't stop the tool", error));
     }
+    await this.#stopServer?.().catch((error) => this.#log.warn("Couldn't stop a session's OpenCode server", error));
     // Abort a download or push now that the tool is gone, so it cannot keep a folder open.
     const closingCopies = this.#copiesApi.close().catch((error) => {
       this.#log.warn("Couldn't remove a project copy", error);
@@ -328,8 +393,17 @@ class LenderSession {
     }
     this.#pending.clear();
     await closingCopies;
+    await removeBox(this.#box).catch((error) => this.#log.warn("Couldn't remove a session's temporary files", error));
     for (const name of this.#ownedNames) this.#store.foldersInUse.delete(name);
     this.#ownedNames.clear();
+    this.#log.info(
+      this.#note("Session ended", {
+        why: this.#ending,
+        ms: Date.now() - this.#openedAt,
+        turns: this.#turnCount,
+        usd: this.#charged.toFixed(4),
+      }),
+    );
   }
 
   /** Deletes this session's shadow ref on the shared remote after the folders and session are freed. */
@@ -345,9 +419,19 @@ class LenderSession {
 
   async #send(frame: LenderFrame): Promise<void> {
     if (this.#closing) return;
+    const since = Date.now();
+    this.#unsent++;
     const next = this.#sendChain.then(() => this.#channel.send(frame));
     this.#sendChain = next.catch(() => {});
-    await next;
+    try {
+      await next;
+    } finally {
+      this.#unsent--;
+      const ms = Date.now() - since;
+      if (ms > SLOW_SEND_MS) {
+        this.#log.warn(this.#note("Sending to a friend's computer was slow", { frame: frame.type, ms, unsent: this.#unsent }));
+      }
+    }
   }
 
   #toolProblem(what: string, detail?: string | null): LenderFrame {
@@ -386,19 +470,28 @@ class LenderSession {
       if ("wake" in next) continue;
       receive = null;
       if (!next.ok) {
+        this.#endBecause(`the connection to the friend was lost (${errorText(next.error)})`);
         this.#log.warn("Couldn't read from a friend's computer", next.error);
         break;
       }
-      if (next.value === null) break;
+      if (next.value === null) {
+        this.#endBecause("the friend's computer disconnected");
+        break;
+      }
       const parsed = borrowerFrame.safeParse(next.value);
       if (!parsed.success) {
+        this.#log.warn(this.#note("A friend's computer sent a frame this version doesn't know"));
         this.#enqueue(() => this.#send({ type: "error", message: "TokenShare couldn't understand that message." }));
         continue;
       }
       const frame = parsed.data;
-      if (frame.type === "close") break;
+      if (frame.type === "close") {
+        this.#endBecause("the friend's T3 Code closed the session");
+        break;
+      }
       const size = 256 + (frame.type === "acpJsonRpc" ? frame.line.length : 0);
       if ((this.#held += size) > MAX_HELD) {
+        this.#endBecause("the friend's computer sent too much at once");
         this.#log.warn("A friend's computer sent more than this one can hold");
         break;
       }
@@ -427,10 +520,10 @@ class LenderSession {
   async #handleBorrowerFrame(frame: BorrowerFrame): Promise<void> {
     switch (frame.type) {
       case "syncBeforePrompt":
-        await this.#send(await this.#syncBefore(frame));
+        await this.#send(await this.#timedSync("Project download", frame.acpSessionId, () => this.#syncBefore(frame)));
         break;
       case "syncAfterPrompt":
-        await this.#send(await this.#syncAfter(frame));
+        await this.#send(await this.#timedSync("Sending changes back", frame.acpSessionId, () => this.#syncAfter(frame)));
         break;
       case "acpJsonRpc":
         await this.#handleAcp(frame.line, frame.subfolder);
@@ -439,6 +532,19 @@ class LenderSession {
         this.#stopLoop();
         break;
     }
+  }
+
+  async #timedSync(what: string, thread: string | null, sync: () => Promise<LenderFrame>): Promise<LenderFrame> {
+    const since = Date.now();
+    const answer = await sync();
+    if (answer.type !== "syncAck") return answer;
+    const fields = { thread, ok: answer.ok, ms: Date.now() - since, error: answer.error };
+    // Without a commit the turn changed nothing inside the project copy.
+    const changed = what === "Sending changes back" && answer.ok ? { changed: answer.newCommitOid !== null } : {};
+    const line = this.#note(what, { ...fields, ...changed });
+    if (answer.ok) this.#log.info(line);
+    else this.#log.warn(line);
+    return answer;
   }
 
   #liveGrant(): Grant | undefined {
@@ -614,6 +720,7 @@ class LenderSession {
       return { type: "syncAck", ok: false, newCommitOid: null, error: errorText(error) };
     }
     const opening = !this.#copies.has(name);
+    this.#gitWorks = !!frame.git;
     try {
       await this.#takeCopy(name);
       this.#synced.add(name);
@@ -622,6 +729,8 @@ class LenderSession {
         remoteUrl: frame.gitRemoteUrl,
         shadowRef: expected,
         commit: frame.commitOid,
+        // Commits need a name on them, even from someone who never told git theirs.
+        git: frame.git && { ...frame.git, name: frame.git.name || this.#borrowerName || "TokenShare", email: frame.git.email || "friend@tokenshare.local" },
       });
       if (opening) {
         try {
@@ -661,7 +770,15 @@ class LenderSession {
     if (!this.#copies.has(name)) return { type: "syncAck", ok: true, newCommitOid: null, error: null };
     try {
       const oid = await this.#copiesApi.commit(name);
-      return { type: "syncAck", ok: true, newCommitOid: oid, error: null };
+      let git: GitChange | null = null;
+      try {
+        git = await this.#copiesApi.history(name);
+      } catch (error) {
+        // The files are already on their way, and matter more.
+        return { type: "syncAck", ok: true, newCommitOid: oid, error: `your friend's Claude's commits and pushes couldn't be sent back (${errorText(error)})` };
+      }
+      if (git) this.#log.info(this.#note("Sending what was done in git", { branches: git.branches.length, tags: git.tags.length, pushes: git.pushes.length, unfinished: git.head === null }));
+      return { type: "syncAck", ok: true, newCommitOid: oid, error: null, git };
     } catch (error) {
       const why = error instanceof SyncError ? error.message : errorText(error);
       return { type: "syncAck", ok: false, newCommitOid: null, error: why };
@@ -674,6 +791,7 @@ class LenderSession {
 
   async #refuseRequest(message: Json, code: number, why: string): Promise<void> {
     const id = Object.hasOwn(message, "id") ? message.id : null;
+    this.#log.warn(this.#note("Refused a friend's request", { method: acpMethod(message), why }));
     await this.#replyAcp(errorReply(id, code, why));
     if (code === REFUSED) {
       const quota = this.#currentQuota();
@@ -688,6 +806,7 @@ class LenderSession {
       return true;
     } catch (error) {
       if (!this.#closing) {
+        this.#endBecause("the tool stopped taking input");
         this.#log.error(`Couldn't write to ${this.#provider.displayName}`, error);
         await this.#send(this.#toolProblem("stopped working")).catch(() => {});
       }
@@ -765,7 +884,24 @@ class LenderSession {
         return;
       }
       const turnId = this.#turns.startTurn(grant, this.#clock());
-      prompt = { key, turnId, thread, name, tally: { streamed: null }, done: false };
+      const parts = objectOf(message.params)?.prompt;
+      const texts = Array.isArray(parts) ? parts.map((part) => objectOf(part)?.text) : [];
+      const trace = new TurnTrace(
+        this.#log,
+        {
+          session: this.#hello.sessionId,
+          turn: ++this.#turnCount,
+          friend: this.#borrowerName,
+          grant: this.#grantId,
+          thread,
+          root: this.#copyRoot(name),
+          model: this.#meter.modelOf(thread),
+          promptChars: texts.reduce<number>((sum, text) => sum + (typeof text === "string" ? text.length : 0), 0),
+          promptParts: texts.length,
+        },
+        () => this.#unsent,
+      );
+      prompt = { key, turnId, thread, name, tally: { streamed: null }, trace, done: false };
       this.#promptByThread.set(thread, prompt);
     }
 
@@ -796,8 +932,9 @@ class LenderSession {
     }
 
     if (key) {
-      this.#pending.set(key, { key, method, thread, name, prompt });
+      this.#pending.set(key, { key, method, thread, name, startedAt: Date.now(), prompt });
     }
+    if (method === "session/cancel" && thread) this.#promptByThread.get(thread)?.trace.cancelled();
     if (method === "session/set_model" && thread) {
       const params = objectOf(message.params);
       const model = params?.modelId ?? params?.model;
@@ -811,6 +948,12 @@ class LenderSession {
     } else {
       new PathMap("").toLender(message);
     }
+    // Added last: whatever the friend's computer sent here has just been removed.
+    const params = objectOf(message.params);
+    if (this.#guard && name && params && opensSession(method)) {
+      params._meta = claudeMeta(this.#guard, this.#copyRoot(name), this.#box, this.#extras, this.#gitWorks);
+    }
+    if (this.#guard && name && method === "session/prompt") guardPrompt(params, this.#copyRoot(name), this.#extras.commands);
     await this.#sendToChild(message);
   }
 
@@ -850,6 +993,7 @@ class LenderSession {
         const line = await child.nextLine();
         if (line === null) {
           if (!this.#closing && !this.#loopStopped) {
+            this.#endBecause("the tool stopped working");
             await this.#reportToolStopped(child);
             this.#stopLoop();
           }
@@ -861,6 +1005,7 @@ class LenderSession {
           parsed = JSON.parse(line);
         } catch {
           // Tools sometimes print plain text, which T3 Code can't read.
+          this.#log.warn(this.#note("The tool printed something that isn't a message", { chars: line.length }));
           continue;
         }
         const message = objectOf(parsed);
@@ -869,6 +1014,7 @@ class LenderSession {
       }
     } catch (error) {
       if (!this.#closing && !this.#loopStopped) {
+        this.#endBecause("the tool's output couldn't be read");
         this.#log.warn("Couldn't read the tool's output", error);
         await this.#send(this.#toolProblem("stopped working", errorText(error))).catch(() => {});
       }
@@ -894,7 +1040,13 @@ class LenderSession {
     const method = acpMethod(message);
     const key = idKey(message.id);
     const thread = acpSessionId(message) ?? null;
+    if (method === RAW_MESSAGE) {
+      // Only asked for to count what a turn uses. T3 Code never sees it.
+      if (thread) this.#meter.observeCall(objectOf(message.params)?.message, this.#runningTally(thread));
+      return;
+    }
     if (method !== undefined) {
+      if (thread) this.#promptByThread.get(thread)?.trace.observe(message);
       if (thread) this.#meter.observe(thread, message, this.#runningTally(thread));
       if (key) {
         let name = thread ? this.#folderOf(thread) : null;
@@ -910,6 +1062,12 @@ class LenderSession {
     const failed = message.error !== undefined && message.error !== null;
 
     if (pending) {
+      if (!pending.prompt) {
+        const fields = { method: pending.method, ms: Date.now() - pending.startedAt, thread: pending.thread };
+        const why = failed ? (objectOf(message.error)?.message ?? "no reason given") : undefined;
+        if (failed) this.#log.warn(this.#note("Request failed", { ...fields, error: String(why) }));
+        else this.#log.info(this.#note("Request answered", fields));
+      }
       if (pending.method === "session/prompt" && pending.prompt) {
         if (pending.thread) this.#meter.readModel(pending.thread, message.result);
         await this.#finishPrompt(pending.prompt, message, true);
@@ -953,6 +1111,7 @@ class LenderSession {
 
   async #forwardToBorrower(message: AcpMessage): Promise<void> {
     hideUnsharedFeatures(message);
+    if (this.#guard) hideCommands(message, this.#extras.commands);
     const paths = [...this.#copies.values()].sort((a, b) => b.lender.length - a.lender.length);
     for (const map of paths) map.toBorrower(message);
     await this.#send({ type: "acpJsonRpc", line: JSON.stringify(message) });
@@ -979,6 +1138,8 @@ class LenderSession {
     } catch (error) {
       this.#log.warn("Couldn't work out what a turn cost", error);
     }
+    this.#charged += charge ? safeUsd(charge.estimatedUsd) : 0;
+    prompt.trace.ended(response, charge, this.#ending);
     this.#endTurn(prompt.turnId, charge ? safeUsd(charge.estimatedUsd) : 0);
     releasePromptSlot(this.#store, this.#grantId);
     if (!charge) return;
@@ -1033,6 +1194,8 @@ function notifySessions(context: LenderContext, grantId: string): void {
 }
 
 async function sendOnce(channel: Channel, frame: LenderFrame, log: Log): Promise<void> {
+  const why = "message" in frame ? frame.message : undefined;
+  log.warn("Turned a friend's computer away" + details({ peer: channel.peerId.slice(0, 10), why }));
   await channel.send(frame).catch((error) => log.warn("Couldn't answer a friend's computer", error));
 }
 
@@ -1073,6 +1236,16 @@ export async function serveSession(channel: Channel, context: LenderContext): Pr
     return;
   }
   const store = context.store;
+  log.info(
+    "Friend's computer connected" +
+      details({
+        session: hello.sessionId,
+        friend: shortName(hello.borrowerName),
+        peer: channel.peerId.slice(0, 10),
+        grant: hello.grantId,
+        openSessions: store.activeSessions.length,
+      }),
+  );
   const fromPeer = store.activeSessions.filter((session) => session.borrowerPeerId === channel.peerId).length;
   if (fromPeer >= MAX_SESSIONS_PER_PEER) {
     await sendOnce(

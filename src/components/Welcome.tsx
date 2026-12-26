@@ -168,7 +168,7 @@ export function Welcome({
               {problem}
             </Problem>
             {borrow && <p className="muted">Borrowed projects travel through their git remote, including uncommitted changes.</p>}
-            {share && <p className="muted">Friends' prompts run on this computer, signed in as you. Only share with people you trust.</p>}
+            {share && <p className="muted">Friends' prompts run on this computer, on your plan. They're kept to their project, but not sandboxed. Only share with people you trust.</p>}
             {goal && report && (
               <div className="next">
                 {ready ? (

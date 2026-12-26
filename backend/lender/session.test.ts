@@ -640,6 +640,38 @@ process.stdin.on("end", () => process.exit(0));
     expect(records[0].inputTokens + records[0].outputTokens + records[0].cachedTokens).toBe(0);
   });
 
+  it("charges a Claude turn that is cut off, and keeps Claude's own messages to itself", async () => {
+    const w = await world();
+    const script = join(w.root, "raw.js");
+    await fs.writeFile(
+      script,
+      `import { createInterface } from "node:readline";
+const send = (message) => console.log(JSON.stringify({ jsonrpc: "2.0", ...message }));
+createInterface({ input: process.stdin }).on("line", (raw) => {
+  const { id, method } = JSON.parse(raw);
+  if (method === "session/new") send({ id, result: { sessionId: "raw-1" } });
+  if (method === "session/prompt") {
+    const usage = { input_tokens: 1000000, output_tokens: 1 };
+    send({ method: "_claude/sdkMessage", params: { sessionId: "raw-1", message: { type: "assistant", message: { id: "m", model: "claude-opus-5-5", usage, content: [] } } } });
+    send({ method: "session/update", params: { sessionId: "raw-1", update: { sessionUpdate: "usage_update", used: 5, size: 10 } } });
+  }
+});
+process.stdin.on("end", () => process.exit(0));
+`,
+    );
+    w.store.state.localProviders[0].commandArgs = [script];
+    const grant = w.grant();
+    const { channel, index } = await openHello(w, grant, "sess-raw");
+    await request(channel, { jsonrpc: "2.0", id: 1, method: "session/new", params: { cwd: join(w.root, "proj") } });
+    await sendAcp(channel, { jsonrpc: "2.0", id: 2, method: "session/prompt", params: { sessionId: "raw-1", prompt: [] } });
+    const frame = await recv(channel);
+    expect(frame.type === "acpJsonRpc" && (JSON.parse(frame.line) as { method: string }).method).toBe("session/update");
+    await channel.close();
+    await withTimeout(w.sessions[index], 5_000, "raw session didn't stop");
+    expect(grant.usage.usedCostUsd).toBeCloseTo(4, 3);
+    expect(grant.usage.usedTokens).toBe(1_000_001);
+  });
+
   /** A tool that never finishes a prompt, so requests stay unanswered. */
   async function hanging(w: Awaited<ReturnType<typeof world>>, sessionId: string) {
     const script = join(w.root, "hang.js");
@@ -674,6 +706,56 @@ process.stdin.on("end", () => process.exit(0));
     if (frame.type !== "acpJsonRpc") throw new Error(`expected an ACP reply, got ${frame.type}`);
     return (JSON.parse(frame.line) as { error?: { message: string } }).error?.message;
   }
+
+  it("opens Claude inside the copy, with a guard and none of the lender's setup", async () => {
+    const w = await world({ provider: { kind: "claudeCode" } });
+    const guard = join(w.root, "guard.cjs");
+    await fs.writeFile(guard, "");
+    w.context.guardScript = guard;
+    for (const name of ["shared", "kept"]) {
+      await fs.mkdir(join(w.root, "home", ".claude", "skills", name), { recursive: true });
+      await fs.writeFile(join(w.root, "home", ".claude", "skills", name, "SKILL.md"), "---\ndescription: x\n---\n");
+    }
+    w.store.state.extras["code:friend"] = ["skill:shared"];
+    const { channel, index, first } = await openHello(w, w.grant(), "sess-boxed");
+    expect(await fs.readdir(join(w.dataDir, "boxes", "sess-boxed", "plugins", "skills", "skills"))).toEqual(["shared"]);
+    expect(first).toMatchObject({ type: "ready" });
+    const params = { cwd: w.root, mcpServers: [], _meta: { claudeCode: { options: { settingSources: ["user"], tools: ["PowerShell"] } } } };
+    const { message } = await request(channel, { jsonrpc: "2.0", id: 1, method: "session/new", params });
+    const text = JSON.stringify((message.result as { opened: unknown }).opened);
+    expect(text).toContain('"settingSources":[]');
+    expect(text).toContain("PreToolUse");
+    expect(text).toContain("guard.cjs");
+    expect(text).not.toContain("PowerShell");
+    expect(await fs.readdir(join(w.dataDir, "boxes"))).toEqual(["sess-boxed"]);
+    await channel.close();
+    await withTimeout(w.sessions[index], 10_000, "the session didn't stop");
+    expect(await fs.readdir(join(w.dataDir, "boxes"))).toEqual([]);
+  });
+
+  it("doesn't lend Claude when the guard is missing", async () => {
+    const w = await world({ provider: { kind: "claudeCode" } });
+    w.context.guardScript = join(w.root, "gone.cjs");
+    const { first } = await openHello(w, w.grant(), "sess-unguarded");
+    expect(JSON.stringify(first)).toContain("can't be kept to your project");
+  });
+
+  it("leaves a log that says how a session and its cut-off turn ended", async () => {
+    const w = await world();
+    const lines: string[] = [];
+    const keep = (message: string) => void lines.push(message);
+    w.context.log = { info: keep, warn: keep, error: keep };
+    const { channel, index, prompt } = await hanging(w, "sess-logged");
+    await prompt(5);
+    await recv(channel);
+    await channel.close();
+    await withTimeout(w.sessions[index], 10_000, "the session didn't stop");
+    const text = lines.join(" | ");
+    expect(text).toMatch(/Friend's computer connected session=sess-logged friend=Friend/);
+    expect(text).toMatch(/Turn started session=sess-logged turn=1 friend=Friend/);
+    expect(text).toMatch(/Turn cut off session=sess-logged turn=1 why="the friend's computer disconnected"/);
+    expect(text).toMatch(/Session ended session=sess-logged why="the friend's computer disconnected" .*turns=1/);
+  });
 
   it("refuses a request id that is still waiting, so a turn can't dodge its cost", async () => {
     const w = await world();

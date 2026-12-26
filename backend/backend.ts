@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { whoAnswers } from "./daemon/client";
-import { createLog, type Log } from "./log";
+import { createLog, details, type Log } from "./log";
 import { runCommand, runLocalCommand } from "./commands";
 import type { Runtime } from "./commands/context";
 import { gossipWithTicket } from "./commands/pools";
@@ -15,6 +15,7 @@ import { peerContextFor } from "./app/squads";
 import { startDaemon, type Daemon } from "./daemon/server";
 import { VERSION } from "./doctor";
 import type { Backend, BackendOptions } from "./host";
+import { clearBoxes } from "./lender/box";
 import { startIroh } from "./net/iroh";
 import type { Network } from "./net/channel";
 import type { PeerContext } from "./peer/context";
@@ -22,6 +23,7 @@ import { startPeer } from "./peer/node";
 import { startSyncLoop, syncSquad, syncSquads, SYNC_EVERY_MS } from "./peer/sync";
 import { QuotaReader, defaultRun, REFRESH_EVERY_MS, REFRESH_SOON_STALE_MS, STALE_AFTER_MS } from "./quota/reader";
 import { t3ProviderCacheDir } from "./quota/readings";
+import { chargedSoFar, describeReading } from "./quota/trace";
 import { Turns } from "./quota/turns";
 import { defaultDataDir, holdFolder, Store } from "./store";
 import { defaultT3SettingsPath, isT3SetUp } from "./t3/config";
@@ -94,6 +96,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
   const stops: Array<() => void | Promise<void>> = [];
 
   try {
+    log.info("TokenShare is starting" + details({ version: VERSION, platform: process.platform, arch: process.arch, pid: process.pid }));
     releaseLock = await holdWithRetry(dataDir);
     await refuseBesideOldApp(dataDir);
     store = await Store.open(dataDir, log);
@@ -111,6 +114,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
         protocols: [ALPN_ACP, ALPN_CONTROL],
         log,
       }));
+    await clearBoxes(dataDir).catch((error) => log.warn("Couldn't clear old sessions' temporary files", error));
     const launchers = await writeLaunchers(dataDir, options.host.launcher);
     const connector = launchers.connector;
     const cli = launchers.cli;
@@ -126,8 +130,15 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
     const sink = {
       readings: store.quotaReadings,
       take: async (providerId: string, reading: QuotaReading): Promise<boolean> => {
+        const { issuedGrants } = store!.state;
+        const before = turns.reading(providerId);
+        const readAt = Date.parse(reading.checkedAt);
+        const parts = turns.countTurns(providerId, readAt);
+        const charged = chargedSoFar(issuedGrants);
         const changed = turns.takeReading(providerId, reading, store!.state.issuedGrants, now());
         store!.quotaReadings.set(providerId, reading);
+        const line = describeReading(providerId, before, reading, parts, charged, issuedGrants);
+        if (line) log.info(line);
         if (changed) {
           await store!.save().catch((error) => log.warn("Couldn't save what friends used", error));
         }
@@ -193,6 +204,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       ...basePeer,
       env,
       turns,
+      guardScript: options.host.launcher.guardScript,
       allowLocalRemotes: env.TOKENSHARE_ALLOW_LOCAL_REMOTES === "1",
       refreshSoon: () => runtime.refreshQuotasSoon(),
     } as PeerContext;
@@ -260,6 +272,10 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       shutdown: () => {
         if (shutdownPromise) return shutdownPromise;
         stopping = true;
+        const open = store?.activeSessions ?? [];
+        const closing = "TokenShare is closing" + details({ friendsSessions: open.length, cutOff: open.map((one) => one.sessionId).join(",") || undefined });
+        if (open.length) log.warn(closing);
+        else log.info(closing);
         shutdownPromise = (async () => {
           for (const stop of stops.splice(0).reverse()) {
             try {

@@ -242,6 +242,16 @@ export interface ProviderQuota {
   remainingPct: number;
 }
 
+/** One of the lender's skills or connectors that a friend's Claude could use. */
+export interface Extra {
+  id: string;
+  name: string;
+  kind: "skill" | "connector";
+  description: string;
+  /** Used where nothing was chosen. */
+  recommended: boolean;
+}
+
 export interface DashboardSnapshot {
   nodeId: string;
   displayName: string;
@@ -268,4 +278,6 @@ export interface DashboardSnapshot {
   leaderboard: MemberScore[];
   squads: Squad[];
   offers: Offer[];
+  /** Chosen skills and connectors, by a peer id, `code:<name>` or `everyone:<squad id>`. */
+  extras: Record<string, string[]>;
 }

@@ -9,6 +9,8 @@ export interface Launcher {
   env: Record<string, string>;
   /** The connector T3 Code starts for a borrowed tool. */
   shimScript: string;
+  /** The check run before each tool call of a friend's Claude. Without it, Claude isn't lent. */
+  guardScript?: string;
   /** The `tokenshare` command. */
   cliScript: string;
 }

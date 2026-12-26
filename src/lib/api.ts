@@ -1,4 +1,4 @@
-import type { CodePreview, DashboardSnapshot, Ends, Goal, Grant, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck, UpdateOffer } from "../types";
+import type { CodePreview, DashboardSnapshot, Ends, Extra, Goal, Grant, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck, UpdateOffer } from "../types";
 
 /** What the Electron preload script puts on the window. Errors come back as text, not thrown. */
 export interface DesktopBridge {
@@ -129,6 +129,10 @@ export const api = {
     call<string>("get_agent_prompt", { goal, problem: problem ?? null, grantId: grantId ?? null }).catch(() => fallbackPrompt(problem)),
   setBackground: (keepRunning: boolean, startWithComputer: boolean) =>
     call<void>("set_background", { keepRunning, startWithComputer }),
+  /** The skills and connectors here that friends could be allowed to use. */
+  extras: () => call<Extra[]>("list_extras"),
+  /** Null goes back to what they'd get without a choice of their own. */
+  setExtras: (key: string, ids: string[] | null) => call<void>("set_extras", { key, ids }),
   acknowledgeStateRecovery: () => call<void>("acknowledge_state_recovery"),
 };
 

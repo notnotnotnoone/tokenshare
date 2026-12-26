@@ -254,8 +254,8 @@ describe("ACP usage", () => {
     const usage = extractUsage(response, { model: "claude-opus-5-5" })!;
     expect(usage.cachedWriteTokens).toBe(43096);
     expect(totalTokens(usage)).toBe(86327);
-    // (4*15 + 287*75 + 42940*1.5 + 43096*18.75) / 1e6
-    expect(usage.estimatedUsd).toBeCloseTo(0.894045, 9);
+    // (4*4 + 287*20 + 42940*0.2 + 43096*5) / 1e6
+    expect(usage.estimatedUsd).toBeCloseTo(0.229824, 9);
 
     const withBreakdown = {
       ...response,
@@ -274,7 +274,7 @@ describe("ACP usage", () => {
       },
     };
     const priced = extractUsage(withBreakdown)!;
-    expect(priced.estimatedUsd).toBeCloseTo(0.894045, 9);
+    expect(priced.estimatedUsd).toBeCloseTo(0.229824, 9);
   });
 
   it("counts OpenCode thought tokens", () => {
@@ -342,13 +342,20 @@ describe("ACP usage", () => {
   });
 
   it("prices known Claude models and falls back to Sonnet rates", () => {
-    expect(ratesForModel("claude-opus-5-5").inputPerMillion).toBe(15);
+    expect(ratesForModel("claude-opus-5-5")).toMatchObject({ inputPerMillion: 4, outputPerMillion: 20, cacheReadPerMillion: 0.2, cacheWritePerMillion: 5 });
+    expect(ratesForModel("opus")).toEqual(ratesForModel("claude-opus-5-5"));
+    expect(ratesForModel("claude-opus-5").inputPerMillion).toBe(5);
+    expect(ratesForModel("claude-opus-4-20250514").inputPerMillion).toBe(15);
+    expect(ratesForModel("claude-opus-4-5-20251101").inputPerMillion).toBe(5);
+    expect(ratesForModel("claude-fable-5-2[1m]").outputPerMillion).toBe(40);
+    expect(ratesForModel("claude-sonnet-4-6").outputPerMillion).toBe(15);
+    expect(ratesForModel("claude-haiku-4-5-20251001").outputPerMillion).toBe(5);
     expect(ratesForModel("claude-haiku-3-5").outputPerMillion).toBe(4);
     expect(ratesForModel("some-other-model").inputPerMillion).toBe(3);
     const million = { result: { usage: { inputTokens: 1_000_000, outputTokens: 1_000_000 } } };
-    expect(extractUsage(million, { model: "claude-opus-5-5" })!.estimatedUsd).toBeCloseTo(90, 9);
-    expect(extractUsage(million, { model: "claude-sonnet-5-5" })!.estimatedUsd).toBeCloseTo(18, 9);
-    expect(extractUsage(million, { model: "claude-haiku-5-5" })!.estimatedUsd).toBeCloseTo(6, 9);
+    expect(extractUsage(million, { model: "claude-opus-5-5" })!.estimatedUsd).toBeCloseTo(24, 9);
+    expect(extractUsage(million, { model: "claude-sonnet-5-5" })!.estimatedUsd).toBeCloseTo(12, 9);
+    expect(extractUsage(million, { model: "claude-haiku-5-5" })!.estimatedUsd).toBeCloseTo(0.6, 9);
     expect(extractUsage({ result: { usage: { inputTokens: 1000, costUsd: 0 } } })!.estimatedUsd).toBe(0);
 
     const mixed = {
@@ -362,12 +369,12 @@ describe("ACP usage", () => {
         },
       },
     };
-    expect(extractUsage(mixed, { model: "claude-opus-5-5" })!.estimatedUsd).toBeCloseTo(20, 9);
+    expect(extractUsage(mixed, { model: "claude-opus-5-5" })!.estimatedUsd).toBeCloseTo(4.5, 9);
 
     const onlyBreakdown = extractUsage({
       result: { usage: { modelUsage: { "claude-opus-5-5": { inputTokens: 1000 } } } },
     })!;
     expect(onlyBreakdown.inputTokens).toBe(1000);
-    expect(onlyBreakdown.estimatedUsd).toBeCloseTo(0.015, 9);
+    expect(onlyBreakdown.estimatedUsd).toBeCloseTo(0.004, 9);
   });
 });

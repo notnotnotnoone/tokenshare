@@ -82,6 +82,8 @@ export const schemas = {
     .strict(),
   set_background: z.object({ keepRunning: z.boolean(), startWithComputer: z.boolean() }).strict(),
   acknowledge_state_recovery: noArgs,
+  list_extras: noArgs,
+  set_extras: z.object({ key: z.string().min(1).max(300), ids: z.array(z.string().max(200)).max(500).nullable() }).strict(),
 } satisfies Record<string, z.ZodType>;
 
 export type CommandName = keyof typeof schemas;

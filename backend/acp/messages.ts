@@ -375,17 +375,33 @@ export interface UsageRates {
   cacheWritePerMillion: number;
 }
 
-const SONNET_RATES: UsageRates = { inputPerMillion: 3, outputPerMillion: 15, cacheReadPerMillion: 0.3, cacheWritePerMillion: 3.75 };
-const OPUS_RATES: UsageRates = { inputPerMillion: 15, outputPerMillion: 75, cacheReadPerMillion: 1.5, cacheWritePerMillion: 18.75 };
-const HAIKU_RATES: UsageRates = { inputPerMillion: 1, outputPerMillion: 5, cacheReadPerMillion: 0.1, cacheWritePerMillion: 1.25 };
-const HAIKU_35_RATES: UsageRates = { inputPerMillion: 0.8, outputPerMillion: 4, cacheReadPerMillion: 0.08, cacheWritePerMillion: 1 };
+/** Input and output prices, and what a cache read costs next to input. A 5-minute cache write is always 1.25 times input. */
+const rates = (input: number, output: number, read = 0.1): UsageRates => ({
+  inputPerMillion: input,
+  outputPerMillion: output,
+  cacheReadPerMillion: input * read,
+  cacheWritePerMillion: input * 1.25,
+});
 
-/** Published Claude tiers per million tokens; other models fall back to Sonnet tiers. */
+/** Anthropic's published prices as of November 2026. A model that isn't known costs what Sonnet 4.6 did. */
 export function ratesForModel(model?: string | null): UsageRates {
   const name = (model ?? "").toLowerCase();
-  if (/opus/.test(name)) return OPUS_RATES;
-  if (/haiku/.test(name)) return /haiku[-_. ]?3[.-]5/.test(name) ? HAIKU_35_RATES : HAIKU_RATES;
-  return SONNET_RATES;
+  const family = /fable|mythos|opus|sonnet|haiku/.exec(name)?.[0];
+  if (/haiku[-_. ]?3[.-]5|3[.-]5[-_. ]haiku/.test(name)) return rates(0.8, 4);
+  const found = /(?:fable|mythos|opus|sonnet|haiku)[-_. ]?(\d)(?:[-.](\d)(?!\d))?/.exec(name);
+  // Without a version it is an alias, which means the current one.
+  const version = found ? Number(found[1]) + Number(found[2] ?? 0) / 10 : Infinity;
+  if (family === "fable" || family === "mythos") {
+    if (version >= 5.2) return rates(8, 40, 0.025);
+    return rates(10, 50, version >= 5.1 ? 0.025 : 0.1);
+  }
+  if (family === "opus") {
+    if (version >= 5.5) return rates(4, 20, 0.05);
+    return version >= 4.5 ? rates(5, 25) : rates(15, 75);
+  }
+  if (family === "haiku") return version >= 5.5 ? rates(0.1, 0.5) : rates(1, 5);
+  if (family === "sonnet" && version >= 5) return rates(2, 10, version >= 5.5 ? 0.05 : 0.1);
+  return rates(3, 15);
 }
 
 const INPUT_KEYS = ["inputTokens", "input_tokens"];

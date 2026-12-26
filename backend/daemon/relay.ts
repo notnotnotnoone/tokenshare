@@ -1,6 +1,6 @@
 // One connector session: joins the WebSocket from the connector to a channel to a friend's computer.
 import { WebSocket, type RawData } from "ws";
-import { silentLog } from "../log";
+import { details, silentLog } from "../log";
 import type { Channel } from "../net/channel";
 import type { BorrowedQuota, GrantTicket } from "../types";
 import { errorText, randomHex, serial, withTimeout } from "../util";
@@ -50,6 +50,12 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
   let release: (() => void) | null = null;
   let gone = false;
   let queued = 0;
+  const since = Date.now();
+  let sent = 0;
+  let received = 0;
+  let ending: string | null = null;
+  const note = (what: string, fields: Parameters<typeof details>[0] = {}) => what + details({ session: sessionId, ...fields });
+  log.info(note("T3 Code opened a borrowed tool", { share: id }));
 
   let open!: (to: Channel | null) => void;
   const opened = new Promise<Channel | null>((resolve) => (open = resolve));
@@ -64,6 +70,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
       ws.send(JSON.stringify(frame), () => done());
     });
   const fail = (message: string) => {
+    ending ??= message;
     void tell({ type: "error", message });
     ws.close(1000);
   };
@@ -72,6 +79,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
   const pass = (frame: BorrowerFrame, size: number) =>
     outgoing(async () => {
       await (await opened)?.send(frame);
+      sent++;
       queued -= size;
     }).catch((error) => {
       log.warn("Couldn't pass a message to a friend's computer", error);
@@ -87,6 +95,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
   });
   ws.on("error", (error) => log.warn("The connector's connection failed", error));
   ws.once("close", () => {
+    ending ??= "T3 Code closed the connector";
     gone = true;
     leave();
     open(null);
@@ -150,6 +159,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
         ({ ticket } = picked);
       }
       let to: Channel | null = null;
+      const tried = Date.now();
       try {
         to = await reach(ticket, Math.max(1, Math.min(CONNECT_MS, until - Date.now())));
         const borrowerName = context.store.state.displayName;
@@ -157,6 +167,10 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
         await to.send(hello);
         const first = await unlessLeft(withTimeout(next(to), ANSWER_MS, "No answer"));
         if (first) observe(first, ticket);
+        const why = first && "message" in first ? first.message : undefined;
+        const answer = { lender: ticket.lenderName, grant: ticket.grantId, answer: first?.type ?? "nothing", ms: Date.now() - tried, relayed: to.isRelayed(), why };
+        if (first?.type === "ready") log.info(note("Friend's computer answered", answer));
+        else log.warn(note("Friend's computer answered", answer));
         if (direct || (first && first.type !== "denied" && first.type !== "error")) {
           return { channel: to, ticket, first };
         }
@@ -164,7 +178,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
         refusal = first ?? { type: "error", message: CLOSED };
       } catch (error) {
         void to?.close();
-        log.warn(`Couldn't reach ${ticket.lenderName}`, error);
+        log.warn(note(`Couldn't reach ${ticket.lenderName}`, { grant: ticket.grantId, ms: Date.now() - tried }), error);
         const name = ticket.lenderName;
         const message =
           error instanceof Unexpected
@@ -182,6 +196,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
   try {
     const adopted = await adopt();
     if ("refusal" in adopted) {
+      ending ??= "message" in adopted.refusal ? adopted.refusal.message : "refused";
       await tell(adopted.refusal);
       return;
     }
@@ -192,6 +207,11 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
     let observed = true;
     while (frame) {
       if (!observed) observe(frame, ticket);
+      received++;
+      if (frame.type === "denied" || frame.type === "error") {
+        ending ??= frame.message;
+        log.warn(note("Friend's computer sent a problem", { type: frame.type, why: frame.message }));
+      }
       if (frame.type === "ready") release ??= context.store.useShare(ticket.grantId);
       await tell(frame);
       frame = await next(channel);
@@ -199,11 +219,13 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
     }
   } catch (error) {
     if (!gone) {
-      log.warn("A session with a friend failed", error);
+      log.warn(note("A session with a friend failed"), error);
       const long = error instanceof Error && /too long/.test(error.message);
       fail(long ? TOO_LARGE : error instanceof Unexpected || error instanceof SyntaxError ? UNEXPECTED : CLOSED);
     }
   } finally {
+    ending ??= "the friend's computer ended it";
+    log.info(note("Borrowed session ended", { why: ending, ms: Date.now() - since, sent, received }));
     open(null);
     release?.();
     ws.close(1000);

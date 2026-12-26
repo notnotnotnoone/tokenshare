@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { api, explain } from "../lib/api";
 import { compactTokens, countdown, durationText, expiryText, headline, percentText, plural, windowName, type Friend } from "../lib/model";
 import { waitingText, type Person } from "../lib/people";
+import { Extras } from "./Extras";
 import { Avatar, CopyButton, Line, Problem, Sheet } from "./ui";
 
 /** Everything between you and one person, or what a whole squad draws from. */
@@ -10,6 +11,9 @@ export function PersonSheet({
   person,
   everyone,
   now,
+  extras,
+  group,
+  onExtras,
   onShare,
   onStop,
   onOpenBorrowed,
@@ -18,6 +22,11 @@ export function PersonSheet({
   person: Person;
   everyone?: boolean;
   now: number;
+  extras: Record<string, string[]>;
+  /** The squad they're in with you, whose choice of skills they get. */
+  group?: { key: string; name: string } | null;
+  /** After a choice of skills was saved. */
+  onExtras: () => Promise<unknown>;
   onShare?: () => void;
   onStop: (id: string) => Promise<void>;
   onOpenBorrowed: (id: string) => void;
@@ -92,6 +101,10 @@ export function PersonSheet({
         </div>
       ) : (
         <p className="muted">{everyone ? "Nothing shared with everyone right now." : "You aren't sharing anything with them right now."}</p>
+      )}
+
+      {(onShare || gets.length > 0) && (
+        <Extras who={everyone ? "everyone" : name} chosenBy={person.key} extras={extras} group={group} onSaved={onExtras} onError={setProblem} />
       )}
 
       <Problem agentGoal="share" onError={setProblem}>

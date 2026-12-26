@@ -140,6 +140,7 @@ export class AcpChildHandle {
   #finishExit(code: number | null, signal: NodeJS.Signals | null): void {
     if (this.#exit) return;
     this.#exit = { code, signal };
+    this.#log.info(`${this.#program} exited (pid ${this.#child.pid}, code ${code}, signal ${signal}, asked to: ${this.#stopping})`);
     if (!this.#stopping) this.#scheduleLogExit();
     this.#resolveExit(this.#exit);
   }

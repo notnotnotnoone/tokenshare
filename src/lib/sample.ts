@@ -210,12 +210,13 @@ const state: DashboardSnapshot = {
   ],
   squads: [nightShift()],
   offers: [],
+  extras: {},
 };
 
 const fresh = ["empty", "signedout", "bare"].includes(scenario);
 const ready = (): ToolCheck => ({ status: "ready", checkedAt: new Date().toISOString() });
 const setup: Setup = {
-  version: "0.4.2",
+  version: "0.4.3",
   tools: state.localProviders.map((p) => ({ id: p.id, found: scenario !== "bare", needsDownload: fresh && p.id === "claude-code", check: fresh ? null : ready() })),
   t3Installed: scenario !== "bare",
   keepRunning: !fresh,
@@ -508,7 +509,7 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
       return structuredClone(setup);
     case "check_update":
       await wait(600);
-      return scenario.startsWith("update") ? { version: "0.4.2", install: scenario === "update-mac" ? "page" : "app" } : null;
+      return scenario.startsWith("update") ? { version: "0.4.4", install: scenario === "update-mac" ? "page" : "app" } : null;
     case "install_update":
       await wait(2500);
       if (scenario === "update-mac") return;
@@ -538,6 +539,18 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
       return;
     case "sync_all_peers":
       await wait(600);
+      return;
+    case "list_extras":
+      return [
+        { id: "skill:diagnose", name: "diagnose", kind: "skill", description: "Disciplined diagnosis loop for hard bugs and performance regressions.", recommended: true },
+        { id: "skill:impeccable", name: "impeccable", kind: "skill", description: "Design, redesign, critique, audit, polish or animate a frontend.", recommended: true },
+        { id: "skill:playwright-skill", name: "playwright-skill", kind: "skill", description: "Complete browser automation with Playwright.", recommended: false },
+        { id: "plugin:superpowers", name: "superpowers", kind: "skill", description: "14 skills from this plugin.", recommended: false },
+        { id: "connector:21st", name: "21st.dev", kind: "connector", description: "Search and copy UI components, and check UI code. Uses your account's allowance.", recommended: true },
+      ];
+    case "set_extras":
+      if (args.ids) state.extras[String(args.key)] = args.ids as string[];
+      else delete state.extras[String(args.key)];
       return;
     case "acknowledge_state_recovery":
       state.stateLoadError = null;

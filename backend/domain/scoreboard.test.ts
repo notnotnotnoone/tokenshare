@@ -74,7 +74,7 @@ describe("ScoreboardLedger", () => {
       "g1", "peer-jeremy", "peer-daniel", "Jeremy", "Daniel", "Claude", 10_000, 2_000, 50_000, 3.5, NOW,
     );
     const r2 = newUsageRecord(
-      "g2", "peer-gretzky", "peer-daniel", "Gretzky", "Daniel", "OpenCode", 5_000, 1_000, 0, 1.0, NOW,
+      "g2", "peer-gretzky", "peer-daniel", "Robinky", "Daniel", "OpenCode", 5_000, 1_000, 0, 1.0, NOW,
     );
 
     expect(insertRecord(ledgerA, r1)).toBe(true);
@@ -86,7 +86,7 @@ describe("ScoreboardLedger", () => {
     expect(mergeRecords(ledgerA, allRecords(ledgerB))).toBe(0);
 
     const board = leaderboard(ledgerA);
-    expect(board.map((m) => m.displayName)).toEqual(["Jeremy", "Gretzky", "Daniel"]);
+    expect(board.map((m) => m.displayName)).toEqual(["Jeremy", "Robinky", "Daniel"]);
     expect(board[0].netUsd).toBeCloseTo(3.5, 6);
     expect(board[2].netUsd).toBeCloseTo(-4.5, 6);
     expect(board[2].consumedUsd).toBeCloseTo(4.5, 6);

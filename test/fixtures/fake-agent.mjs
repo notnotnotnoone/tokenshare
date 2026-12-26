@@ -3,9 +3,11 @@
 // A prompt is one command per line:
 //   write <file> <text>   writes the file inside the session's folder
 //   read <file>           answers with the file's contents, or "(missing)"
+//   git <args>            runs git in the session's folder
 //   cwd                   answers with the session's folder
 //   anything else         is echoed back
 // FAKE_COST_USD sets what each turn reports as its cost (default 0.25).
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -26,6 +28,10 @@ function run(line, cwd) {
     } catch {
       return "(missing)";
     }
+  }
+  if (command === "git") {
+    const done = spawnSync("git", line.split(" ").slice(1), { cwd, encoding: "utf8" });
+    return done.status === 0 ? `git ok ${done.stdout}` : `git failed ${done.stderr}`;
   }
   if (command === "cwd") return cwd;
   return `you said: ${line}`;

@@ -282,6 +282,11 @@ export const persistedState = z.object({
   accepted: z.array(z.object({ peerId: plainId, tool: text(80) })).default(() => []),
   /** Entries for people in groups that were put in T3 Code, by provider id, with the name they have there. */
   t3Direct: z.record(z.string(), z.string()).default(() => ({})),
+  /**
+   * Which of the lender's skills and connectors a friend's Claude may use, by who it is for: a peer
+   * id, `code:<name>` or `everyone:<squad id>`. Missing means nobody chose.
+   */
+  extras: z.record(z.string().max(300), z.array(z.string().max(200)).max(500)).default(() => ({})),
   /** The share last used through each of those entries, so its threads can be opened again. */
   lastUsed: z.record(z.string(), z.string()).default(() => ({})),
 });

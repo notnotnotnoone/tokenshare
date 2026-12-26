@@ -518,3 +518,154 @@ describe("the lender's copy", () => {
     expect(await fs.readdir(copiesDir(w.data)).catch(() => [])).toEqual([]);
   });
 });
+
+describe("git in the copy", () => {
+  /** A turn with git, as the tool sees it: no name, no sign-in, no settings of anyone's. */
+  async function turn(w: Awaited<ReturnType<typeof world>>, ends: Awaited<ReturnType<typeof w.session>>, work: (git: (...args: string[]) => Promise<string>, copy: string) => Promise<unknown>, meanwhile?: () => Promise<unknown>) {
+    const { sync, copies } = ends;
+    const base = await sync.upload();
+    const copy = await copies.prepare({ name: "sess-1", remoteUrl: sync.remoteUrl, shadowRef: sync.shadowRef, commit: base, git: sync.gitFor(base) });
+    const empty = join(w.root, "empty");
+    await fs.writeFile(empty, "");
+    const env = { ...w.env, GIT_CONFIG_GLOBAL: empty, GIT_EDITOR: "true" };
+    await work(async (...args) => (await execute("git", args, { cwd: copy, env })).stdout.replace(/\n$/, ""), copy);
+    const result = await copies.commit("sess-1");
+    const change = await copies.history("sess-1");
+    await meanwhile?.();
+    const applied = result ? await sync.bringBack(base, result) : null;
+    const notes = change ? await sync.adopt(base, change, !applied?.conflicts.length) : [];
+    return { change, notes, copy };
+  }
+  const log = (w: Awaited<ReturnType<typeof world>>, folder: string, ref: string) => w.git(folder, "log", "--format=%an|%s", ref);
+
+  it("brings commits, a new branch and pushes back under the user's own name", async () => {
+    const w = await world();
+    await w.commit({ "app.txt": "one\n", "other.txt": "x\n" });
+    await w.write(w.project, "other.txt", "x\nnot committed\n");
+    const ends = await w.session();
+
+    const first = await turn(w, ends, async (git, copy) => {
+      expect(await git("status", "--porcelain", "--branch")).toBe("## main...origin/main\n M other.txt");
+      expect(await git("remote", "get-url", "--all", "origin")).toBeTruthy();
+      await git("fetch");
+      await w.write(copy, "app.txt", "two\n");
+      await git("commit", "--quiet", "-m", "second", "app.txt");
+      await git("push", "--quiet");
+      expect(await git("status", "--porcelain", "--branch")).toBe("## main...origin/main\n M other.txt");
+    });
+    expect(first.notes).toEqual(["pushed main to origin"]);
+    expect(await log(w, w.project, "main")).toBe("Daniel|second\nDaniel|work");
+    expect(await log(w, w.remote, "main")).toBe("Daniel|second\nDaniel|work");
+    expect(await w.git(w.project, "status", "--porcelain")).toBe(" M other.txt");
+
+    const second = await turn(w, ends, async (git, copy) => {
+      expect(await git("log", "--format=%s")).toBe("second\nwork");
+      await git("switch", "--quiet", "-c", "feature/x");
+      await w.write(copy, "new.txt", "new\n");
+      await git("add", "new.txt");
+      await git("commit", "--quiet", "-m", "third");
+      await git("tag", "v1");
+      await git("push", "--quiet", "-u", "origin", "feature/x", "v1");
+    });
+    expect(second.notes[0]).toBe("pushed feature/x and v1 to origin");
+    expect(second.notes).toContain("you're now on the branch feature/x");
+    expect(await w.git(w.project, "status", "--porcelain", "--branch")).toBe("## feature/x...origin/feature/x\n M other.txt");
+    expect(await log(w, w.remote, "feature/x")).toBe("Daniel|third\nDaniel|second\nDaniel|work");
+    expect(await w.git(w.project, "rev-parse", "v1")).toBe(await w.git(w.project, "rev-parse", "feature/x"));
+
+    // A commit of what was already there changes no files, and still counts.
+    const third = await turn(w, ends, (git) => git("commit", "--quiet", "-am", "fourth"));
+    expect(third.notes).toEqual([]);
+    expect(await w.git(w.project, "status", "--porcelain")).toBe("");
+    expect(await w.git(w.project, "log", "-1", "--format=%s")).toBe("fourth");
+    expect((await turn(w, ends, async () => {})).change).toBeNull();
+
+    await ends.copies.close();
+    await ends.copies.deleteRemoteSnapshot();
+    await ends.sync.close();
+    expect(await w.git(w.remote, "for-each-ref", "--format=%(refname)")).toBe("refs/heads/feature/x\nrefs/heads/main\nrefs/tags/v1");
+    expect(await fs.readdir(join(w.data, "gits"))).toEqual([]);
+  });
+
+  it("never moves a branch that changed here meanwhile, and says when a push is refused", async () => {
+    const w = await world();
+    await w.commit({ "app.txt": "one\n" });
+    const ends = await w.session();
+    const { notes } = await turn(
+      w,
+      ends,
+      async (git, copy) => {
+        await w.write(copy, "theirs.txt", "theirs\n");
+        await git("add", "-A");
+        await git("commit", "--quiet", "-m", "from claude");
+        await git("push", "--quiet");
+      },
+      () => w.commit({ "mine.txt": "mine\n" }),
+    );
+    expect(await log(w, w.project, "main")).toBe("Daniel|work\nDaniel|work");
+    expect(await log(w, w.remote, "main")).toBe("Daniel|work\nDaniel|work");
+    expect(await log(w, w.project, "tokenshare/main")).toBe("Daniel|from claude\nDaniel|work");
+    expect(notes.join("; ")).toMatch(/on the branch tokenshare\/main.*main couldn't be pushed \(origin changed/);
+    expect(await w.read(w.project, "mine.txt")).toBe("mine\n");
+  });
+
+  it("takes amended commits, forced pushes and detached heads, but no unfinished merge", async () => {
+    const w = await world();
+    await w.commit({ "app.txt": "one\n" });
+    const ends = await w.session();
+    await turn(w, ends, async (git) => {
+      await git("commit", "--quiet", "--amend", "-m", "better");
+      await git("push", "--quiet", "--force");
+    });
+    expect(await log(w, w.project, "main")).toBe("Daniel|better");
+    expect(await log(w, w.remote, "main")).toBe("Daniel|better");
+
+    const stopped = await turn(w, ends, async (git, copy) => {
+      await git("switch", "--quiet", "-c", "side");
+      await w.write(copy, "app.txt", "side\n");
+      await git("commit", "--quiet", "-am", "side");
+      await git("switch", "--quiet", "main");
+      await w.write(copy, "app.txt", "main\n");
+      await git("commit", "--quiet", "-am", "main");
+      await git("merge", "side").catch(() => {});
+    });
+    expect(stopped.change?.head).toBeNull();
+    expect(stopped.notes.join()).toContain("unfinished");
+    expect(await log(w, w.project, "side")).toBe("Daniel|side\nDaniel|better");
+
+    await turn(w, ends, (git) => git("checkout", "--quiet", "--force", "--detach", "side"));
+    expect(await w.git(w.project, "rev-parse", "HEAD")).toBe(await w.git(w.project, "rev-parse", "side"));
+    await expect(w.git(w.project, "symbolic-ref", "--quiet", "HEAD")).rejects.toThrow();
+  });
+
+  it("leaves a branch open in another folder alone", async () => {
+    const w = await world();
+    await w.commit({ "app.txt": "one\n" });
+    await w.git(w.project, "-c", "push.gpgSign=false", "push", "--quiet", "origin", "main:shared");
+    await w.git(w.project, "worktree", "add", "--quiet", "-b", "shared", join(w.root, "second"));
+    const before = await w.git(w.project, "rev-parse", "shared");
+    const { notes } = await turn(w, await w.session(), async (git) => {
+      await git("switch", "--quiet", "shared");
+      await git("commit", "--quiet", "--allow-empty", "-m", "on shared");
+    });
+    expect(await w.git(w.project, "rev-parse", "shared")).toBe(before);
+    expect(await log(w, w.project, "tokenshare/shared")).toBe("Daniel|on shared\nDaniel|work");
+    expect(notes.join()).toContain("tokenshare/shared");
+  });
+
+  it("still works after the tool wrecks its own git folder", async () => {
+    const w = await world();
+    await w.commit({ "app.txt": "one\n" });
+    const ends = await w.session();
+    await turn(w, ends, async (_git, copy) => {
+      await fs.writeFile(join(w.data, "gits", "sess-1", "repo.git", "config"), "garbage [");
+      await fs.rm(join(copy, ".git"));
+      await fs.mkdir(join(copy, ".git"));
+    }).catch(() => {});
+    await turn(w, ends, async (git, copy) => {
+      await w.write(copy, "app.txt", "two\n");
+      await git("commit", "--quiet", "-am", "again");
+    });
+    expect(await log(w, w.project, "main")).toBe("Daniel|again\nDaniel|work");
+  });
+});

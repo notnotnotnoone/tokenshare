@@ -11,6 +11,7 @@ const entries = [
   { from: "electron/main.ts", to: "main.cjs" },
   { from: "electron/preload.ts", to: "preload.cjs" },
   { from: "backend/shim/main.ts", to: "shim.cjs" },
+  { from: "backend/guard/main.ts", to: "guard.cjs" },
   { from: "backend/cli/main.ts", to: "cli.cjs" },
 ];
 

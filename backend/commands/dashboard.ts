@@ -61,5 +61,6 @@ export function dashboardSnapshot(runtime: Runtime): DashboardSnapshot {
     leaderboard: parts.leaderboard,
     squads: parts.squads,
     offers: parts.offers,
+    extras: structuredClone(state.extras),
   };
 }

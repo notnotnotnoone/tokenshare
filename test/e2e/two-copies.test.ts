@@ -155,6 +155,21 @@ describe("two computers over iroh", () => {
       const finalState = await world.project.gitState();
       expect(finalState.headOid).toBe(before.headOid);
       expect(finalState.indexHash).toBe(before.indexHash);
+
+      // What the tool commits and pushes happens in B's repository, and on the real remote.
+      const fourth = await reopened.client.prompt(
+        thread!,
+        "git switch -c from-lender\ngit add reply.txt\ngit commit -m lender-work\ngit push -u origin from-lender",
+      );
+      expect(fourth.ok, fourth.error ?? JSON.stringify(fourth.response)).toBe(true);
+      expect(fourth.text).not.toContain("git failed");
+      const committed = await world.project.gitState();
+      expect(committed.head).toBe("refs/heads/from-lender");
+      expect(await world.project.repo(["log", "--format=%s", `${before.headOid}..HEAD`])).toBe("lender-work");
+      expect(await world.project.repo(["log", "-1", "--format=%ae"])).toBe(await world.project.repo(["config", "user.email"]));
+      expect(await world.project.bare(["rev-parse", "refs/heads/from-lender"])).toBe(committed.headOid);
+      expect(await world.project.repo(["diff", "--cached", "--name-only"])).toBe("staged.txt");
+      expect(await world.project.bare(["for-each-ref", "refs/tokenshare-git"])).toBe("");
     } finally {
       await world.release(reopened.client);
     }

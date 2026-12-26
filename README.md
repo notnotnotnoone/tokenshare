@@ -48,6 +48,11 @@ From 0.4.1, the installed app looks for a new release when it opens and every si
 
 0.4.0 and older can't update themselves: install the latest version by hand once, over the old version.
 
+## Upgrading to 0.4.3
+
+- **Update both computers.** 0.4.2 and 0.4.3 work together, but commits and pushes only come back when both have 0.4.3, and what a friend can reach on your computer depends on *your* version.
+- **Borrowed tools on Windows are repaired when you open the app.** T3 Code had stopped accepting how they were started.
+
 ## Upgrading to 0.4.2
 
 - **Everyone in a squad has to update** before you can share with each other. Someone still on 0.4.1 or older shows as needing an update.
@@ -90,7 +95,7 @@ Only tools that pass the test can be shared. You can rerun tests, add or remove 
 Any agent that can use a terminal can install TokenShare and T3 Code, set them up and find out why something stopped working. If you have nothing installed yet, paste this:
 
 ```text
-Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read https://github.com/notnotnotnoone/tokenshare/blob/v0.4.2/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
+Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read https://github.com/notnotnotnoone/tokenshare/blob/v0.4.3/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
 
 Ask me before you install anything. When everything is ready, tell me to open TokenShare and enter my friend's code there. Never ask me to paste the code here.
 ```
@@ -124,7 +129,7 @@ While the app is open, commands that change things ask it to do the work, so the
 1. **Invite.** Press **Invite a friend** and send them the `SQ-...` invite. They paste it into **Enter a code** (or press Ctrl+V / Cmd+V anywhere on the board). You do this once per friend, and nobody can use anything yet.
 2. **Share.** Press **Share** next to their name and pick the tools, how much and how long: say 20% of every 5-hour limit for 7 days, 10% of your weekly limit for 2 hours, or $15. They press **Accept**, and TokenShare adds each tool to their T3 Code (something like *"Sam's Claude Code"*) together with what's left on it. T3 Code picks up the change without a restart.
 3. **Work.** They open a project in T3 Code and pick your provider. Each turn runs on your computer, in its own copy of their project under `~/.tokenshare/worktrees/`, with its own tool process, so several friends can use your quota at once. A thread reopened later gets the same folder, because tools look threads up by folder.
-4. **Sync back.** Before and after each turn, changes travel through the project's git remote. Uncommitted edits are included. Nothing touches their current branch or staging area. Temporary `refs/tokenshare/<session>` refs on the remote are removed when the session ends. If a returning edit conflicts with something they changed, their files are left as they are, the friend's version is kept as a `.patch` file in the project's `.git` folder, and files as they were before the turn are kept under `refs/tokenshare-backup`.
+4. **Sync back.** Before and after each turn, changes travel through the project's git remote. Uncommitted edits are included. Git works in the copy too: it has their branch, history and name. Commits, branches and tags made during a turn are added to their repository when it ends, and pushes are then made from their computer with their own sign-in, so yours is never used. A branch that changed on their side in the meantime isn't moved; the new commits go on `tokenshare/<branch>` instead. Without new commits, their branch and staging area aren't touched. This needs 0.4.3 or newer on both computers; opening pull requests with `gh` doesn't work, because nobody is signed in to it. Temporary `refs/tokenshare/<session>` refs on the remote are removed when the session ends. If a returning edit conflicts with something they changed, their files are left as they are, the friend's version is kept as a `.patch` file in the project's `.git` folder, and files as they were before the turn are kept under `refs/tokenshare-backup`.
 
 Your T3 Code chats and history stay yours. A borrower can open only threads they started, and requests to list your other sessions, start their own MCP servers, or change your setup are refused.
 
@@ -188,7 +193,10 @@ The safety floor for a friend is checked against this number for the tool you ar
 
 Sharing here is generous, and it trusts people. Read this before you send a code.
 
-- **Their prompts run on your computer, signed in as you.** The tool can read and change any file your account can, not just the project copy. There is no sandbox. The borrower answers the tool's permission prompts. Only share with people you trust.
+- **Their prompts run on your computer, using your plan.** Claude is told to stay in the copy of their project, and TokenShare checks each file and command before it runs and blocks what names anything outside it. Your own Claude setup (`CLAUDE.md`, plugins, hooks, claude.ai connectors such as Gmail) isn't loaded, and git, GitHub and npm are signed out.
+- **They can use some of your skills.** A few well-known design and coding skills, and 21st.dev if you have it connected, are on to begin with. Open a friend, or **Everyone** in a squad, to pick which. Skills are copied for each session, so a friend can read the ones you share but can't change yours. 21st.dev uses your account, without the parts that spend credits or publish.
+- **That is a guard, not a sandbox.** It reads commands before they run, but can't see what a script does once it is running, and that script can open any file your account can. The borrower answers the tool's permission prompts. Only share with people you trust.
+- **Other tools are held less tightly.** OpenCode is set to refuse files and shell commands that name folders outside the project, but its rules are simpler and it still loads your own OpenCode config. A custom tool is only signed out of git, GitHub and npm.
 - **Your accepted codes stay valid across restarts.** TokenShare saves a network identity in `~/.tokenshare/identity.key`, so codes you already sent keep working after you restart the app. Revoking a friend, or the **Sharing on** switch, ends access. Upgrading from v0.3.0 still requires new codes because the protocol changed.
 - **Borrowing sends your project through your git remote.** That includes uncommitted changes, to whoever controls that remote (in practice, your friend). Don't borrow on a project with secrets you don't want on that remote.
 - **Connections are peer-to-peer and encrypted.** TokenShare uses [Iroh](https://www.iroh.computer) (QUIC with hole punching and relay fallback). Iroh's public relay servers only help two machines find each other and forward encrypted packets when a direct connection isn't possible.
@@ -198,7 +206,7 @@ Sharing here is generous, and it trusts people. Read this before you send a code
 
 Start with the log and the checks:
 
-- **Log:** `~/.tokenshare/logs/tokenshare.log` on macOS, `%USERPROFILE%\.tokenshare\logs\tokenshare.log` on Windows. Codes and API keys are hidden.
+- **Log:** `~/.tokenshare/logs/tokenshare.log` on macOS, `%USERPROFILE%\.tokenshare\logs\tokenshare.log` on Windows. It says when each friend's turn started, which kinds of tools ran, why it ended and what it was charged, and how your plan moved between readings. On the borrower's computer, `connector.log` beside it has their side. Codes, API keys, prompts and commands are left out. Error messages are kept, and can name files.
 - **Checks:** run `tokenshare doctor --json` by its full path (see above), or press **Copy prompt for agent** in TokenShare or in an error message.
 - **Everything else:** `tokenshare guide` explains the pieces and every command.
 
@@ -264,12 +272,12 @@ To try things without touching your real data, set `TOKENSHARE_HOME` to a tempor
 
 ## Status
 
-TokenShare is **0.4.2** and early. What has been checked and what hasn't:
+TokenShare is **0.4.3** and early. What has been checked and what hasn't:
 
 - **In-app updating hasn't yet installed a real published release.** It is covered by tests and by the packaged Windows app finding a stand-in release.
 
 - **Windows x64 and Apple Silicon macOS are the only targets.** The TypeScript + Electron rewrite is covered by unit tests and by automated two-computer end-to-end tests over real Iroh and git. The GitHub Actions workflow builds and tests both platforms.
-- **v0.4.2 hasn't yet been tried by hand between two separate computers.** Treat it as early until it has been tried that way; v0.3.0's real-world testing does not carry over to the new protocol.
+- **v0.4.3 hasn't yet been tried by hand between two separate computers.** Treat it as early until it has been tried that way; v0.3.0's real-world testing does not carry over to the new protocol.
 - **macOS is built by CI but not yet tried by hand on a Mac.** The `.dmg` is ad-hoc signed, not notarized.
 - **No sandbox, no Apple Developer ID or Windows code signing, and no Linux or Intel Mac build.**
 

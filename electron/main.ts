@@ -377,6 +377,7 @@ async function startApp(): Promise<void> {
       ...(process.env.TOKENSHARE_HOME ? { TOKENSHARE_HOME: resolve(dataDir) } : {}),
     },
     shimScript: join(appPath, "dist-app", "shim.cjs"),
+    guardScript: join(appPath, "dist-app", "guard.cjs"),
     cliScript: join(appPath, "dist-app", "cli.cjs"),
   };
   const updates = app.isPackaged

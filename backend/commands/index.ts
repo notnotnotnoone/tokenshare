@@ -1,6 +1,7 @@
 // Routes the window's commands to the code that does each one.
 import { removeBorrowedGrant } from "../app/borrowed";
 import { createGrant, getGrantTicket, previewCode, redeemCode, revokeGrant } from "../app/codes";
+import { listExtras } from "../lender/extras";
 import { answerOffer, shareWith } from "../app/direct";
 import { createSquad, getSquadCode, leaveSquad } from "../app/squads";
 import type { Runtime } from "./context";
@@ -12,6 +13,7 @@ import {
   acknowledgeStateRecovery,
   addLocalProvider,
   removeLocalProvider,
+  setExtras,
   setLendingEnabled,
   setProfile,
 } from "./settings";
@@ -91,6 +93,11 @@ export async function runCommand(
     case "acknowledge_state_recovery":
       argsFor("acknowledge_state_recovery", rawArgs);
       return acknowledgeStateRecovery(runtime);
+    case "list_extras":
+      argsFor("list_extras", rawArgs);
+      return listExtras(runtime.env);
+    case "set_extras":
+      return setExtras(runtime, argsFor("set_extras", rawArgs));
     default:
       throw new Error(`Unknown command: ${command}`);
   }

@@ -1,6 +1,7 @@
 // Squads on this computer: creating, inviting, joining and leaving. What people in them send each
 // other is in direct.ts.
 import type { Squad as SquadView } from "../../src/types";
+import { groupKey } from "../lender/extras";
 import { endOrphans } from "../peer/direct";
 import { leaveSquad as markLeft, newSquad, presentMembers } from "../domain/squad";
 import { encodeSquadInvite } from "../domain/ticket";
@@ -202,6 +203,7 @@ export async function leaveSquad(context: AppContext, squadId: string): Promise<
   const others = presentMembers(squad).filter(([peer]) => peer !== me);
   markLeft(squad, me, now, network.sign);
   state.squads.splice(at, 1);
+  delete state.extras[groupKey(squadId)];
   // Shares carry on with anyone you are still in another squad with.
   endOrphans(state);
   const still = new Set(state.squads.flatMap((one) => presentMembers(one).map(([peer]) => peer)));

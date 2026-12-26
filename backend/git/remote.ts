@@ -14,6 +14,9 @@ export function shadowRefName(sessionId: string): string {
   return `refs/tokenshare/${sessionId}`;
 }
 
+/** Where a session's commits, branches and tags wait for the borrower, numbered. */
+export const historyRefs = (sessionId: string) => `${shadowRefName(sessionId).replace("refs/tokenshare/", "refs/tokenshare-git/")}/`;
+
 const URL_FORM = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)([^?#]*)(.*)$/;
 const AUTHORITY = /^(?:[A-Za-z0-9_][A-Za-z0-9._~%+-]*@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9.])?)(?::\d{1,5})?$/;
 /** `user@host:path`. A one-letter host would be a Windows drive. */

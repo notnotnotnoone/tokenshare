@@ -63,6 +63,7 @@ async function main(): Promise<void> {
       nodeExec: process.execPath,
       env: launcherEnv,
       shimScript: resolve(root, "dist-app", "shim.cjs"),
+      guardScript: resolve(root, "dist-app", "guard.cjs"),
       cliScript: resolve(root, "dist-app", "cli.cjs"),
     },
     autostart: null,

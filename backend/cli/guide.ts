@@ -23,7 +23,7 @@ Ask which one if you don't know. They need different things.
 - **Creating codes, setting limits and switching sharing on.** These exist only in the window.
 - **Security prompts.** The app isn't code-signed, so Windows SmartScreen or macOS Gatekeeper will ask about it. Tell the user why and let them decide. Don't turn those checks off, remove the quarantine flag or add antivirus exceptions.
 
-Before someone shares, make sure they know this: a friend's prompts run on their computer, signed in as them, with no sandbox. They should only share with people they trust.
+Before someone shares, make sure they know this: a friend's prompts run on their computer, on their plan. TokenShare keeps Claude to a copy of the friend's project and blocks files and commands that name anything outside it, but this is a guard and not a sandbox: a script the friend's tool runs could still open their files. They should only share with people they trust.
 
 ## Installing TokenShare
 
@@ -80,14 +80,15 @@ T3 Code ── starts ──> tokenshare-connector ── 127.0.0.1:4242 ──>
 - **In T3 Code**, a borrowed tool is an entry under \`providerInstances\` in \`settings.json\`, with the driver \`acpRegistry\`. Its command is the full path of \`tokenshare-connector\` with \`--grant <id>\`. On Windows, where T3 Code refuses \`.cmd\` files, it is the app's own binary with \`dist-app/shim.cjs\` as the first argument and \`ELECTRON_RUN_AS_NODE=1\` under the entry's \`environment\`. T3 Code picks up changes without a restart. What's left on borrowed plans comes from an \`http\` entry under \`usageLimitSources\`.
 - **The settings file** is \`~/.t3/userdata/settings.json\`, or under \`$T3CODE_HOME\` if that is set. \`repair-t3\` leaves a copy next to it, ending in \`.tokenshare.bak\`.
 - **The app has to be open on both computers.** Its local port also has to be free. If another program holds it, TokenShare keeps trying and takes it once it's free.
-- **Projects travel through git.** The project needs an \`origin\` remote that both people can push to. Without one, a session still opens, but the friend's computer can't see the files.
+- **Projects travel through git.** The project needs an \`origin\` remote that both people can push to. Without one, a session still opens, but the friend's computer can't see the files. Commits, branches and pushes made there are added to the user's repository when the turn ends, and pushed with the user's own sign-in.
 - **Sharing Claude Code** needs Node.js 22 or newer and the add-on. OpenCode needs neither.
 
 TokenShare's own files are in \`~/.tokenshare\`:
 
 | File | What it is |
 | --- | --- |
-| \`logs/tokenshare.log\` | What the app did and what failed. Codes and API keys are hidden. |
+| \`logs/tokenshare.log\` | What the app did and what failed. Codes and API keys are hidden. Each borrowed turn has its own \`session\` and \`turn\`: start, tool calls, end and cost. \`Plan reading\` lines say how a plan moved and whose turns it was charged to. |
+| \`logs/connector.log\` | The borrower's side: what T3 Code asked for, how long it took and what failed. |
 | \`state.json\` | Saved codes, squads and settings. **It contains secrets.** The app overwrites it while open, so never edit it then. |
 | \`identity.key\` | This computer's identity. Codes already sent stop working if it is lost. Never delete, print or copy it. |
 | \`local.key\` | Lets the command talk to the app. Don't print it. |

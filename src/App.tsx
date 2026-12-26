@@ -452,6 +452,9 @@ export default function App() {
             person={person}
             everyone={person.key.startsWith("everyone:")}
             now={now}
+            extras={data.extras}
+            onExtras={refresh}
+            group={squad && person.peerId && squad.members.length > 2 ? { key: everyoneKey(squad), name: squad.name || "the squad" } : null}
             onShare={canShare ? () => openSheet({ sheet: "share", to: { squadId: squad.id, peerId: person.peerId, name: person.name } }) : undefined}
             onStop={revoke}
             onOpenBorrowed={(id) => openSheet({ sheet: "borrowed", id })}

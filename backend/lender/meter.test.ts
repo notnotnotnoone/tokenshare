@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Meter } from "./meter";
+import { Meter, type Tally } from "./meter";
 
 describe("Meter", () => {
   it("counts cache writes, cached reads, thinking tokens and reported cost (SIM-03)", () => {
@@ -33,8 +33,8 @@ describe("Meter", () => {
     const usage = { inputTokens: 1_000_000, outputTokens: 1_000_000, cachedReadTokens: 1_000_000, cachedWriteTokens: 1_000_000 };
     const reply = { id: 1, result: { usage } };
     const charge = meter.settle("thread", { streamed: null }, reply)!;
-    // 15 + 75 + 1.5 + 18.75
-    expect(charge.estimatedUsd).toBeCloseTo(110.25, 6);
+    // 4 + 20 + 0.2 + 5
+    expect(charge.estimatedUsd).toBeCloseTo(29.2, 6);
   });
 
   it("bills only the rise since the last turn on a reloaded thread", () => {
@@ -92,5 +92,67 @@ describe("Meter", () => {
       { streamed: null },
     );
     expect(meter.settle("t", { streamed: null }, null)).toBeNull();
+  });
+
+  describe("counts Claude's own calls", () => {
+    const start = (id: string, usage: object, parent: string | null = null) => ({
+      type: "stream_event", parent_tool_use_id: parent, event: { type: "message_start", message: { id, model: "claude-opus-5-5", usage } },
+    });
+    const text = (written: string, parent: string | null = null) => ({
+      type: "stream_event", parent_tool_use_id: parent, event: { type: "content_block_delta", delta: { type: "text_delta", text: written } },
+    });
+    const end = (output: number, reason: string | null = "end_turn") => ({
+      type: "stream_event", parent_tool_use_id: null, event: { type: "message_delta", delta: { stop_reason: reason }, usage: { output_tokens: output } },
+    });
+    const cost = (amount: number) => ({
+      method: "session/update", params: { sessionId: "t", update: { sessionUpdate: "usage_update", used: 5, size: 10, cost: { amount, currency: "USD" } } },
+    });
+    const run = (meter: Meter, messages: unknown[]) => {
+      const tally: Tally = { streamed: null };
+      for (const message of messages) meter.observeCall(message, tally);
+      return tally;
+    };
+    const stopped = { result: { stopReason: "cancelled", usage: { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0 } } };
+
+    it("so a killed turn is charged for finished calls, the one under way and subagents", () => {
+      const meter = new Meter();
+      meter.newThread("t");
+      const said = { type: "assistant", message: { id: "a", model: "claude-opus-5-5", usage: { input_tokens: 10, output_tokens: 1 }, content: [{ type: "text", text: "x".repeat(4000) }] } };
+      const tally = run(meter, [
+        start("a", { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, cache_creation: { ephemeral_1h_input_tokens: 200 } }),
+        text("x".repeat(4000)), said, end(700), said,
+        start("b", { input_tokens: 20, output_tokens: 1 }), text("y".repeat(400)), end(3, null),
+        start("c", { input_tokens: 30, output_tokens: 1 }, "agent"), text("z".repeat(40), "agent"),
+        { type: "assistant", message: { id: "d", model: "<synthetic>", usage: { input_tokens: 9999 }, content: [] } },
+        { type: "result" }, null,
+      ]);
+      const charge = meter.settle("t", tally, null)!;
+      expect(charge).toMatchObject({ inputTokens: 60, outputTokens: 700 + 100 + 10, cachedTokens: 1200 });
+      expect(charge.estimatedUsd).toBeCloseTo((60 * 4 + 810 * 20 + 1000 * 0.2 + 200 * 8) / 1e6, 12);
+    });
+
+    it("but a finished turn keeps the tool's own numbers, and a stopped one its reported cost", () => {
+      const meter = new Meter();
+      meter.newThread("t");
+      const done = run(meter, [start("a", { input_tokens: 500 })]);
+      expect(meter.settle("t", done, { result: { stopReason: "end_turn", usage: { inputTokens: 7, outputTokens: 1 } } })).toMatchObject({ inputTokens: 7 });
+      const tally = run(meter, [start("b", { input_tokens: 500 })]);
+      meter.observe("t", cost(0.3), tally);
+      expect(meter.settle("t", tally, stopped)).toMatchObject({ inputTokens: 500, estimatedUsd: 0.3 });
+    });
+
+    it("and doesn't charge again when a stopped turn's cost turns up later", () => {
+      const meter = new Meter();
+      meter.newThread("t");
+      const first = meter.settle("t", run(meter, [start("a", { input_tokens: 1_000_000 })]), stopped)!;
+      expect(first.estimatedUsd).toBeCloseTo(4, 9);
+      const next: Tally = { streamed: null };
+      meter.observe("t", cost(4.5), next);
+      const reply = { result: { stopReason: "end_turn", usage: { inputTokens: 5, outputTokens: 5 } } };
+      expect(meter.settle("t", next, reply)?.estimatedUsd).toBeCloseTo(0.5, 9);
+      const third: Tally = { streamed: null };
+      meter.observe("t", cost(4.7), third);
+      expect(meter.settle("t", third, reply)?.estimatedUsd).toBeCloseTo(0.2, 9);
+    });
   });
 });

@@ -1,5 +1,6 @@
 // Messages between computers. Every one is one line of JSON and is parsed with these before use.
 import { z } from "zod";
+import { MAX_REF_CHANGES } from "./git/workspace";
 import { borrowedQuota, grantTicket, isoTime, MAX_SECS, memberRecord, plainId, planLeft, usageRecord } from "./types";
 
 export const ALPN_ACP = "tokenshare/acp/2";
@@ -13,6 +14,27 @@ export const MAX_HELLO_LINE = 256 * 1024;
 const nullable = <T extends z.ZodType>(schema: T) => schema.nullable().default(null);
 const commitOid = z.string().regex(/^[0-9a-f]{40,64}$/);
 const shadowRef = z.string().regex(/^refs\/tokenshare\/[A-Za-z0-9_-]{1,64}$/);
+
+/** Git's own rules for a branch or tag name, near enough. Git checks it again before using it. */
+const refName = z.string().max(250).regex(/^(?![-/.])(?!.*(?:\.\.|@\{|\/\/|\.lock$|[/.]$))[^\s~^:?*[\\\p{Cc}]+$/u);
+const refChange = z.object({ name: refName, from: nullable(commitOid), to: nullable(commitOid) });
+const refChanges = z.array(refChange).max(MAX_REF_CHANGES);
+
+/** The borrower's branch and name, so git works in the lender's copy. */
+const copyGit = z.object({
+  branch: nullable(refName),
+  remote: z.string().regex(/^[A-Za-z0-9_][\w.-]{0,99}$/).catch("origin"),
+  name: z.string().max(200),
+  email: z.string().max(200),
+});
+
+/** The commits, branches and pushes made in the lender's copy. */
+const gitChange = z.object({
+  head: nullable(z.object({ branch: nullable(refName), oid: commitOid })),
+  branches: refChanges,
+  tags: refChanges,
+  pushes: z.array(refChange.extend({ name: refName.regex(/^refs\/(heads|tags)\//) })).max(MAX_REF_CHANGES),
+});
 
 /**
  * The first line a borrower sends on an ACP stream. Who they are comes from the connection itself,
@@ -32,6 +54,8 @@ export const borrowerFrame = z.discriminatedUnion("type", [
     type: z.literal("syncBeforePrompt"),
     shadowRef,
     commitOid,
+    /** Missing from versions before 0.4.3, and dropped when git there has a name this can't carry. */
+    git: copyGit.nullish().catch(null),
     /** The project's shared Git remote, which both computers must be able to reach. */
     gitRemoteUrl: z.string().max(2048),
     /** The tool's own id for the thread, once it has one. Each thread keeps its own copy. */
@@ -49,7 +73,7 @@ export const borrowerFrame = z.discriminatedUnion("type", [
 
 export const lenderFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ready"), sessionId: plainId, quota: borrowedQuota }),
-  z.object({ type: z.literal("syncAck"), ok: z.boolean(), newCommitOid: nullable(commitOid), error: nullable(z.string()) }),
+  z.object({ type: z.literal("syncAck"), ok: z.boolean(), newCommitOid: nullable(commitOid), error: nullable(z.string()), git: gitChange.nullish() }),
   z.object({ type: z.literal("acpJsonRpc"), line: z.string() }),
   z.object({ type: z.literal("quotaUpdate"), quota: borrowedQuota }),
   z.object({ type: z.literal("denied"), message: z.string(), quota: borrowedQuota }),
