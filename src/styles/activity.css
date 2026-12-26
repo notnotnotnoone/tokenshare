@@ -1,1 +1,535 @@
 /* Past turns, what was wasted or blocked, and where a limit went. */
+
+@layer components {
+  /* A sheet with a fixed head, so it keeps its size while loading and Close stays in reach. */
+
+  dialog.sheet:has(.look-back)[open] {
+    display: flex;
+    flex-direction: column;
+    height: min(720px, calc(100vh - 32px));
+  }
+
+  dialog.sheet:has(.activity) {
+    width: min(880px, calc(100vw - 32px));
+  }
+
+  dialog.sheet:has(.look-back) > .sheet-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .look-back {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .back-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+    padding: 18px 24px 12px;
+  }
+
+  .sheet .back-head h2 {
+    margin: 0;
+  }
+
+  .back-scroll {
+    flex: 1;
+    min-height: 0;
+    padding: 0 24px 16px;
+    overflow-y: auto;
+    border-top: 1px solid var(--line);
+  }
+
+  .back-scroll:focus {
+    outline: none;
+  }
+
+  .back-scroll > :first-child,
+  .back-scroll > div:first-child > :first-child {
+    margin-top: 14px;
+  }
+
+  .sheet .back-scroll h3 {
+    margin: 18px 0 6px;
+  }
+
+  .back-foot {
+    flex: none;
+    padding: 9px 24px 11px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+  }
+
+  .back-empty {
+    padding: 26px 0;
+    text-align: center;
+    font-weight: 550;
+  }
+
+  .back-stale {
+    opacity: 0.55;
+  }
+
+  .back-failed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-bottom: 10px;
+  }
+
+  .back-failed .problem {
+    margin: 0;
+  }
+
+  .back-more {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .back-ghost {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .back-ghost i {
+    height: 34px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--fg) 8%, transparent);
+  }
+
+  .back-bars {
+    display: flex;
+    gap: 2px;
+    height: 12px;
+  }
+
+  .back-bars i {
+    flex: 1;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--fg) 14%, transparent);
+  }
+
+  .back-bars i.lit {
+    background: var(--fg);
+  }
+
+  /* Filters */
+
+  .filters {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 0 24px 12px;
+  }
+
+  .filter-who,
+  .filter-day,
+  .filter-toggle,
+  .filter-label {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--fg) 11%, transparent);
+    font-size: 12px;
+    font-weight: 550;
+  }
+
+  .filter-who {
+    max-width: 180px;
+    padding: 0 6px;
+    text-overflow: ellipsis;
+  }
+
+  .filter-who option {
+    background: var(--card);
+    color: var(--fg);
+  }
+
+  .filter-day {
+    width: 132px;
+    padding: 0 8px;
+  }
+
+  .filter-day.on {
+    box-shadow: inset 0 0 0 1.5px var(--fg);
+  }
+
+  .filter-toggle[aria-pressed="true"] {
+    background: var(--fg);
+    color: var(--bg);
+  }
+
+  .filter-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 30%, transparent);
+  }
+
+  .activity .seg {
+    background: color-mix(in srgb, var(--fg) 11%, transparent);
+  }
+
+  /* Wasted usage */
+
+  .wasted {
+    padding: 8px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
+  }
+
+  .wasted-head {
+    display: grid;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 8px 8px;
+    border-radius: 10px;
+    text-align: left;
+  }
+
+  .wasted-head:hover {
+    background: color-mix(in srgb, var(--fg) 7%, transparent);
+  }
+
+  .wasted-head[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1.5px var(--fg);
+  }
+
+  .wasted-line {
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .wasted-head .muted {
+    font-size: 12px;
+  }
+
+  .wasted-none {
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
+  }
+
+  .reasons {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 4px 20px;
+    padding: 4px 8px 2px;
+    font-size: 12.5px;
+  }
+
+  .reasons li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 40px 48px 46px;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .reasons li > :nth-child(n + 3) {
+    text-align: right;
+  }
+
+  .reason-name {
+    overflow: hidden;
+    font-weight: 550;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .reasons .back-bars {
+    height: 10px;
+  }
+
+  /* Turns and blocked tries */
+
+  .turn-rows li {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 10px;
+    padding: 8px 0;
+  }
+
+  .turn-rows li + li {
+    border-top: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
+  }
+
+  .turn-rows li.on {
+    margin: 0 -10px;
+    padding: 9px 10px;
+    border-radius: 12px;
+    background: linear-gradient(150deg, var(--a) 40%, var(--b));
+    color: var(--ink);
+  }
+
+  .turn-rows li.on + li {
+    border-top-color: transparent;
+    margin-top: 4px;
+  }
+
+  .turn-rows li.on .avatar {
+    background: #ffffff80;
+  }
+
+  .turn-main {
+    min-width: 0;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .turn-title {
+    align-items: baseline;
+    display: flex;
+    gap: 8px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .turn-title > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .turn-title b {
+    flex: 0 1 auto;
+    max-width: 55%;
+    font-weight: 600;
+  }
+
+  .turn-title span {
+    min-width: 0;
+  }
+
+  .turn-tool,
+  .turn-meta {
+    color: var(--mu);
+  }
+
+  .turn-meta,
+  .turn-tool {
+    font-size: 12.5px;
+  }
+
+  .turn-rows li.on :is(.turn-tool, .turn-meta) {
+    color: var(--ink);
+  }
+
+  /* The tile */
+
+  .activity-tile .back-ghost i {
+    height: 30px;
+    background: var(--up);
+  }
+
+  .tile-turns {
+    display: grid;
+    gap: 3px;
+    margin-top: 8px;
+  }
+
+  .tile-turns li {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) auto 52px;
+    align-items: center;
+    gap: 10px;
+    height: 29px;
+    padding: 0 6px;
+    margin: 0 -6px;
+    border-radius: 9px;
+  }
+
+  .tile-turns li.on {
+    background: linear-gradient(150deg, var(--a) 40%, var(--b));
+    color: var(--ink);
+  }
+
+  .tile-turns .avatar {
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+  }
+
+  .tile-turns li.on .avatar {
+    background: #ffffff80;
+  }
+
+  .tile-who {
+    display: flex;
+    gap: 8px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .tile-who > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tile-who b {
+    max-width: 60%;
+    font-weight: 600;
+  }
+
+  .tile-state {
+    color: var(--mu);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .tile-turns li.on .tile-state {
+    color: var(--ink);
+  }
+
+  .tile-turns .fig {
+    text-align: right;
+  }
+
+  .tile-week {
+    display: grid;
+    gap: 5px;
+    margin-top: auto;
+    font-weight: 550;
+  }
+
+  .tile-week p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tile-week .back-bars {
+    height: 8px;
+  }
+
+  /* Where a limit went */
+
+  .limit-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .limit-head .fig {
+    font-size: 17px;
+  }
+
+  .limit-bar {
+    display: flex;
+    gap: 3px;
+    height: 34px;
+    margin: 10px 0 4px;
+  }
+
+  /* What is left stays hollow, so it never looks like the gray of an unknown person. */
+  .limit-bar i {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    border-radius: 3px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 22%, transparent);
+  }
+
+  .limit-bar b {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: linear-gradient(var(--a), var(--b));
+  }
+
+  .limit-bar b.closed {
+    background: var(--mu);
+  }
+
+  .back-note {
+    font-weight: 550;
+  }
+
+  .limit-rows li + li {
+    border-top: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
+  }
+
+  .limit-rows li > * {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: calc(100% + 16px);
+    min-height: 46px;
+    margin: 0 -8px;
+    padding: 5px 8px;
+    border-radius: 10px;
+    text-align: left;
+  }
+
+  .limit-rows button:hover {
+    background: color-mix(in srgb, var(--fg) 8%, transparent);
+  }
+
+  .limit-rows .grow > span {
+    display: block;
+  }
+
+  .limit-rows .grow > .muted {
+    overflow: visible;
+    font-size: 12.5px;
+    white-space: normal;
+  }
+
+  .limit-name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .limit-share {
+    width: 48px;
+    text-align: right;
+  }
+
+  .limit-cost {
+    width: 72px;
+    color: var(--mu);
+    font-weight: 550;
+    text-align: right;
+  }
+
+  .limit-gap {
+    flex: none;
+    width: 16px;
+  }
+
+  .limit-empty {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 30%, transparent);
+  }
+
+  /* CLOSED_COLOR is the empty gray, so its mark needs the darker one to be seen. */
+  .limit-bar b.closed,
+  .split-limits .avatar[style*="--dim"] {
+    background: var(--mu);
+    color: var(--card);
+  }
+}
