@@ -8,6 +8,7 @@ import { controlRequest, MAX_CONTROL_LINE, type ControlRequest, type ControlResp
 import { MAX_SYNC_MEMBERS, PEER_TIMEOUT_MS } from "./client";
 import { clock, trySave, type PeerContext } from "./context";
 import { hearAnswer, takeOffer } from "./direct";
+import { hearAsk } from "./more";
 import { countWrongGuess, isLockedOut, LOCKED_OUT } from "./guard";
 import { recordsFor, takeRecords } from "./ledger";
 import { notePlans, ownPlans } from "./plans";
@@ -57,7 +58,27 @@ async function respond(context: PeerContext, peerId: string, request: ControlReq
       return (await hearAnswer(context, peerId, request.offerId, request.accept))
         ? { type: "offerAnswer", answer: request.accept ? "accepted" : "declined" }
         : unknownGrant();
+    case "chatChoice":
+      return answerChoice(context, peerId, request, now);
+    case "askMore": {
+      const grant = findGrant(context.store.state, request.grantId, request.secret);
+      if (!grant) countWrongGuess(context.store, peerId, `${request.grantId} ${request.secret}`, now);
+      const answer = grant && (await hearAsk(context, peerId, grant, request.askId));
+      return answer ? { type: "moreAnswer", answer } : unknownGrant();
+    }
   }
+}
+
+async function answerChoice(context: PeerContext, peerId: string, { grantId, secret, choice }: Request<"chatChoice">, now: number): Promise<ControlResponse> {
+  const { store, chats } = context;
+  // Whoever is on the other end of this connection may always take back their own chats, even once the share is over.
+  if (choice.share) {
+    const grant = findGrant(store.state, grantId, secret);
+    if (!grant) countWrongGuess(store, peerId, `${grantId} ${secret}`, now);
+    if (!grant || !mayUseGrant(store.state, grant, peerId)) return unknownGrant();
+  }
+  await chats?.hear(peerId, choice);
+  return { type: "noted" };
 }
 
 function answerPing(context: PeerContext, peerId: string, request: Request<"pingQuota">, now: number): ControlResponse {

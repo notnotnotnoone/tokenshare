@@ -1,8 +1,10 @@
 // Puts the narrow bridge the UI talks to on `window.tokenshare`.
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopBridge } from "../src/lib/api";
+import type { NoticeAbout } from "../src/types";
 
 const IPC_CHANNEL = "tokenshare:invoke";
+const NOTICE_CHANNEL = "tokenshare:notice";
 
 type Reply = Awaited<ReturnType<DesktopBridge["invoke"]>>;
 
@@ -21,6 +23,12 @@ const bridge: DesktopBridge = {
     } catch {
       return { ok: false, error: "TokenShare couldn't answer that request. Try again in a moment." };
     }
+  },
+  onNotice(open) {
+    // Only what it is about gets through, not Electron's event.
+    const listener = (_event: unknown, about: NoticeAbout) => open(about);
+    ipcRenderer.on(NOTICE_CHANNEL, listener);
+    return () => ipcRenderer.removeListener(NOTICE_CHANNEL, listener);
   },
 };
 

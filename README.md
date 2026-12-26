@@ -48,6 +48,13 @@ From 0.4.1, the installed app looks for a new release when it opens and every si
 
 0.4.0 and older can't update themselves: install the latest version by hand once, over the old version.
 
+## Upgrading to 0.6.0
+
+- **Both people have to update** for the new parts. 0.4.3 and 0.5.0 still work with 0.6.0, but a friend on them can't share chats or answer when asked for more.
+- **Friends can share their chats with the person whose plan they use.** Then that person can follow messages, steps, commands, changes and pictures while a turn runs, and look back for 30 days. It is on by default when you accept a new share, with a box to turn it off.
+- **For shares you already have, nothing is shared until you say so.** The board asks once for each friend.
+- **You can stop a friend's turn** in every case, even one whose chat isn't shared or who is on an older version.
+
 ## Upgrading to 0.5.0
 
 - **Only the person lending has to update.** How the two computers talk hasn't changed since 0.4.3.
@@ -203,7 +210,8 @@ The safety floor for a friend is checked against this number for the tool you ar
 Sharing here is generous, and it trusts people. Read this before you send a code.
 
 - **Their prompts run on your computer, using your plan.** Claude is told to stay in the copy of their project, and TokenShare checks each file and command before it runs and blocks what names anything outside it. Your own Claude setup (`CLAUDE.md`, plugins, hooks, claude.ai connectors such as Gmail) isn't loaded, and git, GitHub and npm are signed out.
-- **The lender sees which projects you use their plan for.** TokenShare keeps the name of the project, when each turn ran, how long it took, what it cost, how it ended, and that something was blocked. It doesn't note messages, commands or file names. This stays on the lender's computer, in `~/.tokenshare/history`.
+- **The lender sees which projects you use their plan for.** TokenShare keeps the name of the project, when each turn ran, how long it took, what it cost, how it ended, and that something was blocked. This stays on the lender's computer, in `~/.tokenshare/history`, without messages, commands or file names.
+- **The lender can follow your chats, if you let them.** Sharing them is on when you accept a new share unless you untick it, and you can change it any time in that friend's tool. They then see your messages, what the agent says and does, its commands, changes to files, and pictures it looked at. It is kept for 30 days in `~/.tokenshare/chats` on their computer only, as plain files anyone using that computer can open. Turning sharing off deletes what was kept there, as soon as their TokenShare is online. Nobody can type into your chat. Sharing or not, the work itself runs on their computer.
 - **They can use some of your skills.** A few well-known design and coding skills, and 21st.dev if you have it connected, are on to begin with. Open a friend, or **Everyone** in a squad, to pick which. Skills are copied for each session, so a friend can read the ones you share but can't change yours. 21st.dev uses your account, without the parts that spend credits or publish.
 - **That is a guard, not a sandbox.** It reads commands before they run, but can't see what a script does once it is running, and that script can open any file your account can. The borrower answers the tool's permission prompts. Only share with people you trust.
 - **Other tools are held less tightly.** OpenCode is set to refuse files and shell commands that name folders outside the project, but its rules are simpler and it still loads your own OpenCode config. A custom tool is only signed out of git, GitHub and npm.
@@ -216,7 +224,7 @@ Sharing here is generous, and it trusts people. Read this before you send a code
 
 Start with the log and the checks:
 
-- **Log:** `~/.tokenshare/logs/tokenshare.log` on macOS, `%USERPROFILE%\.tokenshare\logs\tokenshare.log` on Windows. It says when each friend's turn started, which kinds of tools ran, why it ended and what it was charged, and how your plan moved between readings. On the borrower's computer, `connector.log` beside it has their side. Codes, API keys, prompts and commands are left out. Error messages are kept, and can name files.
+- **Log:** `~/.tokenshare/logs/tokenshare.log` on macOS, `%USERPROFILE%\.tokenshare\logs\tokenshare.log` on Windows. It says when each friend's turn started, which kinds of tools ran, why it ended and what it was charged, and how your plan moved between readings. On the borrower's computer, `connector.log` beside it has their side. Codes, API keys, prompts, commands and everything else from a chat are left out. Error messages are kept, and can name files.
 - **Checks:** run `tokenshare doctor --json` by its full path (see above), or press **Copy prompt for agent** in TokenShare or in an error message.
 - **Everything else:** `tokenshare guide` explains the pieces and every command.
 

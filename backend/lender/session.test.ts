@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGrant } from "../domain/grant";
 import { signRecord } from "../domain/squad";
 import { borrowerSync, copiesDir, findProject } from "../git/sync";
+import { Chats } from "../chats/store";
 import { History } from "../history/store";
 import { silentLog } from "../log";
 import type { Channel } from "../net/channel";
@@ -24,6 +25,7 @@ import {
 } from "../types";
 import { nowIso, sleep, withTimeout } from "../util";
 import { ALPN_ACP, lenderFrame, MAX_ACP_LINE, type LenderFrame } from "../wire";
+import { LiveTurns } from "./live";
 import { MAX_SESSIONS_PER_PEER, serveSession, type LenderContext } from "./session";
 
 const execute = promisify(execFile);
@@ -93,9 +95,14 @@ async function world(options: { policy?: Partial<GrantPolicy>; commandArgs?: str
   const sessions: Promise<void>[] = [];
   const channels: Channel[] = [];
   const history = await History.open(dataDir, { background: false, now: () => clock.now });
+  const chats = await Chats.open(dataDir, { background: false, now: () => clock.now });
+  const live = new LiveTurns();
   const context: LenderContext = {
     store,
     history,
+    chats,
+    live,
+    stopWaitMs: 300,
     turns,
     me: lender.id,
     log: silentLog,
@@ -121,6 +128,8 @@ async function world(options: { policy?: Partial<GrantPolicy>; commandArgs?: str
     borrower,
     clock,
     context,
+    chats,
+    live,
     past: () => [...history.data.turns.values()],
     sessions,
     channels,
@@ -871,5 +880,96 @@ process.stdin.on("end", () => process.exit(0));
     expect(w.store.foldersInUse.has(folder)).toBe(false);
     await channel.send({ type: "close" });
     await withTimeout(w.sessions[index], 5_000, "plan session didn't stop");
+  });
+
+  describe("chats and stopping", () => {
+    const yes = { share: true, at: 1 };
+
+    async function chatting(hello: Record<string, unknown>) {
+      const w = await world();
+      const grant = w.grant();
+      const { channel, first } = await openHello(w, grant, "sess-chat", hello);
+      expect(first.type).toBe("ready");
+      const opened = await request(channel, { jsonrpc: "2.0", id: 1, method: "session/new", params: { cwd: join(w.root, "home"), mcpServers: [] } });
+      const thread = (opened.message.result as { sessionId: string }).sessionId;
+      const say = (id: number, text: string) => ({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: thread, prompt: [{ type: "text", text }] } });
+      return { w, grant, channel, thread, say };
+    }
+    const until = async (what: () => boolean) => {
+      for (let i = 0; i < 200 && !what(); i++) await sleep(20);
+      expect(what()).toBe(true);
+    };
+    const textsOf = (frames: LenderFrame[]) => frames.map((frame) => (frame.type === "acpJsonRpc" ? frame.line : "")).join("");
+
+    it("keeps a chat only when their hello said yes, and pictures along with it", async () => {
+      const { w, grant, channel, say } = await chatting({ chats: yes });
+      const { others } = await request(channel, say(2, "draw pic.png\nlook pic.png\nsee pic.png\nshot\nrun echo hi\nhello"));
+      const [chat] = w.chats.list();
+      expect(chat).toMatchObject({ who: w.borrower.id, name: "Friend", tool: "Fake Tool", turns: 1, usd: 0.25, running: null });
+      const { items } = await w.chats.read(chat.id, null, 0);
+      expect(items.map((item) => item.kind)).toEqual(["asked", "step", "step", "step", "step", "said", "ended"]);
+      expect(items.flatMap((item) => (item.kind === "step" ? [item.pictures.length] : []))).toEqual([1, 1, 1, 0]);
+      expect(items[4]).toMatchObject({ command: "echo hi", output: "ran in ." });
+      // Their connector gets the bytes of the one the tool didn't send.
+      expect(textsOf(others).split("tokenshare/picture")).toHaveLength(2);
+      const told = others.find((frame) => frame.type === "quotaUpdate");
+      expect(told).toMatchObject({ quota: { grantId: grant.id }, turn: { usd: 0.25, end: "done", why: null } });
+    });
+
+    it("keeps nothing without a yes, or from a version that couldn't ask, whatever another session said", async () => {
+      for (const hello of [{}, { chats: { share: false, at: 0 } }, { chats: "yes" }]) {
+        const { w, channel, say } = await chatting(hello);
+        if (!("chats" in hello) || hello.chats === "yes") await w.chats.hear(w.borrower.id, yes);
+        const pending = request(channel, say(2, "draw pic.png\nlook pic.png\nhang"));
+        await until(() => w.live.list(w.chats).length === 1);
+        expect(w.live.list(w.chats)[0]).toMatchObject({ name: "Friend", chatId: null, now: null });
+        w.live.stop(w.live.list()[0].id);
+        await pending;
+        expect(w.chats.list()).toEqual([]);
+        await w.chats.save();
+        await expect(fs.readdir(join(w.dataDir, "chats"))).rejects.toThrow();
+      }
+    });
+
+    it("stops a turn, tells them, and leaves the session open", async () => {
+      const { w, channel, say } = await chatting({ chats: yes });
+      const pending = request(channel, say(2, "run something\nhang"));
+      await until(() => w.live.list().length === 1);
+      const [turn] = w.live.list();
+      expect(w.live.stop(turn.id)).toBe(true);
+      const { message, others } = await pending;
+      expect(message.result).toEqual({ stopReason: "cancelled" });
+      expect(textsOf(others)).toContain("Your friend stopped this turn");
+      expect(w.past()).toMatchObject([{ end: "stopped", why: "stoppedByYou" }]);
+      expect(w.live.list()).toEqual([]);
+      expect(w.live.stop(turn.id)).toBe(false);
+      const { message: next } = await request(channel, say(3, "hello"));
+      expect(next.result).toMatchObject({ stopReason: "end_turn" });
+      const { items } = await w.chats.read(w.chats.list()[0].id, null, 0);
+      expect(items.filter((item) => item.kind === "ended")).toMatchObject([{ why: "stoppedByYou", usd: expect.closeTo(0.4) }, { end: "done" }]);
+    });
+
+    it("closes a tool that doesn't listen", async () => {
+      const { w, channel, say } = await chatting({});
+      await sendAcp(channel, say(2, "deaf"));
+      await until(() => w.live.list().length === 1);
+      w.live.stop(w.live.list()[0].id);
+      const frames: LenderFrame[] = [];
+      while (frames.at(-1)?.type !== "error") frames.push(await recv(channel));
+      expect(frames.at(-1)).toMatchObject({ message: expect.stringContaining("Your friend stopped this turn") });
+      await Promise.all(w.sessions);
+      expect(w.past()).toMatchObject([{ end: "stopped", why: "stoppedByYou" }]);
+    });
+
+    it("stops keeping a chat in the middle of a turn once they say no", async () => {
+      const { w, channel, say } = await chatting({ chats: yes });
+      const pending = request(channel, say(2, "run something\nhang"));
+      await until(() => w.live.list(w.chats)[0]?.chatId != null);
+      await w.chats.hear(w.borrower.id, { share: false, at: 2 });
+      expect(w.live.list(w.chats)[0]).toMatchObject({ chatId: null, now: null });
+      w.live.stop(w.live.list()[0].id);
+      await pending;
+      expect(w.chats.list()).toEqual([]);
+    });
   });
 });

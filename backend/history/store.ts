@@ -2,7 +2,8 @@
 //
 // Files are only added to, one JSON value a line, so a crash costs a few seconds and a damaged line only
 // itself. A turn's last line counts. Detail is one file a day, added up into hours.jsonl after a month.
-// Nothing in here is ever a prompt, a command, a file name or part of a chat.
+// Nothing in here is ever a prompt, a command, a file name or part of a chat. Those are in chats/, for the
+// friends who share them.
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
@@ -41,7 +42,7 @@ const pastTurn = z.object({
   steps: amount.nullable(),
   end: z.enum(["running", "done", "stopped", "failed", "unknown"]),
   why: z
-    .enum(["stoppedByFriend", "chatClosed", "shareEnded", "connection", "repo", "notSentBack", "planEmpty", "signedOut", "appClosed", "tool", "refused", "cutShort"])
+    .enum(["stoppedByFriend", "stoppedByYou", "chatClosed", "shareEnded", "connection", "repo", "notSentBack", "planEmpty", "signedOut", "appClosed", "tool", "refused", "cutShort"])
     .nullable()
     // A reason a newer version knows is still a turn worth keeping.
     .catch(null),

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronRight } from "lucide-react";
 import { api, explain } from "../lib/api";
+import { chatsMean } from "../lib/chats";
 import { extractCodes } from "../lib/codes";
 import { countdown, joinNames, ownedLabel, plural, previewColor, shareText } from "../lib/model";
 import { squadTitle } from "../lib/people";
@@ -28,21 +29,25 @@ const isExpiredPreview = (preview: CodePreview | undefined) =>
 export function RedeemSheet({
   quotasUrl,
   nodeId,
+  keepChatsDays,
   initialCode,
   onRedeem,
   onClose,
 }: {
   quotasUrl: string;
   nodeId: string;
+  keepChatsDays: number;
   /** Text that was already pasted somewhere else. */
   initialCode?: string;
-  onRedeem: (code: string, addToT3: boolean) => Promise<Redeemed>;
+  onRedeem: (code: string, addToT3: boolean, shareChats: boolean | null) => Promise<Redeemed>;
   onClose: () => void;
 }) {
   const [text, setText] = useState(initialCode ?? "");
   const [found, setFound] = useState<{ code: string; preview: CodePreview } | null>(null);
   const [checking, setChecking] = useState(false);
   const [addToT3, setAddToT3] = useState(true);
+  /** What was picked here. Until then it's what they chose for this friend before. */
+  const [shareChats, setShareChats] = useState<boolean | null>(null);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -113,12 +118,14 @@ export function RedeemSheet({
         resolved = await readCode(text);
         setFound(resolved);
         setChecking(false);
+        // They haven't seen yet who it is from and what that friend can see.
+        if (resolved.preview.kind === "friend") return;
       }
       if (isExpiredPreview(resolved.preview)) {
         setProblem(`This code has expired. Ask ${resolved.preview.kind === "friend" ? resolved.preview.lenderName : "your friend"} for a new one.`);
         return;
       }
-      setDone(await onRedeem(resolved.code, addToT3));
+      setDone(await onRedeem(resolved.code, addToT3, resolved.preview.kind === "friend" ? (shareChats ?? resolved.preview.shareChats ?? true) : null));
     } catch (error) {
       setProblem(explain(error));
     } finally {
@@ -169,6 +176,17 @@ export function RedeemSheet({
           {checking && !preview && text.trim().length > 3 && <p className="muted mt-2 text-[13px]">Checking code...</p>}
           {preview && <Found preview={preview} />}
         </div>
+        {preview?.kind === "friend" && !expired && (
+          <label className="check">
+            <input type="checkbox" checked={shareChats ?? preview.shareChats ?? true} disabled={busy} onChange={(event) => setShareChats(event.target.checked)} />
+            <span>
+              <span className="block" style={{ fontWeight: 600 }}>
+                Share my chats with {preview.lenderName}
+              </span>
+              <span className="muted block text-[13px]">{chatsMean(preview.lenderName, keepChatsDays)} You can turn this off any time.</span>
+            </span>
+          </label>
+        )}
         <Problem agentGoal="borrow" onError={setProblem}>
           {problem}
         </Problem>

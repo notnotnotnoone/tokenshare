@@ -1,11 +1,13 @@
 /**
  * Stand-in backend for `npm run dev` in a normal browser tab. Never loaded by the desktop app or a production build.
  * Pick a situation with ?sample=empty, manual, one, many, paused, drained, spent, onmaya, signedout, bare, nosquad, alone, duo,
- * offers, port, offline, update or update-mac.
+ * offers, port, offline, update or update-mac. "busy" has everything that asks for attention: a warning, a friend asking
+ * for more and the notice about chats. "quiet" has no chats at all.
  */
 import type { BorrowedGrant, Check, CodePreview, DashboardSnapshot, Ends, Goal, Grant, GrantPolicy, MemberScore, Offer, PlanLeft, PlanWindow, Recipient, Redeemed, Report, Setup, Squad, SquadMember, ToolCheck, TurnQuery, UsageQuery } from "../types";
 import type { CreateGrantInput, ShareLimits, ShareWithInput } from "./api";
 import { planWindow } from "./model";
+import { sampleChats } from "./sampleChats";
 import { sampleHistory } from "./sampleHistory";
 
 const MIN = 60_000;
@@ -212,6 +214,12 @@ const state: DashboardSnapshot = {
   squads: [nightShift()],
   offers: [],
   extras: {},
+  runningTurns: [],
+  chatSharing: [],
+  keepChatsDays: 30,
+  asks: {},
+  askedForMore: [],
+  notify: true,
 };
 
 const fresh = ["empty", "signedout", "bare"].includes(scenario);
@@ -296,6 +304,10 @@ if (scenario === "many") {
 }
 
 const past = sampleHistory(state);
+const chats = sampleChats(scenario, state);
+if (scenario === "busy") {
+  state.askedForMore = [{ grantId: "grant-maya", peerId: "maya", name: "Maya", tool: "Claude Code", at: iso(-3 * MIN), unit: "percent", now: 30, most: 100 }];
+}
 
 let lastTurn = start;
 
@@ -452,6 +464,9 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
   switch (command) {
     case "get_dashboard":
       advance();
+      chats.tick();
+      state.runningTurns = chats.running();
+      state.chatSharing = [...new Map(state.borrowedGrants.map(({ ticket }) => [ticket.lenderNodeId, ticket.lenderName]))].map(([lenderPeerId, lenderName]) => ({ lenderPeerId, lenderName, share: chats.choice(lenderPeerId) }));
       state.pace = Object.fromEntries(
         Object.keys(state.providerQuotas).map((id) => [id, { session: past.data.pace(id, "session", Date.now()), weekly: past.data.pace(id, "weekly", Date.now()) }]),
       );
@@ -496,6 +511,7 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
     case "preview_code":
       return preview(String(args.code));
     case "redeem_code":
+      if (args.shareChats !== null) chats.choose(borrowed("Lena", "x", {}).ticket.lenderNodeId, Boolean(args.shareChats));
       return redeem(String(args.code), Boolean(args.autoConfigureT3));
     case "create_squad": {
       const squad: Squad = { id: `squad-${Date.now()}`, name: String(args.name).trim(), members: [mate(state.nodeId, state.displayName)] };
@@ -508,6 +524,7 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
     case "share_with":
       return structuredClone({ grants: shareWith(args.input as ShareWithInput) });
     case "answer_offer":
+      if (args.accept && args.shareChats !== null) chats.choose(String(state.offers.find((one) => one.id === args.offerId)?.lenderPeerId), Boolean(args.shareChats));
       return answerOffer(args.offerId, Boolean(args.accept));
     case "leave_squad":
       state.squads = state.squads.filter((s) => s.id !== args.squadId);
@@ -555,6 +572,32 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
       return structuredClone(past.data.split(String(args.providerId), Date.now()));
     case "get_usage":
       return structuredClone(past.data.usage(args as unknown as UsageQuery, Date.now()));
+    case "get_chats":
+      return structuredClone(chats.list());
+    case "get_chat":
+      return structuredClone(chats.read(String(args.chatId), args.epoch as string | null, Number(args.since)));
+    case "get_chat_picture":
+      return chats.picture(String(args.pictureId));
+    case "stop_turn":
+      return chats.stop(String(args.turnId));
+    case "dismiss_warning":
+      return chats.dismiss(String(args.turnId), String(args.kind));
+    case "get_own_turns":
+      return structuredClone(chats.own(args as { grantId: string | null; wasted: boolean; skip: number; limit: number }));
+    case "set_chat_sharing":
+      return chats.choose(String(args.lenderPeerId), Boolean(args.share));
+    case "ask_more":
+      state.asks[String(args.grantId)] = { at: new Date().toISOString(), answer: "asked" };
+      return;
+    case "answer_more": {
+      const target = byId(args.grantId);
+      if (args.size !== null && target?.policy.planShare) target.policy.planShare.percent = Number(args.size);
+      state.askedForMore = state.askedForMore.filter((one) => one.grantId !== args.grantId);
+      return;
+    }
+    case "set_notify":
+      state.notify = Boolean(args.on);
+      return;
     case "list_extras":
       return [
         { id: "skill:diagnose", name: "diagnose", kind: "skill", description: "Disciplined diagnosis loop for hard bugs and performance regressions.", recommended: true },

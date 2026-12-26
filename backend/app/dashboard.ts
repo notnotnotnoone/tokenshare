@@ -1,4 +1,5 @@
 // The grant, borrowed-tool, squad and leaderboard parts of the dashboard snapshot.
+import { chosen } from "../peer/choices";
 import type {
   BorrowedGrant as BorrowedGrantView,
   Grant as GrantView,
@@ -45,7 +46,7 @@ export function dashboardParts(context: AppContext): DashboardParts {
     squads: dashboardSquads(context),
     offers: state.offers
       .filter((offer) => !offer.declined)
-      .map((offer) => offerView(offer, groupMember(state, offer.lenderPeerId)?.name || offer.items[0].ticket.lenderName)),
+      .map((offer) => ({ ...offerView(offer, groupMember(state, offer.lenderPeerId)?.name || offer.items[0].ticket.lenderName), shareChats: chosen(state, offer.lenderPeerId) })),
     leaderboard: dashboardLeaderboard(state),
   };
 }

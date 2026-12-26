@@ -413,6 +413,16 @@ export class HistoryData {
     };
   }
 
+  /** How many points of a limit someone used since a moment, as far as is known. */
+  pointsSince(provider: string, who: Who, kind: PlanWindow, from: number, now: number): number {
+    const reading = this.latest(provider);
+    if (!reading?.[kind]) return 0;
+    // What went off before the last reset is back again.
+    const start = Math.max(from, this.#windowStart(kind, reading));
+    const rows = this.#rows(provider, start, now + STEP_MS).filter((row) => row.who === who);
+    return Math.min(reading[kind].used, sum(rows.map((row) => row[kind] * overlap(row, start, now + STEP_MS))));
+  }
+
   /** Who used the 5-hour and weekly limits since they last reset. */
   split(provider: string, now: number): LimitSplit[] {
     const reading = this.latest(provider);

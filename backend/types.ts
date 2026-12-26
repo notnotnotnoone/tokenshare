@@ -289,6 +289,19 @@ export const persistedState = z.object({
   extras: z.record(z.string().max(300), z.array(z.string().max(200)).max(500)).default(() => ({})),
   /** The share last used through each of those entries, so its threads can be opened again. */
   lastUsed: z.record(z.string(), z.string()).default(() => ({})),
+  /**
+   * Whether each lender may see your chats with their tools, by their peer id. Missing means the notice
+   * hasn't been seen, and then nothing is shared. `told` is whether their computer knows the choice.
+   */
+  chatChoices: z.record(z.string(), z.object({ share: z.boolean(), at: count, told: z.boolean() })).default(() => ({})),
+  /** Asking a lender for more, by the share it is about. Kept until they answer. */
+  asks: z.record(z.string(), z.object({ id: plainId, at: isoTime, answer: z.enum(["waiting", "asked", "given", "declined", "outdated"]) })).default(() => ({})),
+  /** Friends who asked for more, by the share it is about. */
+  askedForMore: z
+    .record(z.string(), z.object({ id: plainId, peerId: plainId, name: text(80), at: isoTime, answer: z.enum(["asked", "given", "declined"]) }))
+    .default(() => ({})),
+  /** Desktop notifications. */
+  notify: z.boolean().default(true),
 });
 
 export type ProviderKind = z.infer<typeof providerKind>;

@@ -11,7 +11,10 @@ import {
   PathMap,
   sessionId as acpSessionId,
 } from "../acp/messages";
+import { PICTURE_META, PictureReads, readPictureInside, type Picture } from "../acp/pictures";
 import { AcpChildHandle } from "../acp/runner";
+import type { Chats } from "../chats/store";
+import type { ChatTurn } from "../chats/turn";
 import { recipientOf } from "../domain/direct";
 import { denyMessage, isLive, recordTurn } from "../domain/grant";
 import { insertRecord, newUsageRecord } from "../domain/scoreboard";
@@ -32,7 +35,7 @@ import type { Store } from "../store";
 import { findProgram, findTool } from "../tools";
 import type { ActiveSession, BorrowedQuota, Grant, LocalProvider, SharedThread } from "../types";
 import type { BlockedTry } from "../../src/types";
-import { errorText, randomHex, shortName, sleep, withTimeout } from "../util";
+import { errorText, newSecret, randomHex, shortName, sleep, withTimeout } from "../util";
 import {
   acpHello,
   borrowerFrame,
@@ -41,10 +44,12 @@ import {
   type AcpHello,
   type BorrowerFrame,
   type LenderFrame,
+  type TurnTold,
 } from "../wire";
 import { admit, judgeNow, shareEnded } from "./admit";
 import { blockedFile, boxDir, boxEnv, claudeMeta, guardPrompt, guardWorks, hideCommands, makeBox, removeBox, stopOwnServer, type Guard } from "./box";
 import { chosenExtras, NO_EXTRAS, prepareExtras, type SessionExtras } from "./extras";
+import type { LiveTurns } from "./live";
 import { Meter, RAW_MESSAGE, type Charge, type Tally } from "./meter";
 import { howItEnded, projectName, type Ending } from "./outcome";
 import { TurnTrace } from "./trace";
@@ -67,6 +72,9 @@ export const MAX_SESSIONS_PER_GRANT = 32;
 const REVOKE_CHECK_MS = 500;
 /** How often a running turn's cost goes into the history. */
 const PROGRESS_MS = 1_000;
+/** How long a tool gets to end a turn you stopped, before it is closed. */
+const STOP_WAIT_MS = 8_000;
+const STOPPED = "Your friend stopped this turn from their computer";
 /** A message that takes longer than this to reach a friend is worth a line in the log. */
 const SLOW_SEND_MS = 2_000;
 /** How much a friend's computer may have waiting here before its session is closed. */
@@ -151,8 +159,13 @@ export interface LenderContext {
   refreshSoon?: () => void;
   /** Told when a session starts or ends, so squad views can update. */
   sessionsChanged?: (grantId: string) => void | Promise<void>;
+  stopWaitMs?: number;
   /** Keeps what happened for the lender to look back on. */
   history?: History;
+  /** Keeps the chats of friends who share them. */
+  chats?: Chats;
+  /** The turns running now, so the lender can stop one. */
+  live?: LiveTurns;
 }
 
 interface Opening {
@@ -170,6 +183,12 @@ interface Prompt {
   done: boolean;
   /** Its turn in the history. */
   past: string | null;
+  /** Its turn in the chat, when they share it. */
+  chat: ChatTurn | null;
+  /** Its id among the running turns. */
+  live: string;
+  offLive: (() => void) | undefined;
+  stoppedByYou: boolean;
   toldAt: number;
 }
 
@@ -226,6 +245,8 @@ class LenderSession {
   readonly #projects = new Map<string, string | null>();
   /** Finished turns whose changes haven't gone back yet, by copy. */
   readonly #unreturned = new Map<string, string>();
+  readonly #reads = new PictureReads();
+  #stopTimer: NodeJS.Timeout | undefined;
   #blockedRead = 0;
   #readingBlocked: Promise<void> = Promise.resolve();
   readonly #newNames: string[] = [];
@@ -419,12 +440,69 @@ class LenderSession {
     this.#stopLoop();
   }
 
+  /** The lender pressed stop. The tool is asked first, and closed if it doesn't listen. */
+  #stopTurn(prompt: Prompt): boolean {
+    if (prompt.done || this.#closing) return false;
+    if (prompt.stoppedByYou) return true;
+    prompt.stoppedByYou = true;
+    this.#log.info(this.#note("You stopped a friend's turn", { thread: prompt.thread }));
+    void this.#sendToChild({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: prompt.thread } });
+    this.#stopTimer = setTimeout(() => {
+      if (prompt.done || this.#closing) return;
+      this.#endBecause("you stopped a turn and the tool didn't end it", "stoppedByYou");
+      void this.#send({ type: "error", message: `${STOPPED}.` }).catch(() => {});
+      this.#stopLoop();
+    }, this.#context.stopWaitMs ?? STOP_WAIT_MS);
+    this.#stopTimer.unref?.();
+    return true;
+  }
+
+  /** Whether what they do may be kept: their app told them, and they haven't said no since. */
+  #sharesChats(): boolean {
+    return !!this.#hello.chats && this.#context.chats?.allows(this.#peerId) === true;
+  }
+
+  async #startChat(prompt: Prompt, parts: unknown): Promise<void> {
+    if (!this.#sharesChats()) return;
+    const { name, tool, project, model } = this.#aboutTurn(prompt.name, this.#meter.modelOf(prompt.thread) ?? null);
+    const roots = [this.#copyRoot(prompt.name), this.#box, this.#copies.get(prompt.name)?.borrower];
+    try {
+      prompt.chat = await this.#context.chats!.begin({ who: this.#peerId, thread: prompt.thread, name, tool, project, model, turnId: prompt.live, roots, prompt: parts });
+    } catch {
+      // Without what went wrong, which could have some of the chat in it.
+      this.#log.warn(this.#note("Couldn't keep a friend's chat"));
+    }
+  }
+
+  /** Passes what the tool did on to the chat, with the pictures it looked at. */
+  async #noteStep(thread: string, message: AcpMessage): Promise<void> {
+    const prompt = this.#promptByThread.get(thread);
+    const read = this.#reads.observe(message);
+    const update = objectOf(objectOf(message.params)?.update);
+    const keeps = !!prompt?.chat && this.#sharesChats();
+    let pictures: Picture[] = read?.pictures ?? [];
+    const name = prompt?.name ?? this.#folderOf(thread);
+    if (read?.path && !pictures.length && name && (keeps || this.#hello.chats)) {
+      // Now, since the file can change later and this copy of the project goes away.
+      const picture = await readPictureInside(this.#copyRoot(name), read.path);
+      if (picture) {
+        pictures = [picture];
+        // It isn't on their computer before the turn ends, so their connector gets it from here.
+        if (update && this.#hello.chats) update._meta = { ...objectOf(update._meta), [PICTURE_META]: picture.data.toString("base64") };
+      }
+    }
+    if (!prompt || !keeps) return;
+    prompt.chat!.observe(message, pictures);
+    if (update?.status === "failed" || update?.status === "completed") this.#context.live?.step(prompt.live, update.status === "failed");
+  }
+
   async closeLocal(): Promise<void> {
     if (this.#cleanupStarted) return;
     this.#cleanupStarted = true;
     this.#endBecause("unknown");
     this.#log.info(this.#note("Session closing", { why: this.#ending, unsent: this.#unsent, runningTurns: this.#promptByThread.size }));
     clearInterval(this.#revokeCheck);
+    clearTimeout(this.#stopTimer);
     this.#closing = true;
     this.#loopStopped = true;
     this.#wakeLoop?.();
@@ -969,7 +1047,12 @@ class LenderSession {
         () => this.#unsent,
       );
       const past = this.#context.history?.startTurn(this.#aboutTurn(name, this.#meter.modelOf(thread) ?? null)) ?? null;
-      prompt = { key, turnId, thread, name, tally: { streamed: null }, trace, done: false, past, toldAt: 0 };
+      const started: Prompt = {
+        key, turnId, thread, name, tally: { streamed: null }, trace, done: false, past, chat: null, live: past ?? newSecret(), offLive: undefined, stoppedByYou: false, toldAt: 0,
+      };
+      const { at, who, name: friend, grantId, providerId, tool, project } = this.#aboutTurn(name, null);
+      started.offLive = this.#context.live?.add({ id: started.live, at, who, name: friend, grantId, providerId, tool, project, stop: () => this.#stopTurn(started) });
+      prompt = started;
       this.#promptByThread.set(thread, prompt);
     }
 
@@ -1010,6 +1093,8 @@ class LenderSession {
     }
 
     const paths = name ? this.#copies.get(name) : undefined;
+    // Before anything in it is rewritten for this computer.
+    if (prompt) await this.#startChat(prompt, objectOf(message.params)?.prompt);
     if (paths) {
       paths.toLender(message);
       rememberBorrower(this.#store, name!, paths.borrower);
@@ -1058,13 +1143,16 @@ class LenderSession {
   /** Tells the history what a running turn has used, and what was blocked, without waiting for its end. */
   #noteProgress(thread: string, message: unknown): void {
     const prompt = this.#promptByThread.get(thread);
-    if (!prompt?.past || prompt.done) return;
+    if (!prompt || prompt.done) return;
     const update = objectOf(objectOf(objectOf(message)?.params)?.update);
     if (update?.status === "failed") void this.#readBlocked(prompt.name);
     const now = this.#clock();
     if (now - prompt.toldAt < PROGRESS_MS) return;
     prompt.toldAt = now;
-    this.#context.history?.progress(prompt.past, this.#meter.soFar(thread, prompt.tally));
+    const soFar = this.#meter.soFar(thread, prompt.tally);
+    if (prompt.past) this.#context.history?.progress(prompt.past, soFar);
+    this.#context.live?.progress(prompt.live, soFar.usd);
+    prompt.chat?.usd(soFar.usd);
   }
 
   async #pumpChild(): Promise<void> {
@@ -1133,6 +1221,7 @@ class LenderSession {
       if (thread) {
         this.#meter.observe(thread, message, this.#runningTally(thread));
         this.#noteProgress(thread, message);
+        await this.#noteStep(thread, message);
       }
       if (key) {
         let name = thread ? this.#folderOf(thread) : null;
@@ -1156,7 +1245,11 @@ class LenderSession {
       }
       if (pending.method === "session/prompt" && pending.prompt) {
         if (pending.thread) this.#meter.readModel(pending.thread, message.result);
-        await this.#finishPrompt(pending.prompt, message, true);
+        const why = await this.#finishPrompt(pending.prompt, message, true);
+        if (why === "stoppedByYou") {
+          const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `\n\n**TokenShare:** ${STOPPED}.\n\n` } };
+          await this.#replyAcp({ jsonrpc: "2.0", method: "session/update", params: { sessionId: pending.prompt.thread, update } });
+        }
       }
       if (pending.method === "session/new" && !failed) {
         const result = objectOf(message.result);
@@ -1214,8 +1307,9 @@ class LenderSession {
     }
   }
 
-  async #finishPrompt(prompt: Prompt, response: unknown | null, sendUpdate: boolean): Promise<void> {
-    if (prompt.done) return;
+  /** Says why it didn't finish, if it didn't. */
+  async #finishPrompt(prompt: Prompt, response: unknown | null, sendUpdate: boolean): Promise<TurnTold["why"]> {
+    if (prompt.done) return null;
     prompt.done = true;
     if (this.#promptByThread.get(prompt.thread) === prompt) this.#promptByThread.delete(prompt.thread);
     let charge: Charge | null = null;
@@ -1228,24 +1322,30 @@ class LenderSession {
     prompt.trace.ended(response, charge, this.#ending);
     this.#endTurn(prompt.turnId, charge ? safeUsd(charge.estimatedUsd) : 0);
     releasePromptSlot(this.#store, this.#grantId);
-    this.#remember(prompt, response, charge);
+    prompt.offLive?.();
+    clearTimeout(this.#stopTimer);
+    const turn = this.#remember(prompt, response, charge);
     await this.#readBlocked(prompt.name);
-    if (!charge) return;
-    const quota = await this.#recordUsage(charge, prompt.past);
-    if (quota && sendUpdate && !this.#closing) await this.#send({ type: "quotaUpdate", quota });
+    const quota = charge ? await this.#recordUsage(charge, prompt.past) : this.#currentQuota();
+    if (quota && sendUpdate && !this.#closing) await this.#send({ type: "quotaUpdate", quota, turn });
+    return turn.why;
   }
 
-  #remember(prompt: Prompt, response: unknown, charge: Charge | null): void {
+  #remember(prompt: Prompt, response: unknown, charge: Charge | null): TurnTold {
     const { history } = this.#context;
-    if (!history || !prompt.past) return;
-    const { trace, name, past } = prompt;
-    const { end, why } = howItEnded(response, { endedBy: this.#endedBy, cancelled: trace.wasCancelled, limitReached: trace.limitReached });
+    const { trace, name, past, thread, stoppedByYou } = prompt;
+    const { end, why } = howItEnded(response, { endedBy: this.#endedBy, cancelled: trace.wasCancelled, stoppedByYou, limitReached: trace.limitReached });
     const tokens = charge ? safeCount(charge.inputTokens) + safeCount(charge.outputTokens) + safeCount(charge.cachedTokens) : 0;
-    history.endTurn(past, charge && { usd: safeUsd(charge.estimatedUsd), tokens }, end, why, trace.tools);
+    const usd = charge ? safeUsd(charge.estimatedUsd) : 0;
+    prompt.chat?.end(end, why, usd || this.#meter.soFar(thread, prompt.tally).usd);
+    const told: TurnTold = { usd, tokens, steps: trace.tools, end, why, model: this.#meter.modelOf(thread) ?? null };
+    if (!history || !past) return told;
+    history.endTurn(past, charge && { usd, tokens }, end, why, trace.tools);
     if (end === "done" && this.#synced.has(name)) this.#unreturned.set(name, past);
     if (this.#provider.kind === "openCode") {
       for (const kind of ["file", "command"] as const) this.#noteBlocked(name, kind, trace.refused[kind]);
     }
+    return told;
   }
 
   async #recordUsage(charge: Charge, past: string | null): Promise<BorrowedQuota | null> {
@@ -1378,6 +1478,8 @@ export async function serveSession(channel: Channel, context: LenderContext): Pr
     await closeChannel(channel, log);
     return;
   }
+  // Only now that they are known to be who the share is for.
+  if (hello.chats) await context.chats?.hear(channel.peerId, hello.chats);
   const borrowerName = shortName(hello.borrowerName);
   const active: ActiveSession = {
     sessionId: hello.sessionId,

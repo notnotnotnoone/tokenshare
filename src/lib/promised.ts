@@ -1,8 +1,8 @@
 // What you've promised friends of your own plan, drawn on its limits, and whether a limit will last.
 // A share only caps a friend. Nothing is set aside for them, so your own use can run into it.
 import type { CSSProperties } from "react";
-import type { DashboardSnapshot, Pace, PlanWindow } from "../types";
-import { countdown, friendColor, isRefused, joinNames, nameOf, percentText, windowName } from "./model";
+import type { DashboardSnapshot, Pace, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
+import { countdown, friendColor, isRefused, joinNames, nameOf, percentText, planWindow, windowName } from "./model";
 
 export interface Promised {
   name: string;
@@ -27,6 +27,33 @@ export function promisesOn(data: DashboardSnapshot, providerId: string, window: 
     else people.set(name, { name, color: friendColor(name), points });
   }
   return [...people.values()].sort((a, b) => b.points - a.points);
+}
+
+function windowLeft(w: QuotaWindow, stale: boolean, now: number): { left: number | null; fresh: boolean; pastReset: boolean; resetsAt: number | null } {
+  const resetsAt = w.resetsAt ? Date.parse(w.resetsAt) : null;
+  const pastReset = resetsAt !== null && resetsAt <= now;
+  // Never assume 100% full from an old, unverified reading after a reset time has passed.
+  const fresh = !stale && pastReset;
+  const left = stale && pastReset ? null : fresh ? 100 : Math.max(0, Math.round(100 - w.usedPercent));
+  return { left, fresh, pastReset, resetsAt };
+}
+
+export interface LimitNow {
+  kind: PlanWindow;
+  left: number | null;
+  fresh: boolean;
+  pastReset: boolean;
+  resetsAt: number | null;
+  promises: Promised[];
+  pace: Pace | undefined;
+}
+
+/** A plan's 5-hour and weekly limits, with what is promised of each. */
+export function limitsNow(data: DashboardSnapshot, providerId: string, quota: ProviderQuota, stale: boolean, now: number): LimitNow[] {
+  return (["session", "weekly"] as const).flatMap((kind) => {
+    const window = planWindow(quota, kind);
+    return window ? [{ kind, ...windowLeft(window, stale, now), promises: promisesOn(data, providerId, kind, now), pace: data.pace?.[providerId]?.[kind] }] : [];
+  });
 }
 
 export const totalOf = (promises: Promised[]) => promises.reduce((sum, one) => sum + one.points, 0);
@@ -58,23 +85,30 @@ export function limitBars(left: number, promises: Promised[], count: number): Ba
 const NEAR_POINTS = 5;
 const SOON_MS: Record<PlanWindow, number> = { session: 60 * 60_000, weekly: 24 * 60 * 60_000 };
 
-/** Says so before your own use runs into what you promised, and once it has. */
+/** "pace" and "near" come before your own use runs into what you promised, "using" once it has. */
+export interface PromiseWarning {
+  kind: "over" | "using" | "near" | "pace";
+  text: string;
+}
+
 export function promiseWarning(
   { window, left, resetsAt, promises, pace }: { window: PlanWindow; left: number; resetsAt: number | null; promises: Promised[]; pace: Pace | undefined },
   now: number,
-): string | null {
+): PromiseWarning | null {
   const total = totalOf(promises);
   if (total <= 0) return null;
   const limit = windowName(window);
   const names = joinNames(promises.map((one) => one.name));
-  if (total > 100) return `You've promised ${percentText(total)} of your ${limit}, more than all of it.`;
+  if (total > 100) return { kind: "over", text: `You've promised ${percentText(total)} of your ${limit}, more than all of it.` };
   const free = left - total;
-  if (free <= -1) return `You're using what you promised ${names}: ${percentText(total)} of your ${limit} is promised and ${percentText(left)} is left.`;
-  if (free <= NEAR_POINTS) return `You have ${free < 1 ? "nothing" : `only ${percentText(free)}`} of your ${limit} left for yourself. After that you use what you promised ${names}.`;
+  if (free <= -1) return { kind: "using", text: `You're using what you promised ${names}: ${percentText(total)} of your ${limit} is promised and ${percentText(left)} is left.` };
+  if (free <= NEAR_POINTS) {
+    return { kind: "near", text: `You have ${free < 1 ? "nothing" : `only ${percentText(free)}`} of your ${limit} left for yourself. After that you use what you promised ${names}.` };
+  }
   // What friends use comes off their promise too, so only your own pace counts.
   const ms = pace && pace.yours > 0 ? (free / pace.yours) * 3_600_000 : Infinity;
   if (ms > SOON_MS[window] || (resetsAt !== null && now + ms >= resetsAt)) return null;
-  return `At your pace you start using what you promised ${names} in about ${countdown(ms)} (${limit}).`;
+  return { kind: "pace", text: `At your pace you start using what you promised ${names} in about ${countdown(ms)} (${limit}).` };
 }
 
 const clock = (at: number, now: number) => {

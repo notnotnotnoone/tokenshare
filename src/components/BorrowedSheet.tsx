@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { api, explain } from "../lib/api";
+import { OwnTurns } from "../activity/OwnTurns";
+import { chatsMean } from "../lib/chats";
 import { borrowedReset, expiryText, type Borrowed } from "../lib/model";
 import type { Check, DashboardSnapshot } from "../types";
 import { AgentPrompt, Avatar, CopyButton, Line, Problem, Sheet } from "./ui";
@@ -39,12 +41,14 @@ export function BorrowedSheet({
   borrowed: b,
   data,
   now,
+  refresh,
   onRemove,
   onClose,
 }: {
   borrowed: Borrowed;
   data: DashboardSnapshot;
   now: number;
+  refresh: () => Promise<unknown>;
   onRemove: (id: string) => Promise<void>;
   onClose: () => void;
 }) {
@@ -55,6 +59,7 @@ export function BorrowedSheet({
   const { ticket, t3Configured } = b.source;
   const checkId = idOf(b);
   const [elsewhere, setElsewhere] = useState(false);
+  const [turnsOpen, setTurnsOpen] = useState(false);
   const command = [
     `"${data.shimPath}"`,
     `--grant ${checkId}`,
@@ -89,9 +94,19 @@ export function BorrowedSheet({
           <Line label="In T3 Code">{t3Configured ? "Added" : "Not added"}</Line>
         </div>
 
+        <AskMore borrowed={b} data={data} now={now} refresh={refresh} onError={setProblem} />
         <BorrowedHelp borrowed={b} now={now} onError={setProblem} />
         {t3Configured && b.ready && <p className="mt-3">In T3 Code, pick "{ticket.displayName}" as the provider.</p>}
 
+        <ShareChats borrowed={b} data={data} refresh={refresh} onError={setProblem} />
+
+        <div>
+          <button type="button" className="more" aria-expanded={turnsOpen} onClick={() => setTurnsOpen(!turnsOpen)}>
+            <ChevronRight size={15} aria-hidden="true" />
+            Your turns
+          </button>
+        </div>
+        {turnsOpen && <OwnTurns grantId={ticket.grantId} now={now} />}
         <div>
           <button type="button" className="more" aria-expanded={elsewhere} onClick={() => setElsewhere(!elsewhere)}>
             <ChevronRight size={15} aria-hidden="true" />
@@ -171,6 +186,84 @@ export function BorrowedSheet({
         )}
       </div>
     </Sheet>
+  );
+}
+
+const ASKED = {
+  waiting: (name: string) => `Asked. It reaches ${name} once they're online.`,
+  asked: (name: string) => `Asked. Waiting for ${name}'s answer.`,
+  given: (name: string) => `${name} gave you more.`,
+  declined: (name: string) => `${name} said not now.`,
+  outdated: (name: string) => `${name} has to update TokenShare before you can ask here.`,
+};
+
+interface PartProps {
+  borrowed: Borrowed;
+  data: DashboardSnapshot;
+  refresh: () => Promise<unknown>;
+  onError: (message: string) => void;
+}
+
+function AskMore({ borrowed: b, data, now, refresh, onError }: PartProps & { now: number }) {
+  const [busy, setBusy] = useState(false);
+  const { grantId } = b.source.ticket;
+  const answer = data.asks[grantId]?.answer;
+  if (b.source.quota.revoked || (b.expiresAt !== null && b.expiresAt <= now)) return null;
+  const open = answer === "waiting" || answer === "asked";
+  return (
+    <div className="ask-more">
+      <p className="muted" role="status">
+        {answer && ASKED[answer](b.name)}
+      </p>
+      {!open && (
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            onError("");
+            await api.askMore(grantId).catch((error: unknown) => onError(explain(error)));
+            await refresh();
+            setBusy(false);
+          }}
+        >
+          {busy ? "Asking..." : answer ? "Ask again" : "Ask for more"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ShareChats({ borrowed: b, data, refresh, onError }: PartProps) {
+  const [busy, setBusy] = useState(false);
+  const { lenderNodeId } = b.source.ticket;
+  const sharing = data.chatSharing.find((one) => one.lenderPeerId === lenderNodeId);
+  if (!sharing) return null;
+  return (
+    <label className="check">
+      <input
+        type="checkbox"
+        checked={sharing.share === true}
+        disabled={busy}
+        onChange={async (event) => {
+          setBusy(true);
+          onError("");
+          await api.setChatSharing(lenderNodeId, event.target.checked).catch((error: unknown) => onError(explain(error)));
+          await refresh();
+          setBusy(false);
+        }}
+      />
+      <span>
+        <span className="block" style={{ fontWeight: 600 }}>
+          Share my chats with {b.name}
+        </span>
+        <span className="muted block text-[13px]">
+          {chatsMean(b.name, data.keepChatsDays)}
+          {sharing.share && ` Turning this off also deletes the ones kept there, once ${b.name}'s TokenShare is online.`}
+        </span>
+      </span>
+    </label>
   );
 }
 

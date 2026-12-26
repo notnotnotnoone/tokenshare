@@ -178,7 +178,14 @@ export type Redeemed =
 
 /** What a code says about itself, read without contacting anyone. */
 export type CodePreview =
-  | { kind: "friend"; lenderName: string; tools: string[]; policy: GrantPolicy }
+  | {
+      kind: "friend";
+      lenderName: string;
+      tools: string[];
+      policy: GrantPolicy;
+      /** What was chosen before about sharing chats with them. */
+      shareChats?: boolean | null;
+    }
   | { kind: "squad"; squadName: string; invitedBy: string; members: number };
 
 export interface SquadMember {
@@ -224,6 +231,8 @@ export interface Offer {
   /** How long it lasts once you say yes. Null when it has an end time, or none. */
   startSecs?: number | null;
   receivedAt: string;
+  /** What was chosen before about sharing chats with them. */
+  shareChats?: boolean | null;
 }
 
 export interface QuotaWindow {
@@ -282,6 +291,30 @@ export interface DashboardSnapshot {
   extras: Record<string, string[]>;
   /** Whether each limit will last until it resets, by local provider id. */
   pace?: Record<string, Record<PlanWindow, Pace>>;
+  /** Friends' turns running here now. */
+  runningTurns: RunningTurn[];
+  /** Everyone whose tools you use, and whether they may see your chats with them. */
+  chatSharing: ChatSharing[];
+  /** How long friends' chats are kept. */
+  keepChatsDays: number;
+  /** Where you asked a friend for more, by grant id. */
+  asks: Record<string, { at: string; answer: "waiting" | "asked" | "given" | "declined" | "outdated" }>;
+  /** Friends waiting for you to answer. */
+  askedForMore: AskedForMore[];
+  /** Whether desktop notifications are on. */
+  notify: boolean;
+}
+
+/** A friend who asked for a bigger share. `now` and `most` are in `unit`; for "floor" less of it is more for them. */
+export interface AskedForMore {
+  grantId: string;
+  peerId: string;
+  name: string;
+  tool: string;
+  at: string;
+  unit: "percent" | "usd" | "tokens" | "floor";
+  now: number;
+  most: number;
 }
 
 /* What happened on your plans, kept after closing. Times are in milliseconds. */
@@ -300,6 +333,8 @@ export type TurnEnd = "running" | "done" | "stopped" | "failed" | "unknown";
 export type TurnReason =
   /** The friend pressed stop. */
   | "stoppedByFriend"
+  /** You pressed stop in TokenShare. */
+  | "stoppedByYou"
   /** The friend's T3 Code closed the chat during the turn. */
   | "chatClosed"
   /** You stopped sharing during the turn. */
@@ -445,4 +480,153 @@ export interface UsageRows {
   /** When the weekly limit resets, to line weeks up with. */
   weekEndsAt: number | null;
   running: { who: Who; name: string; at: number; usd: number }[];
+}
+
+/* Friends' chats on this computer. Everything in them comes from somebody else, so it is only ever shown. */
+
+export interface ChatPicture {
+  id: string;
+  type: string;
+}
+
+export interface ChatDiff {
+  path: string;
+  /** Null for a new file. */
+  before: string | null;
+  after: string;
+}
+
+export type StepKind = "read" | "edit" | "delete" | "move" | "search" | "execute" | "think" | "fetch" | "other";
+
+export type ChatItem = {
+  /** Its own within the chat, and the same when it changes. */
+  id: string;
+  at: number;
+  /** Goes up each time something in the chat changes. */
+  rev: number;
+} & (
+  | { kind: "asked"; text: string; /** Names of what was attached. */ files: string[]; pictures: ChatPicture[] }
+  | { kind: "said"; text: string }
+  | {
+      kind: "step";
+      what: StepKind;
+      title: string;
+      command: string | null;
+      output: string;
+      diffs: ChatDiff[];
+      pictures: ChatPicture[];
+      status: "running" | "done" | "failed";
+      ms: number | null;
+    }
+  | { kind: "todo"; entries: { text: string; status: "pending" | "in_progress" | "completed" }[] }
+  | { kind: "ended"; end: TurnEnd; why: TurnReason | null; usd: number; ms: number }
+);
+
+export interface ChatSummary {
+  id: string;
+  who: Who;
+  name: string;
+  tool: string;
+  project: string | null;
+  model: string | null;
+  /** How its first message starts. */
+  title: string;
+  startedAt: number;
+  updatedAt: number;
+  turns: number;
+  /** What it has cost in all, with the running turn so far. */
+  usd: number;
+  /** `now` says in a few words what it is doing. */
+  running: { turnId: string; at: number; usd: number; now: string } | null;
+}
+
+/** A chat, or what changed in it since `rev`. */
+export interface ChatPage {
+  chat: ChatSummary;
+  /** Changes when the chat was read from disk again, and then `items` is all of it. */
+  epoch: string;
+  rev: number;
+  items: ChatItem[];
+}
+
+/** A friend's turn on this computer that hasn't ended. */
+export interface RunningTurn {
+  id: string;
+  at: number;
+  who: Who;
+  name: string;
+  grantId: string;
+  tool: string;
+  project: string | null;
+  usd: number;
+  /** Null when they don't share their chats. */
+  chatId: string | null;
+  now: string | null;
+  /** You pressed stop, and it hasn't ended yet. */
+  stopping: boolean;
+  /** What is unusual about it, unless you dismissed that. */
+  warnings: TurnWarning[];
+}
+
+export interface TurnWarning {
+  /** "fast" is for money, "limit" for your 5-hour limit, "steps" for failed steps and "turns" for failed turns. */
+  kind: "fast" | "limit" | "steps" | "turns";
+  /** Why it is there, in a sentence. */
+  text: string;
+  at: number;
+}
+
+/* Your own turns on friends' tools. */
+
+/** One thing that happened between the two computers. */
+export interface LinkStep {
+  what: "connect" | "answer" | "sendProject" | "bringBack";
+  at: number;
+  ms: number;
+  ok: boolean;
+  /** Why it didn't work, or how it did. */
+  detail: string | null;
+}
+
+/** A turn you ran on a friend's tool, or a try to open it that failed. */
+export interface OwnTurn {
+  id: string;
+  /** "open" when the tool didn't open, so there was no turn. */
+  kind: "turn" | "open";
+  at: number;
+  ms: number | null;
+  lenderPeerId: string;
+  lenderName: string;
+  grantId: string;
+  tool: string;
+  project: string | null;
+  model: string | null;
+  /** Null when their app doesn't say, or the turn never got that far. */
+  usd: number | null;
+  tokens: number | null;
+  end: TurnEnd;
+  why: TurnReason | null;
+  /** What T3 Code was told went wrong. */
+  error: string | null;
+  steps: LinkStep[];
+  /** How many times in a row the same thing happened, for "open". */
+  times: number;
+}
+
+export interface OwnTurnPage {
+  turns: OwnTurn[];
+  all: number;
+  usd: number;
+  failed: number;
+}
+
+/** What a desktop notification is about, to open it when it is clicked. */
+export type NoticeAbout = { kind: "turn"; turnId: string } | { kind: "ask" } | { kind: "borrowed"; grantId: string } | { kind: "limits" };
+
+/** Whether someone whose tools you use may see your chats with them. */
+export interface ChatSharing {
+  lenderPeerId: string;
+  lenderName: string;
+  /** Null until you have seen the notice. Nothing is shared before that. */
+  share: boolean | null;
 }

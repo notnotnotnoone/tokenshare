@@ -3,7 +3,7 @@ import type { TurnEnd, TurnReason } from "../../src/types";
 import { shortName } from "../util";
 
 /** What ended a session, for the turn it cut off. */
-export type Ending = "connection" | "chatClosed" | "shareEnded" | "tool";
+export type Ending = "connection" | "chatClosed" | "shareEnded" | "stoppedByYou" | "tool";
 
 type Json = Record<string, unknown>;
 const objectOf = (value: unknown): Json | null =>
@@ -19,17 +19,17 @@ export interface Outcome {
 }
 
 /** `response` is null when the tool never answered. */
-export function howItEnded(response: unknown, seen: { endedBy: Ending; cancelled: boolean; limitReached: boolean }): Outcome {
-  const stopped: Outcome = { end: "stopped", why: "stoppedByFriend" };
+export function howItEnded(response: unknown, seen: { endedBy: Ending; cancelled: boolean; stoppedByYou?: boolean; limitReached: boolean }): Outcome {
+  const stopped: Outcome = { end: "stopped", why: seen.stoppedByYou ? "stoppedByYou" : "stoppedByFriend" };
   const answer = objectOf(response);
   if (!answer) {
-    if (seen.cancelled) return stopped;
+    if (seen.cancelled || seen.stoppedByYou) return stopped;
     if (seen.endedBy === "chatClosed" || seen.endedBy === "shareEnded") return { end: "stopped", why: seen.endedBy };
     return { end: "failed", why: seen.endedBy };
   }
   const error = objectOf(answer.error);
   const reason = objectOf(answer.result)?.stopReason;
-  if (reason === "cancelled" || (error && seen.cancelled)) return stopped;
+  if (reason === "cancelled" || (error && (seen.cancelled || seen.stoppedByYou))) return stopped;
   if (seen.limitReached) return { end: "failed", why: "planEmpty" };
   if (error) {
     const said = `${String(error.message ?? "")} ${String(objectOf(error.data)?.details ?? objectOf(error.data)?.message ?? "")}`;

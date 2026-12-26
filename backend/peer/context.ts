@@ -1,4 +1,6 @@
 // What talking to other computers needs from the rest of the backend.
+import type { Chats } from "../chats/store";
+import type { Notice } from "../host";
 import type { Log } from "../log";
 import type { Network } from "../net/channel";
 import type { Store } from "../store";
@@ -11,6 +13,10 @@ export interface PeerContext {
   now?: () => number;
   /** Keeps T3 Code's entries for people in groups up to date. Run whenever shares may have changed. */
   connectT3?: () => Promise<void>;
+  /** Friends' chats kept here, which end when they stop sharing them. */
+  chats?: Chats;
+  /** Shows a desktop notification, unless they are turned off. */
+  notify?: (notice: Notice) => void;
 }
 
 export const clock = (context: PeerContext) => context.now?.() ?? Date.now();

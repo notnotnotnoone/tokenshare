@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { BlockedList } from "../activity/BlockedList";
 import { FilterBar } from "../activity/FilterBar";
 import { Failed, Head, Loading } from "../activity/Frame";
+import { OwnTurns } from "../activity/OwnTurns";
 import { usePolled, useTicking } from "../activity/poll";
 import { TurnList } from "../activity/TurnList";
 import { addPage, mergeNewest, startFilters, toQuery, type Filters } from "../activity/turns";
@@ -18,8 +19,8 @@ const BLOCKED_MS = 10_000;
 const merge = (old: TurnPage, next: TurnPage): TurnPage => ({ ...next, turns: mergeNewest(old.turns, next.turns) });
 
 /** Every turn friends ran here, what was wasted, and what was blocked. */
-export function ActivitySheet({ data, now, filter, onClose }: { data: DashboardSnapshot; now: number; filter: ActivityFilter; onClose: () => void }) {
-  const [tab, setTab] = useState<"turns" | "blocked">("turns");
+export function ActivitySheet({ data, now, filter, yours, onClose }: { data: DashboardSnapshot; now: number; filter: ActivityFilter; /** Start with your own turns. */ yours?: boolean; onClose: () => void }) {
+  const [tab, setTab] = useState<"turns" | "yours" | "blocked">(yours ? "yours" : "turns");
   const [filters, setFilters] = useState<Filters>(() => startFilters(filter));
   const query = toQuery(filters, now);
   const key = JSON.stringify(query);
@@ -64,14 +65,17 @@ export function ActivitySheet({ data, now, filter, onClose }: { data: DashboardS
             value={tab}
             onChange={setTab}
             options={[
-              { value: "turns", label: "Turns" },
+              { value: "turns", label: "Friends" },
+              { value: "yours", label: "Yours" },
               { value: "blocked", label: tries ? `Blocked (${tries.toLocaleString("en-US")})` : "Blocked" },
             ]}
           />
         </Head>
         {tab === "turns" && <FilterBar filters={filters} names={names} planName={planName} now={now} onChange={change} />}
         <div className="back-scroll" ref={scroller} tabIndex={-1}>
-          {tab === "blocked" ? (
+          {tab === "yours" ? (
+            <OwnTurns grantId={null} now={clock} />
+          ) : tab === "blocked" ? (
             <>
               {blocked.error && <Failed error={blocked.error} onRetry={blocked.retry} />}
               {blocked.value ? <BlockedList tries={blocked.value} now={clock} /> : !blocked.error && <Loading rows={4} />}
@@ -106,7 +110,7 @@ export function ActivitySheet({ data, now, filter, onClose }: { data: DashboardS
             </>
           )}
         </div>
-        <p className="back-foot muted">The list shows project names, never messages or files. Costs are at API prices.</p>
+        <p className="back-foot muted">{tab === "yours" ? "What you used of friends' plans. Kept on this computer." : "Messages and steps aren't here, only in Friends' chats."} Costs are at API prices.</p>
       </div>
     </Sheet>
   );

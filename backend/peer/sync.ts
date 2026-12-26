@@ -7,7 +7,9 @@ import type { GossipAuth } from "../wire";
 import { gossipSync, memberAddr, PeerError, pingQuota, squadSwap, ticketAddr } from "./client";
 import { clock, connectT3, trySave, type PeerContext } from "./context";
 import { recordsFor, takeRecords } from "./ledger";
+import { tellChoices } from "./choices";
 import { deliverOffers, endOrphans, tidyReceived } from "./direct";
+import { repeatAsks } from "./more";
 import { notePlans, ownPlans } from "./plans";
 import { memberOf, refreshOwn } from "./shares";
 
@@ -16,7 +18,7 @@ export const SYNC_EVERY_MS = 20_000;
 export async function syncAll(context: PeerContext): Promise<void> {
   await Promise.all([syncBorrowed(context), syncSquads(context)]);
   // After the groups, so shares go to where people are now.
-  await Promise.all([deliverOffers(context), tidyReceived(context)]);
+  await Promise.all([deliverOffers(context), tidyReceived(context), tellChoices(context), repeatAsks(context)]);
   await connectT3(context);
 }
 

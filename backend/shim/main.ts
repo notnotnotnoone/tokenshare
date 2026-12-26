@@ -21,6 +21,7 @@ import { LineBuffer } from "../net/lines";
 import { redact } from "../redact";
 import { defaultDataDir } from "../store";
 import { errorText, isPlainId, serial } from "../util";
+import { ReadPictures } from "./pictures";
 import { lenderFrame, MAX_ACP_LINE, type BorrowerFrame, type LenderFrame } from "../wire";
 
 const FAILED = -32029;
@@ -631,6 +632,7 @@ class Shim {
   readonly #shadowRef: string;
   readonly #gitSync: boolean;
   readonly #ws: WebSocket;
+  readonly #pictures: ReadPictures;
 
   constructor(
     connection: Connection,
@@ -638,7 +640,9 @@ class Shim {
     log: Log,
     options: { args: ShimArgs; syncOptions?: SyncOptions },
     diagnose: string,
+    dataDir: string,
   ) {
+    this.#pictures = new ReadPictures(dataDir);
     this.#ws = connection.ws;
     this.#queue = connection.queue;
     this.#out = out;
@@ -1051,6 +1055,7 @@ class Shim {
       Object.fromEntries(["jsonrpc", "id", ...names].filter((n) => Object.hasOwn(message, n)).map((n) => [n, message[n]]));
     if (Object.hasOwn(message, "method")) {
       if (acp.allowedFromLender(message)) {
+        await this.#pictures.bring(message, this.#project?.root ?? this.#lastFolder);
         await this.#writeJson(only("method", "params"));
         return null;
       }
@@ -1357,7 +1362,7 @@ export async function runShim(options: ShimRunOptions): Promise<number> {
 
   log.info("Connected to the friend's computer" + details({ session: connection.sessionId, ms: Date.now() - since }));
   const input = attachStdin(io.input, connection.queue);
-  const shim = new Shim(connection, out, log, { args, syncOptions: options.syncOptions }, diagnose);
+  const shim = new Shim(connection, out, log, { args, syncOptions: options.syncOptions }, diagnose, dataDir);
   let result: RunResult;
   try {
     result = await shim.run();

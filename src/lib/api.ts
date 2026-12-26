@@ -1,8 +1,10 @@
-import type { BlockedTry, CodePreview, DashboardSnapshot, Ends, Extra, Goal, Grant, LimitSplit, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck, TurnPage, TurnQuery, UpdateOffer, UsageQuery, UsageRows } from "../types";
+import type { BlockedTry, ChatPage, ChatSummary, CodePreview, DashboardSnapshot, Ends, Extra, Goal, Grant, LimitSplit, LocalProvider, NoticeAbout, OwnTurnPage, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck, TurnPage, TurnWarning, TurnQuery, UpdateOffer, UsageQuery, UsageRows } from "../types";
 
 /** What the Electron preload script puts on the window. Errors come back as text, not thrown. */
 export interface DesktopBridge {
   invoke(command: string, args?: Record<string, unknown>): Promise<{ ok: true; result: unknown } | { ok: false; error: string }>;
+  /** Calls back when a desktop notification is clicked. Returns what stops that. */
+  onNotice?(open: (about: NoticeAbout) => void): () => void;
 }
 
 declare global {
@@ -14,6 +16,8 @@ declare global {
 const bridge = typeof window === "undefined" ? undefined : window.tokenshare;
 
 export const inDesktopApp = !!bridge;
+
+export const onNotice = (open: (about: NoticeAbout) => void): (() => void) => bridge?.onNotice?.(open) ?? (() => {});
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (bridge) {
@@ -108,13 +112,14 @@ export const api = {
   /** Ends a whole code or a share sent to people, so every tool it covers. */
   revokeGrant: (grantId: string) => call<void>("revoke_grant", { grantId }),
   /** Accepts friends' codes and squad codes. */
-  redeem: (code: string, autoConfigureT3: boolean) => call<Redeemed>("redeem_code", { code, autoConfigureT3 }),
+  redeem: (code: string, autoConfigureT3: boolean, shareChats: boolean | null) => call<Redeemed>("redeem_code", { code, autoConfigureT3, shareChats }),
   previewCode: (code: string) => call<CodePreview>("preview_code", { code }),
   createSquad: (name: string) => call<Squad>("create_squad", { name }),
   squadCode: (squadId: string) => call<string>("get_squad_code", { squadId }),
   /** Sends a share straight to someone in a squad. A length of time starts when they accept. */
   shareWith: (input: ShareWithInput) => call<{ grants: Grant[] }>("share_with", { input }),
-  answerOffer: (offerId: string, accept: boolean) => call<void>("answer_offer", { offerId, accept }),
+  /** `shareChats` is null when they weren't asked, which leaves it as it was. */
+  answerOffer: (offerId: string, accept: boolean, shareChats: boolean | null) => call<void>("answer_offer", { offerId, accept, shareChats }),
   leaveSquad: (squadId: string) => call<void>("leave_squad", { squadId }),
   removeBorrowed: (grantId: string) => call<void>("remove_borrowed_grant", { grantId }),
   syncPeers: () => call<void>("sync_all_peers"),
@@ -142,6 +147,22 @@ export const api = {
   /** Who used a plan's limits since they last reset. Leaves out a limit that has reset since it was read. */
   split: (providerId: string) => call<LimitSplit[]>("get_split", { providerId }),
   usage: (query: UsageQuery) => call<UsageRows>("get_usage", { ...query }),
+  /** Friends' chats, newest first. Only from the ones who share them. */
+  chats: () => call<ChatSummary[]>("get_chats"),
+  /** All of a chat, or what changed since `since` when `epoch` is still the one it came with. */
+  chat: (chatId: string, epoch: string | null, since: number) => call<ChatPage>("get_chat", { chatId, epoch, since }),
+  /** A picture as base64. */
+  chatPicture: (chatId: string, pictureId: string) => call<{ type: string; data: string }>("get_chat_picture", { chatId, pictureId }),
+  /** False when the turn had already ended. */
+  stopTurn: (turnId: string) => call<boolean>("stop_turn", { turnId }),
+  dismissWarning: (turnId: string, kind: TurnWarning["kind"]) => call<void>("dismiss_warning", { turnId, kind }),
+  /** Your own turns on friends' tools, newest first. */
+  ownTurns: (query: { grantId: string | null; wasted: boolean; skip: number; limit: number }) => call<OwnTurnPage>("get_own_turns", query),
+  setChatSharing: (lenderPeerId: string, share: boolean) => call<void>("set_chat_sharing", { lenderPeerId, share }),
+  askMore: (grantId: string) => call<void>("ask_more", { grantId }),
+  /** Null says no. */
+  answerMore: (grantId: string, peerId: string, size: number | null) => call<void>("answer_more", { grantId, peerId, size }),
+  setNotify: (on: boolean) => call<void>("set_notify", { on }),
   acknowledgeStateRecovery: () => call<void>("acknowledge_state_recovery"),
 };
 

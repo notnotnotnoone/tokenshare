@@ -7,6 +7,29 @@ everyone in a squad sees how much the others have left. Tested on Windows with s
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
 
+## Next: 0.6.0 (on `feat/live-chats`, not released)
+
+Release 2 of `docs/plans/1.0.md`. Both people have to update for the new parts; 0.4.3 and 0.5.0 keep
+working with it.
+
+- Friends' chats: messages, steps, commands, changes, pictures and cost, live and for 30 days.
+- A notice and a choice for the friend first. No choice, or an older version, means nothing is shared.
+- Stop a friend's turn, from the board, the chat or a warning.
+- Warnings for unusual turns, each saying why.
+- Your own turns on friends' tools, with what happened on the connection.
+- Ask for more, and desktop notifications.
+- Pictures an agent makes during a turn show in the friend's T3 Code before the turn ends. Before, the
+  file wasn't on their computer yet, so nothing showed.
+
+Waiting for the user: keeping chats 30 days, and sharing being off for existing friends until they have
+seen the notice. Both are how it works now. The first is `KEEP_DAYS` in `backend/chats/store.ts`.
+
+Checked on Windows: all tests, sample data in light and dark at both window sizes, two real windows on
+separate data folders (enter a code, watch, picture, stop, own turns, ask and answer, notification
+click, sharing off), and against a real 0.5.0 copy both ways round. Not tried: two real computers, a
+Mac, a real T3 Code, real Claude Code pictures and diffs, a notification seen on screen, touch, a
+screen reader or the packaged app.
+
 ## In 0.5.0
 
 Release 1 of `docs/plans/1.0.md`. Only the lender has to update.

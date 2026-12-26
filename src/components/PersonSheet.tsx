@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { api, explain } from "../lib/api";
 import { compactTokens, countdown, durationText, expiryText, headline, percentText, plural, windowName, type Friend } from "../lib/model";
@@ -16,6 +16,7 @@ export function PersonSheet({
   onExtras,
   onShare,
   onStop,
+  onChats,
   onOpenBorrowed,
   onClose,
 }: {
@@ -29,11 +30,21 @@ export function PersonSheet({
   onExtras: () => Promise<unknown>;
   onShare?: () => void;
   onStop: (id: string) => Promise<void>;
+  onChats: (chatId: string) => void;
   onOpenBorrowed: (id: string) => void;
   onClose: () => void;
 }) {
   const [problem, setProblem] = useState("");
   const { name, gives, gets } = person;
+  // The newest one is where to start.
+  const [chatId, setChatId] = useState<string | null>(null);
+  useEffect(() => {
+    let closed = false;
+    if (person.peerId) api.chats().then((chats) => !closed && setChatId(chats.find((chat) => chat.who === person.peerId)?.id ?? null), () => {});
+    return () => {
+      closed = true;
+    };
+  }, [person.peerId]);
   let where = person.online ? "Online" : "Offline";
   if (person.online === false && person.plansAt) where = `Offline. Last seen ${countdown(now - person.plansAt)} ago`;
   if (everyone) where = "They all draw from the same amount, first come, first served.";
@@ -101,6 +112,12 @@ export function PersonSheet({
         </div>
       ) : (
         <p className="muted">{everyone ? "Nothing shared with everyone right now." : "You aren't sharing anything with them right now."}</p>
+      )}
+      {chatId && (
+        <button type="button" className="more" onClick={() => onChats(chatId)}>
+          See their chats
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
       )}
 
       {(onShare || gets.length > 0) && (

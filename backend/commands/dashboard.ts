@@ -1,6 +1,10 @@
 // Everything the board shows, read from the running backend in one snapshot.
 import type { DashboardSnapshot, ProviderQuota } from "../../src/types";
 import { dashboardParts } from "../app/dashboard";
+import { isLive } from "../domain/grant";
+import { KEEP_DAYS } from "../chats/store";
+import { chatSharing } from "../peer/choices";
+import { growsBy } from "../peer/more";
 import { parseMs } from "../quota/readings";
 import { defaultT3SettingsPath } from "../t3/config";
 import type { QuotaReading } from "../types";
@@ -67,5 +71,16 @@ export function dashboardSnapshot(runtime: Runtime): DashboardSnapshot {
     squads: parts.squads,
     offers: parts.offers,
     extras: structuredClone(state.extras),
+    runningTurns: runtime.live.list(runtime.chats).map((turn) => ({ ...turn, warnings: runtime.watch.of(turn.id) })),
+    chatSharing: chatSharing(state),
+    keepChatsDays: KEEP_DAYS,
+    asks: Object.fromEntries(Object.entries(state.asks).map(([grantId, { at, answer }]) => [grantId, { at, answer }])),
+    askedForMore: Object.entries(state.askedForMore).flatMap(([key, { peerId, name, at, answer }]) => {
+      const grant = state.issuedGrants.find((one) => key === `${one.id}:${peerId}`);
+      const grows = grant && answer === "asked" && isLive(grant, now) ? growsBy(grant) : null;
+      const tool = state.localProviders.find((one) => one.id === grant?.localProviderId)?.displayName ?? grant?.label ?? "";
+      return grant && grows ? [{ grantId: grant.id, peerId, name, tool, at, ...grows }] : [];
+    }),
+    notify: state.notify,
   };
 }

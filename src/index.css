@@ -4,6 +4,7 @@
 @import "./styles/squad.css";
 @import "./styles/usage.css";
 @import "./styles/activity.css";
+@import "./styles/chats.css";
 
 /* Board structure studied from Web3Bento (21st.dev/@romanvasnev) and Leaderboard (21st.dev/@xevrion, MIT). */
 

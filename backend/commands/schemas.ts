@@ -25,6 +25,9 @@ const limits = z.object({
 });
 
 const moment = z.number().finite();
+const chatId = z.string().min(1).max(64);
+/** What was chosen about sharing chats, by someone who had the notice in front of them. */
+const shareChats = z.boolean().nullable().optional();
 
 export const schemas = {
   get_turns: z
@@ -39,6 +42,18 @@ export const schemas = {
     })
     .strict(),
   get_blocked: noArgs,
+  get_chats: noArgs,
+  get_chat: z.object({ chatId, epoch: z.string().max(64).nullable(), since: z.number().int().nonnegative() }).strict(),
+  get_chat_picture: z.object({ chatId, pictureId: z.string().min(1).max(64) }).strict(),
+  stop_turn: z.object({ turnId: z.string().min(1).max(64) }).strict(),
+  dismiss_warning: z.object({ turnId: z.string().min(1).max(64), kind: z.enum(["fast", "limit", "steps", "turns"]) }).strict(),
+  get_own_turns: z
+    .object({ grantId: z.string().max(64).nullable(), wasted: z.boolean(), skip: z.number().int().nonnegative(), limit: z.number().int().min(1).max(200) })
+    .strict(),
+  set_chat_sharing: z.object({ lenderPeerId: z.string().min(1).max(128), share: z.boolean() }).strict(),
+  ask_more: z.object({ grantId: z.string().min(1).max(64) }).strict(),
+  answer_more: z.object({ grantId: z.string().min(1).max(64), peerId: z.string().min(1).max(128), size: moment.nullable() }).strict(),
+  set_notify: z.object({ on: z.boolean() }).strict(),
   get_split: z.object({ providerId: z.string().min(1).max(64) }).strict(),
   get_usage: z.object({ providerId: z.string().min(1).max(64), from: moment, to: moment, detail: z.enum(["fine", "hour"]) }).strict(),
   get_dashboard: noArgs,
@@ -68,7 +83,7 @@ export const schemas = {
   create_grant: z.object({ input: limits.extend({ borrowerName: z.string().max(4000) }).strict() }).strict(),
   get_grant_ticket: z.object({ grantId: z.string().min(1).max(64) }).strict(),
   revoke_grant: z.object({ grantId: z.string().min(1).max(64) }).strict(),
-  redeem_code: z.object({ code: z.string().max(200_000), autoConfigureT3: z.boolean() }).strict(),
+  redeem_code: z.object({ code: z.string().max(200_000), autoConfigureT3: z.boolean(), shareChats }).strict(),
   preview_code: z.object({ code: z.string().max(200_000) }).strict(),
   create_squad: z.object({ name: z.string().max(4000) }).strict(),
   get_squad_code: z.object({ squadId: z.string().min(1).max(64) }).strict(),
@@ -79,7 +94,7 @@ export const schemas = {
         .strict(),
     })
     .strict(),
-  answer_offer: z.object({ offerId: z.string().min(1).max(64), accept: z.boolean() }).strict(),
+  answer_offer: z.object({ offerId: z.string().min(1).max(64), accept: z.boolean(), shareChats }).strict(),
   leave_squad: z.object({ squadId: z.string().min(1).max(64) }).strict(),
   remove_borrowed_grant: z.object({ grantId: z.string().min(1).max(64) }).strict(),
   sync_all_peers: noArgs,

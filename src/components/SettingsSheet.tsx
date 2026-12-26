@@ -52,6 +52,7 @@ export function SettingsSheet({
   update,
   onUpdate,
   onSaveName,
+  onNotify,
   onSaveTool,
   onRemoveTool,
   onClose,
@@ -61,6 +62,7 @@ export function SettingsSheet({
   update: AppUpdate;
   onUpdate: () => void;
   onSaveName: (name: string) => Promise<void>;
+  onNotify: (on: boolean) => Promise<void>;
   onSaveTool: (input: AddProviderInput) => Promise<LocalProvider>;
   onRemoveTool: (providerId: string) => Promise<void>;
   onClose: () => void;
@@ -72,6 +74,7 @@ export function SettingsSheet({
   const [removing, setRemoving] = useState<string | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
   const [technical, setTechnical] = useState(false);
+  const [notifyBusy, setNotifyBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const nameChanged = name.trim() !== "" && name.trim() !== data.displayName;
 
@@ -271,6 +274,25 @@ export function SettingsSheet({
           <span>Start with my computer</span>
         </label>
       )}
+
+      <h3>Notifications</h3>
+      <label className="check mt-1!">
+        <input
+          type="checkbox"
+          checked={data.notify}
+          disabled={notifyBusy}
+          onChange={async (event) => {
+            setProblem("");
+            setNotifyBusy(true);
+            await onNotify(event.target.checked).catch((error: unknown) => setProblem(explain(error)));
+            setNotifyBusy(false);
+          }}
+        />
+        <span>
+          Show desktop notifications
+          <span className="muted block text-[13px]">When a friend's turn looks unusual, someone asks for more or answers you, or what you promised friends may not fit in what's left.</span>
+        </span>
+      </label>
 
       <h3>T3 Code</h3>
       <p>Entering a code sets this up for you. If borrowed limits don't show in T3 Code, open Settings, Providers, Usage providers there and add this as an HTTP source.</p>

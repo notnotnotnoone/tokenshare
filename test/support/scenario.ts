@@ -66,8 +66,9 @@ export async function redeemCode(
   borrower: Copy,
   code: string,
   autoConfigureT3 = true,
+  shareChats: boolean | null = null,
 ): Promise<{ redeemed: Redeemed; grants: BorrowedGrant[] }> {
-  const redeemed = await borrower.invoke<Redeemed>("redeem_code", { code, autoConfigureT3 });
+  const redeemed = await borrower.invoke<Redeemed>("redeem_code", { code, autoConfigureT3, shareChats });
   if (redeemed.kind !== "friend") throw new Error(`expected a friend code, got ${redeemed.kind}`);
   return { redeemed, grants: redeemed.grants };
 }

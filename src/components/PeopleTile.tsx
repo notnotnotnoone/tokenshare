@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Users } from "lucide-react";
+import { chatsMean } from "../lib/chats";
 import { friendColor, joinNames, percentText, windowName, type Borrowed, type Friend } from "../lib/model";
 import { forEveryone, offerText, outsiders, peopleIn, squadKind, squadTitle, waitingText, type Person } from "../lib/people";
 import type { DashboardSnapshot, Offer, PlanLeft, Squad } from "../types";
@@ -12,7 +13,7 @@ export interface PeopleActions {
   /** Someone's peer id, or null for everyone in the squad. */
   onShare: (squad: Squad, to: { peerId: string; name: string } | null) => void;
   onOpen: (key: string) => void;
-  onAnswer: (offer: Offer, accept: boolean) => Promise<void>;
+  onAnswer: (offer: Offer, accept: boolean, shareChats: boolean | null) => Promise<void>;
   onInvite: (squad: Squad | null) => void;
   onOneTime: () => void;
   onLeave: (squad: Squad) => void;
@@ -92,7 +93,7 @@ export function PeopleTile({
 
       <div ref={listRef} className={`people-list ${overflows ? "has-more" : ""}`}>
         {data.offers.map((offer) => (
-          <OfferCard key={offer.id} offer={offer} onAnswer={onAnswer} />
+          <OfferCard key={offer.id} offer={offer} days={data.keepChatsDays} onAnswer={onAnswer} />
         ))}
 
         {!squad ? (
@@ -164,11 +165,12 @@ export function PeopleTile({
   );
 }
 
-function OfferCard({ offer, onAnswer }: { offer: Offer; onAnswer: PeopleActions["onAnswer"] }) {
+function OfferCard({ offer, days, onAnswer }: { offer: Offer; days: number; onAnswer: PeopleActions["onAnswer"] }) {
   const [busy, setBusy] = useState(false);
+  const [shareChats, setShareChats] = useState(offer.shareChats ?? true);
   const answer = async (accept: boolean) => {
     setBusy(true);
-    await onAnswer(offer, accept);
+    await onAnswer(offer, accept, accept ? shareChats : null);
     setBusy(false);
   };
   return (
@@ -188,6 +190,12 @@ function OfferCard({ offer, onAnswer }: { offer: Offer; onAnswer: PeopleActions[
           Accept
         </button>
       </div>
+      <label className="check">
+        <input type="checkbox" checked={shareChats} disabled={busy} onChange={(event) => setShareChats(event.target.checked)} />
+        <span>
+          <b>Share my chats with {offer.lenderName}.</b> {chatsMean(offer.lenderName, days)}
+        </span>
+      </label>
     </div>
   );
 }

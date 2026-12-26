@@ -8,6 +8,7 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  Notification,
   session,
   shell,
   Tray,
@@ -20,7 +21,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startBackend } from "../backend/backend";
-import type { Backend, Host, Launcher } from "../backend/host";
+import type { Backend, Host, Launcher, Notice } from "../backend/host";
 import { createLog } from "../backend/log";
 import { defaultDataDir } from "../backend/store";
 import { errorText } from "../backend/util";
@@ -29,6 +30,7 @@ import { createUpdates } from "./updates";
 const APP_ID = "dev.tokenshare.app";
 const HIDDEN = "--hidden";
 const IPC_CHANNEL = "tokenshare:invoke";
+const NOTICE_CHANNEL = "tokenshare:notice";
 
 const dataDir = defaultDataDir(process.env);
 const logPath = join(dataDir, "logs", "tokenshare.log");
@@ -120,6 +122,30 @@ function showWindow(): void {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+/** Held on to until they are gone, or a click on one could be lost. */
+const notifications = new Set<Notification>();
+const MOST_NOTIFICATIONS = 20;
+
+function notify({ title, body, about }: Notice): void {
+  if (quitting || stopped || !Notification.isSupported()) return;
+  const notification = new Notification({ title, body, ...(process.platform === "darwin" ? {} : { icon: appIconPath() }) });
+  notifications.add(notification);
+  for (const old of notifications) {
+    if (notifications.size <= MOST_NOTIFICATIONS) break;
+    notifications.delete(old);
+  }
+  notification.on("click", () => {
+    notifications.delete(notification);
+    showWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(NOTICE_CHANNEL, about);
+  });
+  notification.on("failed", (_event, error) => {
+    notifications.delete(notification);
+    log.warn(`Couldn't show a notification: ${error}`);
+  });
+  notification.show();
 }
 
 function createAutostart(): { get(): boolean; set(on: boolean): void } {
@@ -403,7 +429,7 @@ async function startApp(): Promise<void> {
         },
       })
     : null;
-  const host: Host = { launcher, autostart: app.isPackaged ? createAutostart() : null, updates };
+  const host: Host = { launcher, notify, autostart: app.isPackaged ? createAutostart() : null, updates };
   const indexHtml = join(appPath, "dist", "index.html");
   const preloadPath = join(appPath, "dist-app", "preload.cjs");
   if (!existsSync(indexHtml)) throw new Error(`TokenShare's window files are missing at ${indexHtml}. Run "npm run build" first.`);

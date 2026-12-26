@@ -25,6 +25,7 @@ export function namesOf(people: HistoryPerson[]): Map<Who, string> {
 
 const REASONS: Record<TurnReason, [short: string, long: string]> = {
   stoppedByFriend: ["They stopped it", "Your friend pressed stop."],
+  stoppedByYou: ["You stopped it", "You pressed stop in TokenShare."],
   chatClosed: ["Chat closed", "Your friend's T3 Code closed the chat before it finished."],
   shareEnded: ["You stopped sharing", "You stopped sharing while it was running."],
   connection: ["Lost connection", "The connection between your computers dropped."],

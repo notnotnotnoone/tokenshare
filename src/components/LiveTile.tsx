@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { compactTokens, elapsed, headline, resetText, usd, type Friend } from "../lib/model";
 import type { TurnHistory } from "../lib/useDashboard";
+import type { RunningTurn } from "../types";
 import { Line } from "./ui";
 
 function Ticker({ since }: { since: number }) {
@@ -14,6 +15,8 @@ function Ticker({ since }: { since: number }) {
 
 export function LiveTile({
   friends,
+  turns,
+  onWatch,
   history,
   lending,
   lendingBusy,
@@ -21,6 +24,8 @@ export function LiveTile({
   onLending,
 }: {
   friends: Friend[];
+  turns: RunningTurn[];
+  onWatch: (turnId: string) => void;
   history: TurnHistory;
   lending: boolean;
   lendingBusy?: boolean;
@@ -71,7 +76,9 @@ export function LiveTile({
 
   const { value, unit, caption } = headline(friend);
   const title = `${friend.name} is using your ${friend.session.providerLabel}`;
-  const sizes = history[friend.session.grantId] ?? [];
+  const { grantId, borrowerPeerId } = friend.session;
+  const turn = turns.find((one) => one.grantId === grantId && (!borrowerPeerId || one.who === borrowerPeerId));
+  const sizes = history[grantId] ?? [];
   const biggest = Math.max(...sizes, 0);
   const windowMs = (friend.windowSecs ?? 0) * 1000;
   const gone = friend.resetsAt && windowMs ? Math.max(0, Math.min(1, 1 - (friend.resetsAt - now) / windowMs)) : 0;
@@ -147,24 +154,31 @@ export function LiveTile({
           {friend.status}. This turn can finish.
         </p>
       )}
-      <button
-        type="button"
-        className="go"
-        disabled={lendingBusy}
-        aria-label={lending ? "Pause sharing with everyone" : "Resume sharing"}
-        onClick={() => onLending(!lending)}
-      >
-        {lendingBusy ? (
-          lending ? "Pausing..." : "Resuming..."
-        ) : lending ? (
-          <>
-            <span className="go-full">Pause sharing with everyone</span>
-            <span className="go-short">Pause all sharing</span>
-          </>
-        ) : (
-          "Resume sharing"
+      <div className="live-actions">
+        {turn && (
+          <button type="button" className="go" aria-label={`Watch ${friend.name}'s turn`} onClick={() => onWatch(turn.id)}>
+            Watch
+          </button>
         )}
-      </button>
+        <button
+          type="button"
+          className={`go ${turn ? "quiet" : ""}`}
+          disabled={lendingBusy}
+          aria-label={lending ? "Pause sharing with everyone" : "Resume sharing"}
+          onClick={() => onLending(!lending)}
+        >
+          {lendingBusy ? (
+            lending ? "Pausing..." : "Resuming..."
+          ) : lending ? (
+            <>
+              <span className="go-full">{turn ? "Pause sharing" : "Pause sharing with everyone"}</span>
+              <span className="go-short">{turn ? "Pause" : "Pause all sharing"}</span>
+            </>
+          ) : (
+            "Resume sharing"
+          )}
+        </button>
+      </div>
     </section>
   );
 }

@@ -1,7 +1,11 @@
 // What every command may use: this computer's saved state, network, and running parts.
+import type { OwnTurns } from "../history/own";
+import type { Watch } from "../lender/watch";
+import type { Chats } from "../chats/store";
 import type { Daemon } from "../daemon/server";
 import type { History } from "../history/store";
 import type { Host } from "../host";
+import type { LiveTurns } from "../lender/live";
 import type { Log } from "../log";
 import type { Network } from "../net/channel";
 import type { PeerContext } from "../peer/context";
@@ -22,6 +26,14 @@ export interface Runtime {
   readonly turns: Turns;
   readonly quota: QuotaReader;
   readonly history: History;
+  /** Friends' chats, from the ones who share them. */
+  readonly chats: Chats;
+  /** Friends' turns running here now. */
+  readonly live: LiveTurns;
+  /** Notices when one of them is unusual. */
+  readonly watch: Watch;
+  /** The turns you ran on friends' tools. */
+  readonly own: OwnTurns;
   peer: PeerContext;
   readonly now: () => number;
   readonly daemon: Daemon;

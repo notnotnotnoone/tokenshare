@@ -58,7 +58,8 @@ All source is TypeScript (ES modules, strict) except the React JSX UI and small 
   * `types.ts`, `wire.ts`, `util.ts`, `log.ts`, `redact.ts`, `store.ts`, `host.ts`, `launcher.ts`, `backend.ts` — shared zod schemas, wire messages, storage/migration, redaction, launcher scripts and lifecycle wiring.
   * `domain/` — pure policy and data logic: `grant.ts`, `ticket.ts` (`TS-`/`SQ-` code encoding), `quotas.ts` (T3 quota payload), `squad.ts` (signed member records), `direct.ts` (shares sent to people: who may use them, when they start, T3 Code entries), `scoreboard.ts` (usage records, caps, leaderboard).
   * `quota/` — `readings.ts` (T3 snapshot and Claude CLI parsing, freshness), `resets.ts` (reset detection), `reader.ts` (reads T3 cache, probes `claude get_usage`, refresh backoff), `turns.ts` (charges plan-share usage from readings).
-  * `history/` — `data.ts` (turns, who used what when, limit split, pace; no Node imports, so sample data runs on it too), `store.ts` (keeps it on disk).
+  * `history/` — `data.ts` (turns, who used what when, limit split, pace; no Node imports, so sample data runs on it too), `store.ts` (keeps it on disk), `own.ts` (your own turns on friends' tools).
+  * `chats/` — `clean.ts` (makes a friend's text safe to keep and show), `turn.ts` (writes down a turn from its ACP messages), `store.ts` (friends' chats on disk, and whether they agreed).
   * `git/` — `borrower.ts` (snapshot upload, apply), `lender.ts` (bare cache + worktree per thread, safe git config), `lender` copies, `apply.ts` (per-file atomic apply, conflicts, backup ref), `workspace.ts` (the git repository the tool sees in a copy), `adopt.ts` (takes its commits, branches and pushes into the borrower's repository), `remote.ts`, `run.ts`, `sync.ts`.
   * `acp/` — `messages.ts` (shared-request filtering, path mapping), `runner.ts` (spawns the local ACP tool).
   * `tools/` — `find.ts`, `locate.ts`, `check.ts`, `session.ts`, `helper.ts` (Claude add-on download/update), `runner.ts`, `types.ts`.
@@ -74,7 +75,7 @@ All source is TypeScript (ES modules, strict) except the React JSX UI and small 
   * `app/`, `commands/` — window actions and command routing.
 * `electron/` — Electron shell: `main.ts` (one window, tray, single-instance lock, close-to-tray, start-with-computer, CSP/navigation hardening, IPC trusted-sender checks, startup/shutdown), `preload.ts` (narrow `window.tokenshare.invoke` bridge).
 * `scripts/build.mjs` — esbuild bundles `electron/main.ts` → `dist-app/main.cjs`, `electron/preload.ts` → `dist-app/preload.cjs`, `backend/shim/main.ts` → `dist-app/shim.cjs`, `backend/cli/main.ts` → `dist-app/cli.cjs` (CJS, Node 22 target; `@number0/iroh` and `electron` external).
-* `src/` — React + TypeScript + Vite + Tailwind UI. One board shows the people you share with (what goes each way, and offers waiting for an answer), your own quota, who is live, what you lent, upcoming resets and the squad ledger. Share, Invite, Enter a code, Setup, Settings, person, borrowed-tool, Usage, Activity and Where did my limit go sheets open over it. The usage chart is in `src/usage/` (its 3D view is plain WebGL2, with a flat fallback) and the lists that look back are in `src/activity/`. The visual system is in `DESIGN.md`. In `vite` dev mode without the desktop bridge the UI runs against labelled sample data.
+* `src/` — React + TypeScript + Vite + Tailwind UI. One board shows the people you share with (what goes each way, and offers waiting for an answer), your own quota, who is live, what you lent, upcoming resets and the squad ledger. Share, Invite, Enter a code, Setup, Settings, person, borrowed-tool, Usage, Activity and Where did my limit go sheets open over it. The usage chart is in `src/usage/` (its 3D view is plain WebGL2, with a flat fallback) the lists that look back are in `src/activity/` and friends' chats are in `src/chats/`. The visual system is in `DESIGN.md`. In `vite` dev mode without the desktop bridge the UI runs against labelled sample data.
 * `test/` — vitest e2e tests (`test/e2e/`) and support harness (`test/support/`): two isolated copies in temporary folders over real Iroh, a real connector, a fake ACP agent, and a local git remote.
 * `electron-builder.yml`, `build/` — packaging config and app icons. `release/` is the installer output (`dist/` is UI output, `dist-app/` is bundle output; all three are ignored).
 
@@ -141,6 +142,25 @@ Prompts, commands, file names and chat contents are never written. New lines are
 **Who used what.** Each rise of a limit is shared among friends by what their turns cost since it last moved, at most 100 points a dollar, and the rest is the lender's. The weekly limit moves too rarely for that, so its rise is split the way the 5-hour limit was since its last move. What rose over more than 15 minutes without a reading counts as "closed". After the last weekly move, use is worked out from cost at the rate of the last 7 days, and the answer says from when.
 
 **Will it last.** The pace over the last hour (5-hour limit) or day (weekly limit), at least 15 minutes or 6 hours of it, against the reset.
+
+**Your own turns.** `own.jsonl` on the borrower's computer has the last 5,000 turns they ran on friends' tools: when, how long, cost, how it ended, and the connection steps (reaching the lender, being let in, sending the project, bringing changes back). Opening that fails the same way within an hour is one entry with a count. No prompts, commands or file names either.
+
+### 4.2.5 Friends' chats
+**The choice.** The borrower's `state.chatChoices` holds `{share, at, told}` per lender, written when they redeem a code, accept an offer, answer the notice on the board or use the switch. `acpHello.chats` carries `{share, at}` for every session, `{share: false, at: 0}` when the notice wasn't answered. A choice made in between goes in a `chatChoice` control message, repeated until the lender answers `noted`. The lender keeps the newest choice by the connection's own peer id. A missing choice (versions before 0.6.0) means no. `chats/store.ts` refuses to record without a yes, and a no stops recording mid-turn and deletes that friend's chats.
+
+**What is kept.** `<dataDir>/chats/<id>/`, readable only by this user: messages, agent text, steps with command, output, diffs and pictures, the agent's plan, and how each turn ended. The lender's own folders become paths inside the project, and escape codes, hidden characters and text-direction marks are taken out. Long text is cut, a chat stops growing at 100 MB, and the oldest go first past 1 GB in all. Kept 30 days (`KEEP_DAYS`). None of it reaches the log or a notification.
+
+**Showing it.** `get_chat` sends only what changed since the last look. The window draws text itself: no HTML, no links, no remote pictures. `src/chats/` has the view.
+
+**Pictures.** Taken from the tool's result when it is there, otherwise from the file it read, only if that file is really inside the project copy (links resolved) and at most 10 MB, 8 a step. The type is read from the content. They are shown as `data:` URLs in an `img`, where an SVG can't run anything. The borrower's connector gets the same picture under `_meta["tokenshare/picture"]`, whatever they chose about sharing, saves it in `<dataDir>/pictures` and points T3 Code at that copy, because the real file only arrives when the turn ends.
+
+**Stopping.** `stop_turn` cancels the turn in the tool and ends the tool if it doesn't give in. It is recorded as stopped by the lender, charged for what it used, and the borrower's thread says so. It works without shared chats and with older versions.
+
+**Unusual turns.** `lender/watch.ts` checks running turns every 5 seconds: at least $2 in 5 minutes and 3 times the friend's usual pace ($5 if they have fewer than 5 turns to go by), 15 points of the 5-hour limit in one turn, 5 failed steps in a row (only with shared chats), or their last 3 turns failed. Each kind warns once a turn and can be dismissed.
+
+**Asking for more.** `askMore {grantId, secret, askId}` is repeated until `moreAnswer` is `given` or `declined`. The lender checks that the sender may use that share, and the amount only changes in `answer_more`. A lender before 0.6.0 answers `badRequest`, shown as "has to update".
+
+**Notifications.** `Host.notify` shows one on the desktop; clicking it opens the window at what it is about. `state.notify` turns them all off.
 
 ### 4.3 Grant Policy & T3 `/quotas` Schema
 Each grant has:

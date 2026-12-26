@@ -37,6 +37,12 @@ const gitChange = z.object({
 });
 
 /**
+ * Whether the borrower lets the lender see their chats, and when they chose (their clock, in milliseconds).
+ * Missing from versions before 0.6.0, which can't tell them about it, so missing means no.
+ */
+export const chatChoice = z.object({ share: z.boolean(), at: z.number().int().nonnegative() });
+
+/**
  * The first line a borrower sends on an ACP stream. Who they are comes from the connection itself,
  * never from this message.
  */
@@ -47,6 +53,7 @@ export const acpHello = z.object({
   borrowerName: z.string().max(200),
   /** Older versions prove squad membership here. Nothing reads it now. */
   squad: nullable(z.object({ squadId: plainId, secret: plainId, record: memberRecord })),
+  chats: chatChoice.nullish().catch(null),
 });
 
 export const borrowerFrame = z.discriminatedUnion("type", [
@@ -71,11 +78,22 @@ export const borrowerFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("close") }),
 ]);
 
+/** What a lender says about a turn that ended, for the friend's own list. */
+const turnTold = z.object({
+  usd: z.number().nonnegative(),
+  tokens: z.number().nonnegative(),
+  steps: z.number().int().nonnegative(),
+  end: z.enum(["done", "stopped", "failed"]),
+  why: z.string().max(40).nullable(),
+  model: nullable(z.string().max(300)),
+});
+
 export const lenderFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ready"), sessionId: plainId, quota: borrowedQuota }),
   z.object({ type: z.literal("syncAck"), ok: z.boolean(), newCommitOid: nullable(commitOid), error: nullable(z.string()), git: gitChange.nullish() }),
   z.object({ type: z.literal("acpJsonRpc"), line: z.string() }),
-  z.object({ type: z.literal("quotaUpdate"), quota: borrowedQuota }),
+  /** `turn` is what the turn that just ended came to. Missing from versions before 0.6.0. */
+  z.object({ type: z.literal("quotaUpdate"), quota: borrowedQuota, turn: turnTold.nullish().catch(null) }),
   z.object({ type: z.literal("denied"), message: z.string(), quota: borrowedQuota }),
   z.object({ type: z.literal("error"), message: z.string() }),
 ]);
@@ -110,6 +128,10 @@ export const controlRequest = z.discriminatedUnion("type", [
     items: z.array(z.object({ ticket: grantTicket, tool: z.string().min(1).max(80) })).min(1).max(64),
   }),
   z.object({ type: z.literal("answerShare"), offerId: plainId, accept: z.boolean() }),
+  /** A choice made while a session may be open. A new session says it in its hello. */
+  z.object({ type: z.literal("chatChoice"), grantId: plainId, secret: plainId, choice: chatChoice }),
+  /** Asks for a bigger share, repeated until it is answered. */
+  z.object({ type: z.literal("askMore"), grantId: plainId, secret: plainId, askId: plainId }),
 ]);
 
 export const controlError = z.enum(["unknownGrant", "notMember", "badRequest", "other"]).catch("other");
@@ -119,9 +141,13 @@ export const controlResponse = z.discriminatedUnion("type", [
   z.object({ type: z.literal("gossipAck"), records: z.array(usageRecord).max(5000) }),
   z.object({ type: z.literal("squad"), members: z.record(z.string(), memberRecord), plans: ownPlans }),
   z.object({ type: z.literal("offerAnswer"), answer: z.enum(["asked", "accepted", "declined"]) }),
+  z.object({ type: z.literal("noted") }),
+  z.object({ type: z.literal("moreAnswer"), answer: z.enum(["asked", "given", "declined"]) }),
   z.object({ type: z.literal("error"), message: z.string(), code: controlError.default("other") }),
 ]);
 
+export type ChatChoice = z.infer<typeof chatChoice>;
+export type TurnTold = z.infer<typeof turnTold>;
 export type AcpHello = z.infer<typeof acpHello>;
 export type BorrowerFrame = z.infer<typeof borrowerFrame>;
 export type LenderFrame = z.infer<typeof lenderFrame>;

@@ -1,4 +1,5 @@
 // Making friend codes, reading them, and redeeming the ones friends send.
+import { chosen } from "../peer/choices";
 import type { CodePreview, Ends, Redeemed } from "../../src/types";
 import type { CreateGrantInput } from "../../src/lib/api";
 import { createGrant as makeGrant, isExpired, sameCode } from "../domain/grant";
@@ -87,7 +88,7 @@ function codeExpiry(tickets: GrantTicket[]): string | null {
 }
 
 /** Reads a code without contacting anyone. */
-export async function previewCode(_context: AppContext, code: string): Promise<CodePreview> {
+export async function previewCode({ store }: AppContext, code: string): Promise<CodePreview> {
   const read = readCode(typeof code === "string" ? code : String(code ?? ""));
   if (read.kind === "squad") {
     return {
@@ -107,6 +108,7 @@ export async function previewCode(_context: AppContext, code: string): Promise<C
       planShare: tickets[0].policy.planShare ? { ...tickets[0].policy.planShare } : null,
       expiresAt: codeExpiry(tickets),
     },
+    shareChats: chosen(store.state, tickets[0].lenderNodeId),
   };
 }
 

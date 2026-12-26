@@ -8,6 +8,7 @@ import {
   ALPN_CONTROL,
   controlResponse,
   MAX_CONTROL_LINE,
+  type ChatChoice,
   type controlError,
   type ControlRequest,
   type ControlResponse,
@@ -131,6 +132,18 @@ export async function offerShare(
 /** Tells the person who offered shares yes or no. */
 export async function answerShare(network: Network, addr: PeerAddr, offerId: string, accept: boolean): Promise<void> {
   await ask(network, addr, { type: "answerShare", offerId, accept }, "offerAnswer", PEER_TIMEOUT_MS);
+}
+
+/** Tells a lender whether they may see your chats with their tools. */
+export async function sendChatChoice(network: Network, ticket: GrantTicket, choice: ChatChoice): Promise<void> {
+  const request = { type: "chatChoice", grantId: ticket.grantId, secret: ticket.secret, choice } as const;
+  await ask(network, ticketAddr(ticket), request, "noted", PEER_TIMEOUT_MS);
+}
+
+/** Asks for a bigger share, and returns what they have said to that so far. */
+export async function askMore(network: Network, ticket: GrantTicket, askId: string): Promise<"asked" | "given" | "declined"> {
+  const request = { type: "askMore", grantId: ticket.grantId, secret: ticket.secret, askId } as const;
+  return (await ask(network, ticketAddr(ticket), request, "moreAnswer", PEER_TIMEOUT_MS)).answer;
 }
 
 /**

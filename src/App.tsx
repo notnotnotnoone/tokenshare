@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, RefreshCw, Settings } from "lucide-react";
 import { ActivitySheet } from "./components/ActivitySheet";
 import { ActivityTile } from "./components/ActivityTile";
+import { Attention } from "./components/Attention";
 import { BorrowedSheet } from "./components/BorrowedSheet";
+import { ChatsSheet, type PickedChat } from "./components/ChatsSheet";
 import { InviteSheet, LeaveSheet } from "./components/InviteSheet";
 import { LedgerTile } from "./components/LedgerTile";
 import { LiveTile } from "./components/LiveTile";
@@ -20,7 +22,7 @@ import { UsageSheet } from "./components/UsageSheet";
 import { UsageTile } from "./components/UsageTile";
 import { AgentPrompt, Problem, SheetNoticeContext } from "./components/ui";
 import { Welcome, type WelcomeNext } from "./components/Welcome";
-import { agentCanHelp, api, explain, inDesktopApp } from "./lib/api";
+import { agentCanHelp, api, explain, inDesktopApp, onNotice } from "./lib/api";
 import { hasCode } from "./lib/codes";
 import type { ActivityFilter } from "./lib/history";
 import { friendColor, friendsFrom, joinNames, running as runningNow, toBorrowed } from "./lib/model";
@@ -28,7 +30,7 @@ import { forEveryone, outsiders, peopleIn, sentText, type Person } from "./lib/p
 import { useDashboard } from "./lib/useDashboard";
 import { useSetup } from "./lib/useSetup";
 import { useUpdate } from "./lib/useUpdate";
-import type { Offer } from "./types";
+import type { NoticeAbout, Offer } from "./types";
 
 type Open =
   | { sheet: "setup" | "settings" | "update" }
@@ -40,7 +42,8 @@ type Open =
   | { sheet: "person"; key: string }
   | { sheet: "borrowed"; id: string }
   | { sheet: "usage"; providerId: string | null }
-  | { sheet: "activity"; filter: ActivityFilter }
+  | { sheet: "activity"; filter: ActivityFilter; yours?: boolean }
+  | { sheet: "chats"; start: PickedChat }
   | { sheet: "split"; providerId: string }
   | null;
 
@@ -131,6 +134,10 @@ export default function App() {
     return () => window.removeEventListener("paste", paste);
   }, [firstRun]);
 
+  // Clicking a desktop notification opens what it was about.
+  const openNotice = useRef<(about: NoticeAbout) => void>(() => {});
+  useEffect(() => onNotice((about) => openNotice.current(about)), []);
+
   // Reset dismissed banners if the underlying condition clears and later recurs.
   useEffect(() => {
     if (!data?.portProblem) setPortBannerDismissed(false);
@@ -175,6 +182,15 @@ export default function App() {
   }
 
   const close = () => openSheet(null);
+  openNotice.current = (about) => {
+    if (about.kind === "turn") return openSheet({ sheet: "chats", start: { turnId: about.turnId } });
+    if (about.kind === "borrowed") {
+      const share = borrowed.find((b) => b.source.ticket.grantId === about.grantId);
+      if (share) return openSheet({ sheet: "borrowed", id: share.id });
+    }
+    // The rest is answered on the board.
+    close();
+  };
   const squad = data.squads.find((s) => s.id === squadId) ?? data.squads[0];
   const showTurns = (filter: ActivityFilter) => openSheet({ sheet: "activity", filter });
   const invite = () => openSheet({ sheet: "invite", squadId: squad?.id ?? null });
@@ -212,8 +228,8 @@ export default function App() {
     }
   }
 
-  async function answer(offer: Offer, accept: boolean) {
-    if (!(await attempt(() => api.answerOffer(offer.id, accept))) || !accept) return;
+  async function answer(offer: Offer, accept: boolean, shareChats: boolean | null) {
+    if (!(await attempt(() => api.answerOffer(offer.id, accept, shareChats))) || !accept) return;
     const added = (await refresh())?.borrowedGrants.filter((b) => b.ticket.lenderNodeId === offer.lenderPeerId && offer.tools.includes(b.direct?.tool ?? "")) ?? [];
     const names = [...new Set(added.filter((b) => b.t3Configured).map((b) => `"${b.ticket.displayName}"`))];
     showNotice(names.length ? `Added. Pick ${joinNames(names)} in T3 Code.` : "Added, but it isn't in T3 Code yet. Open it on the board for help.");
@@ -357,6 +373,8 @@ export default function App() {
             </div>
           )}
 
+          <Attention data={data} refresh={refresh} onError={setError} onWatch={(turn) => openSheet({ sheet: "chats", start: { turnId: turn.id } })} />
+
           <div className="board">
             <QuotaTile data={data} now={now} onSave={(value) => attempt(() => api.setProfile(data.displayName, value)).then(() => {})} onSplit={(providerId) => openSheet({ sheet: "split", providerId })} />
             <PeopleTile
@@ -373,11 +391,11 @@ export default function App() {
               onLeave={(from) => openSheet({ sheet: "leave", squadId: from.id })}
               onEnterCode={() => openSheet({ sheet: "redeem" })}
             />
-            <LiveTile friends={running} history={history} lending={lending} lendingBusy={lendingBusy} now={now} onLending={(enabled) => void setLending(enabled)} />
+            <LiveTile friends={running} turns={data.runningTurns} onWatch={(turnId) => openSheet({ sheet: "chats", start: { turnId } })} history={history} lending={lending} lendingBusy={lendingBusy} now={now} onLending={(enabled) => void setLending(enabled)} />
             <LentTile friends={friends} />
             <ResetsTile data={data} friends={friends} borrowed={borrowed} now={now} />
             <UsageTile data={data} now={now} onOpen={(providerId) => openSheet({ sheet: "usage", providerId })} />
-            <ActivityTile data={data} now={now} onOpen={showTurns} />
+            <ActivityTile data={data} now={now} onOpen={showTurns} onYours={() => openSheet({ sheet: "activity", filter: {}, yours: true })} onChats={() => openSheet({ sheet: "chats", start: null })} />
             <LedgerTile members={data.leaderboard} nodeId={data.nodeId} />
           </div>
         </main>
@@ -423,10 +441,11 @@ export default function App() {
           <RedeemSheet
             quotasUrl={data.quotasUrl}
             nodeId={data.nodeId}
+            keepChatsDays={data.keepChatsDays}
             initialCode={open.code}
             onClose={close}
-            onRedeem={async (code, addToT3) => {
-              const added = await api.redeem(code, addToT3);
+            onRedeem={async (code, addToT3, shareChats) => {
+              const added = await api.redeem(code, addToT3, shareChats);
               await refresh();
               if (added.kind === "squad") setSquadId(added.squad.id);
               return added;
@@ -469,6 +488,7 @@ export default function App() {
             group={squad && person.peerId && squad.members.length > 2 ? { key: everyoneKey(squad), name: squad.name || "the squad" } : null}
             onShare={canShare ? () => openSheet({ sheet: "share", to: { squadId: squad.id, peerId: person.peerId, name: person.name } }) : undefined}
             onStop={revoke}
+            onChats={(chatId) => openSheet({ sheet: "chats", start: { chatId } })}
             onOpenBorrowed={(id) => openSheet({ sheet: "borrowed", id })}
             onClose={close}
           />
@@ -480,6 +500,10 @@ export default function App() {
             update={update}
             onUpdate={() => openSheet({ sheet: "update" })}
             onClose={close}
+            onNotify={async (on) => {
+              await api.setNotify(on);
+              await refresh();
+            }}
             onSaveName={async (name) => {
               await api.setProfile(name, data.lenderRemainingPct ?? null);
               await refresh();
@@ -499,13 +523,15 @@ export default function App() {
           <UpdateSheet update={update} offer={update.offer} working={new Set(data.activeSessions.map((s) => s.borrowerPeerId ?? s.grantId)).size} onClose={close} />
         )}
         {open?.sheet === "usage" && <UsageSheet data={data} providerId={open.providerId} onTurns={showTurns} onClose={close} />}
-        {open?.sheet === "activity" && <ActivitySheet data={data} now={now} filter={open.filter} onClose={close} />}
+        {open?.sheet === "activity" && <ActivitySheet data={data} now={now} filter={open.filter} yours={open.yours} onClose={close} />}
+        {open?.sheet === "chats" && <ChatsSheet data={data} now={now} start={open.start} onClose={close} />}
         {open?.sheet === "split" && <SplitSheet data={data} now={now} providerId={open.providerId} onTurns={showTurns} onClose={close} />}
         {shown && (
           <BorrowedSheet
             borrowed={shown}
             data={data}
             now={now}
+            refresh={refresh}
             onClose={close}
             onRemove={async (id) => {
               await api.removeBorrowed(id);

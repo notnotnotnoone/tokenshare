@@ -3,9 +3,11 @@
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Chats } from "./chats/store";
 import { whoAnswers } from "./daemon/client";
 import { createLog, details, type Log } from "./log";
 import { runCommand, runLocalCommand } from "./commands";
+import { dashboardSnapshot } from "./commands/dashboard";
 import type { Runtime } from "./commands/context";
 import { gossipWithTicket } from "./commands/pools";
 import { refreshT3 } from "./commands/local";
@@ -14,9 +16,14 @@ import { pickDirectShare } from "./app/direct";
 import { peerContextFor } from "./app/squads";
 import { startDaemon, type Daemon } from "./daemon/server";
 import { VERSION } from "./doctor";
+import { OwnTurns } from "./history/own";
 import { History } from "./history/store";
-import type { Backend, BackendOptions } from "./host";
+import type { Backend, BackendOptions, Notice } from "./host";
 import { clearBoxes } from "./lender/box";
+import { LiveTurns } from "./lender/live";
+import { PromiseWatch } from "./lender/promises";
+import { CHECK_EVERY_MS, Watch } from "./lender/watch";
+import { prunePictures } from "./shim/pictures";
 import { startIroh } from "./net/iroh";
 import type { Network } from "./net/channel";
 import type { PeerContext } from "./peer/context";
@@ -96,6 +103,8 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
   let network: Network | null = null;
   let daemon: Daemon | null = null;
   let history: History | null = null;
+  let chats: Chats | null = null;
+  let own: OwnTurns | null = null;
   const stops: Array<() => void | Promise<void>> = [];
 
   try {
@@ -118,7 +127,22 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
         log,
       }));
     await clearBoxes(dataDir).catch((error) => log.warn("Couldn't clear old sessions' temporary files", error));
+    await prunePictures(dataDir, now()).catch(() => log.warn("Couldn't clear old pictures"));
     history = await History.open(dataDir, { log, now, background });
+    chats = await Chats.open(dataDir, { log, now, background });
+    const live = new LiveTurns();
+    own = await OwnTurns.open(dataDir, { log, now });
+    const mine = own;
+    let stopping = false;
+    const notify = (notice: Notice) => {
+      if (stopping || !store!.state.notify) return;
+      try {
+        options.host.notify?.(notice);
+      } catch (error) {
+        log.warn("Couldn't show a notification", error);
+      }
+    };
+    const watch = new Watch({ live, history, now, notify });
     const past = history;
     past.fillIn(Object.values(store.state.ledger.records), network.id, (record) => {
       const grant = store!.state.issuedGrants.find((one) => one.id === record.grantId);
@@ -157,7 +181,6 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
         return changed;
       },
     };
-    let stopping = false;
     let soonTimer: NodeJS.Timeout | undefined;
     const refreshQuotasNow = async (
       opts: { staleAfterMs?: number; mayProbe?: boolean } = {},
@@ -195,6 +218,10 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       turns,
       quota,
       history: past,
+      chats,
+      live,
+      watch,
+      own: mine,
       peer: null as unknown as PeerContext,
       now,
       get daemon(): Daemon {
@@ -220,6 +247,9 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       guardScript: options.host.launcher.guardScript,
       allowLocalRemotes: env.TOKENSHARE_ALLOW_LOCAL_REMOTES === "1",
       history: past,
+      chats,
+      live,
+      notify,
       refreshSoon: () => runtime.refreshQuotasSoon(),
     } as PeerContext;
 
@@ -229,6 +259,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       network,
       version: VERSION,
       log,
+      own: mine,
       port: options.port,
       now,
       localCommand: (command, args) => runLocalCommand(runtime, command, args),
@@ -248,6 +279,20 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
     if (background) {
       stops.push(startSyncLoop(runtime.peer, SYNC_EVERY_MS));
       stops.push(spawnHelperUpdates(toolOptions(runtime)));
+      const every = (ms: number, work: () => void) => {
+        const timer = setInterval(() => {
+          try {
+            work();
+          } catch (error) {
+            log.warn("Couldn't check on how your plans are used", error);
+          }
+        }, ms);
+        timer.unref?.();
+        stops.push(() => clearInterval(timer));
+      };
+      every(CHECK_EVERY_MS, () => watch.check());
+      const promises = new PromiseWatch(notify);
+      every(60_000, () => promises.check(dashboardSnapshot(runtime), now()));
       let quotaStopped = false;
       let quotaTimer: NodeJS.Timeout | undefined;
       const firstQuotaCheck = setTimeout(() => {
@@ -307,6 +352,8 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
             await network.close().catch((error) => log.warn("Couldn't close the network", error));
             network = null;
           }
+          await chats?.close().catch(() => log.warn("Couldn't save friends' chats on the way out"));
+          await own?.close();
           await history?.close().catch((error) => log.warn("Couldn't save the history on the way out", error));
           if (store) {
             await store.save().catch((error) => log.warn("Couldn't save settings on the way out", error));
@@ -325,6 +372,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
     log.error("TokenShare couldn't start", error);
     await daemon?.close().catch(() => {});
     await network?.close().catch(() => {});
+    await chats?.close().catch(() => {});
     await history?.close().catch(() => {});
     if (releaseLock) await releaseLock().catch(() => {});
     throw error;

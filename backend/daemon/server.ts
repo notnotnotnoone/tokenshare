@@ -1,5 +1,6 @@
 // The daemon on 127.0.0.1: T3 Code reads quotas from it, the connector reaches friends through it,
 // and the `tokenshare` command asks it to check and repair things.
+import type { OwnTurns } from "../history/own";
 import { promises as fs } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -27,6 +28,8 @@ export interface DaemonContext {
   /** TokenShare's version, told by /health. */
   version: string;
   log?: Log;
+  /** Where the turns you run on friends' tools are listed. */
+  own?: OwnTurns;
   /** Does what the `tokenshare` command asked. Failures are Errors a person can act on. */
   localCommand(command: string, args: Record<string, unknown>): Promise<unknown>;
   /**

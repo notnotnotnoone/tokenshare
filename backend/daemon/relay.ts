@@ -1,7 +1,9 @@
 // One connector session: joins the WebSocket from the connector to a channel to a friend's computer.
 import { WebSocket, type RawData } from "ws";
+import { OwnSession } from "../history/own";
 import { details, silentLog } from "../log";
 import type { Channel } from "../net/channel";
+import { choiceFor } from "../peer/choices";
 import type { BorrowedQuota, GrantTicket } from "../types";
 import { errorText, randomHex, serial, withTimeout } from "../util";
 import {
@@ -57,6 +59,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
   const note = (what: string, fields: Parameters<typeof details>[0] = {}) => what + details({ session: sessionId, ...fields });
   log.info(note("T3 Code opened a borrowed tool", { share: id }));
 
+  const own = context.own ? new OwnSession(context.own) : null;
   let open!: (to: Channel | null) => void;
   const opened = new Promise<Channel | null>((resolve) => (open = resolve));
   let leave!: () => void;
@@ -78,7 +81,9 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
   const outgoing = serial();
   const pass = (frame: BorrowerFrame, size: number) =>
     outgoing(async () => {
-      await (await opened)?.send(frame);
+      const to = await opened;
+      if (to) own?.sent(frame);
+      await to?.send(frame);
       sent++;
       queued -= size;
     }).catch((error) => {
@@ -139,6 +144,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
     const skip = new Set<string>();
     const until = Date.now() + OPEN_MS;
     let refusal: LenderFrame = { type: "error", message: REMOVED };
+    let missed: (() => void) | null = null;
     while (!gone && skip.size < MAX_PICKS && Date.now() < until) {
       let ticket: GrantTicket;
       if (direct) ticket = direct;
@@ -162,13 +168,16 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
       const tried = Date.now();
       try {
         to = await reach(ticket, Math.max(1, Math.min(CONNECT_MS, until - Date.now())));
+        own?.connected(tried, to.isRelayed());
+        const said = Date.now();
         const borrowerName = context.store.state.displayName;
-        const hello: AcpHello = { grantId: ticket.grantId, secret: ticket.secret, sessionId, borrowerName, squad: null };
+        const hello: AcpHello = { grantId: ticket.grantId, secret: ticket.secret, sessionId, borrowerName, squad: null, chats: choiceFor(context.store.state, ticket.lenderNodeId) };
         await to.send(hello);
         const first = await unlessLeft(withTimeout(next(to), ANSWER_MS, "No answer"));
         if (first) observe(first, ticket);
         const why = first && "message" in first ? first.message : undefined;
         const answer = { lender: ticket.lenderName, grant: ticket.grantId, answer: first?.type ?? "nothing", ms: Date.now() - tried, relayed: to.isRelayed(), why };
+        own?.answered(said, first?.type === "ready", why);
         if (first?.type === "ready") log.info(note("Friend's computer answered", answer));
         else log.warn(note("Friend's computer answered", answer));
         if (direct || (first && first.type !== "denied" && first.type !== "error")) {
@@ -176,6 +185,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
         }
         void to.close();
         refusal = first ?? { type: "error", message: CLOSED };
+        missed = () => own?.failed(ticket, tried, true, why ?? CLOSED);
       } catch (error) {
         void to?.close();
         log.warn(note(`Couldn't reach ${ticket.lenderName}`, { grant: ticket.grantId, ms: Date.now() - tried }), error);
@@ -185,10 +195,14 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
             ? UNEXPECTED
             : `Can't reach ${name}'s computer. ${name} needs to have it on, with TokenShare running.`;
         refusal = { type: "error", message };
+        const reached = to !== null;
+        missed = () => own?.failed(ticket, tried, reached, message);
       }
       if (direct) break;
       skip.add(ticket.grantId);
     }
+    // Only when none of them opened: another friend's share may have.
+    if (!gone) missed?.();
     return { refusal };
   }
 
@@ -201,6 +215,8 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
       return;
     }
     ({ channel, ticket } = adopted);
+    if (adopted.first?.type === "ready") own?.opened(ticket);
+    else if (!gone) own?.failed(ticket, since, true, adopted.first && "message" in adopted.first ? adopted.first.message : CLOSED);
     if (gone) return;
     open(channel);
     let frame = adopted.first;
@@ -212,6 +228,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
         ending ??= frame.message;
         log.warn(note("Friend's computer sent a problem", { type: frame.type, why: frame.message }));
       }
+      own?.received(frame);
       if (frame.type === "ready") release ??= context.store.useShare(ticket.grantId);
       await tell(frame);
       frame = await next(channel);
@@ -225,6 +242,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
     }
   } finally {
     ending ??= "the friend's computer ended it";
+    own?.ended(gone, ending);
     log.info(note("Borrowed session ended", { why: ending, ms: Date.now() - since, sent, received }));
     open(null);
     release?.();

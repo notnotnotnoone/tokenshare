@@ -113,6 +113,11 @@ export class AcpClient {
     return client;
   }
 
+  /** Every notification so far, as T3 Code would get it. */
+  get notifications(): readonly Record<string, any>[] {
+    return this.#notifications;
+  }
+
   get stderrTail(): string {
     return this.#stderr;
   }

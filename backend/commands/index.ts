@@ -3,6 +3,8 @@ import { removeBorrowedGrant } from "../app/borrowed";
 import { createGrant, getGrantTicket, previewCode, redeemCode, revokeGrant } from "../app/codes";
 import { listExtras } from "../lender/extras";
 import { answerOffer, shareWith } from "../app/direct";
+import { choose, setChatSharing, tellChoices } from "../peer/choices";
+import { answerAsk, startAsking } from "../peer/more";
 import { createSquad, getSquadCode, leaveSquad } from "../app/squads";
 import type { Runtime } from "./context";
 import { dashboardSnapshot } from "./dashboard";
@@ -22,6 +24,14 @@ import { getSetup, installClaudeHelper, setBackgroundCommand, testTool } from ".
 export { runLocalCommand } from "./local";
 
 const MAX_BLOCKED = 500;
+
+/** Notes what was chosen while adding a friend's tool. Without a choice, sharing stays off and the notice comes later. */
+async function noteChoice({ peer, store, now }: Runtime, lender: string | undefined, share: boolean | null | undefined): Promise<void> {
+  if (!lender || share == null) return;
+  choose(store.state, lender, share, now());
+  await store.save();
+  void tellChoices(peer).catch(() => {});
+}
 
 export async function runCommand(
   runtime: Runtime,
@@ -49,8 +59,10 @@ export async function runCommand(
     case "revoke_grant":
       return revokeGrant(runtime, argsFor("revoke_grant", rawArgs).grantId);
     case "redeem_code": {
-      const { code, autoConfigureT3 } = argsFor("redeem_code", rawArgs);
-      return redeemCode(runtime, code, autoConfigureT3);
+      const { code, autoConfigureT3, shareChats } = argsFor("redeem_code", rawArgs);
+      const redeemed = await redeemCode(runtime, code, autoConfigureT3);
+      if (redeemed.kind === "friend") await noteChoice(runtime, redeemed.grants[0]?.ticket.lenderNodeId, shareChats);
+      return redeemed;
     }
     case "preview_code":
       return previewCode(runtime, argsFor("preview_code", rawArgs).code);
@@ -61,8 +73,11 @@ export async function runCommand(
     case "share_with":
       return shareWith(runtime, argsFor("share_with", rawArgs).input);
     case "answer_offer": {
-      const { offerId, accept } = argsFor("answer_offer", rawArgs);
-      return answerOffer(runtime, offerId, accept);
+      const { offerId, accept, shareChats } = argsFor("answer_offer", rawArgs);
+      const lender = runtime.store.state.offers.find((offer) => offer.id === offerId)?.lenderPeerId;
+      await answerOffer(runtime, offerId, accept);
+      if (accept) await noteChoice(runtime, lender, shareChats);
+      return;
     }
     case "leave_squad":
       return leaveSquad(runtime, argsFor("leave_squad", rawArgs).squadId);
@@ -100,6 +115,38 @@ export async function runCommand(
     case "get_blocked":
       argsFor("get_blocked", rawArgs);
       return runtime.history.data.blocked.slice(-MAX_BLOCKED).reverse();
+    case "get_chats":
+      argsFor("get_chats", rawArgs);
+      return runtime.chats.list();
+    case "get_chat": {
+      const { chatId, epoch, since } = argsFor("get_chat", rawArgs);
+      return runtime.chats.read(chatId, epoch, since);
+    }
+    case "get_chat_picture": {
+      const { chatId, pictureId } = argsFor("get_chat_picture", rawArgs);
+      return runtime.chats.picture(chatId, pictureId);
+    }
+    case "stop_turn":
+      return runtime.live.stop(argsFor("stop_turn", rawArgs).turnId);
+    case "dismiss_warning": {
+      const { turnId, kind } = argsFor("dismiss_warning", rawArgs);
+      return runtime.watch.dismiss(turnId, kind);
+    }
+    case "get_own_turns":
+      return runtime.own.list(argsFor("get_own_turns", rawArgs));
+    case "set_chat_sharing": {
+      const { lenderPeerId, share } = argsFor("set_chat_sharing", rawArgs);
+      return setChatSharing(runtime.peer, lenderPeerId, share);
+    }
+    case "ask_more":
+      return startAsking(runtime.peer, argsFor("ask_more", rawArgs).grantId);
+    case "answer_more": {
+      const { grantId, peerId, size } = argsFor("answer_more", rawArgs);
+      return answerAsk(runtime.peer, grantId, peerId, size);
+    }
+    case "set_notify":
+      runtime.store.state.notify = argsFor("set_notify", rawArgs).on;
+      return runtime.store.save();
     case "get_split":
       return runtime.history.data.split(argsFor("get_split", rawArgs).providerId, runtime.now());
     case "get_usage":

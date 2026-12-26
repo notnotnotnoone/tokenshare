@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { countdown, floorRange, isQuotaStale, isRefused, percentText, planWindow, quotaTools, readBy, readByShort, remainingOn, windowName } from "../lib/model";
-import { lastsText, limitBars, promisesOn, promiseWarning, totalOf, type Bar, type Promised } from "../lib/promised";
-import type { DashboardSnapshot, Pace, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
+import { lastsText, limitBars, limitsNow, promiseWarning, totalOf, type Bar, type LimitNow } from "../lib/promised";
+import type { DashboardSnapshot, ProviderQuota } from "../types";
 import { Options } from "./ui";
 
 const BARS = 50;
@@ -56,25 +56,6 @@ export function QuotaStrip({
   );
 }
 
-function windowLeft(w: QuotaWindow, stale: boolean, now: number): { left: number | null; fresh: boolean; pastReset: boolean; resetsAt: number | null } {
-  const resetsAt = w.resetsAt ? Date.parse(w.resetsAt) : null;
-  const pastReset = resetsAt !== null && resetsAt <= now;
-  // Never assume 100% full from an old, unverified reading after a reset time has passed.
-  const fresh = !stale && pastReset;
-  const left = stale && pastReset ? null : fresh ? 100 : Math.max(0, Math.round(100 - w.usedPercent));
-  return { left, fresh, pastReset, resetsAt };
-}
-
-interface LimitNow {
-  kind: PlanWindow;
-  left: number | null;
-  fresh: boolean;
-  pastReset: boolean;
-  resetsAt: number | null;
-  promises: Promised[];
-  pace: Pace | undefined;
-}
-
 function WindowRow({ limit, stale, now, first }: { limit: LimitNow; stale: boolean; now: number; first?: boolean }) {
   const { kind, left, fresh, pastReset, resetsAt, promises, pace } = limit;
   let reset = "";
@@ -110,14 +91,10 @@ function emptyText(data: DashboardSnapshot, providerId: string, limits: LimitNow
 }
 
 function Windows({ data, providerId, quota, stale, now, onSplit }: { data: DashboardSnapshot; providerId: string; quota: ProviderQuota; stale: boolean; now: number; onSplit: () => void }) {
-  const kinds: PlanWindow[] = ["session", "weekly"];
-  const limits = kinds.flatMap((kind): LimitNow[] => {
-    const w = planWindow(quota, kind);
-    return w ? [{ kind, ...windowLeft(w, stale, now), promises: promisesOn(data, providerId, kind, now), pace: data.pace?.[providerId]?.[kind] }] : [];
-  });
-  const others = quota.windows.filter((w) => !kinds.some((kind) => planWindow(quota, kind) === w));
+  const limits = limitsNow(data, providerId, quota, stale, now);
+  const others = quota.windows.filter((w) => !limits.some(({ kind }) => planWindow(quota, kind) === w));
   const { high, guarded } = floorRange(data, providerId, now);
-  const warnings = limits.flatMap(({ kind, left, ...l }) => (left === null ? [] : (promiseWarning({ window: kind, left, ...l }, now) ?? [])));
+  const warnings = limits.flatMap(({ kind, left, ...l }) => (left === null ? [] : (promiseWarning({ window: kind, left, ...l }, now)?.text ?? [])));
   const warning = emptyText(data, providerId, limits, now) ?? warnings.join(" ");
   // One color a person, whichever limit it is on.
   const names = new Map<string, { color: CSSProperties; amounts: string[] }>();

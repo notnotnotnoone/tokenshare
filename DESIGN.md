@@ -192,7 +192,7 @@ Corners step down with size: sheets 24px, tiles 18px, cards 14px, controls 10px,
 
 ### Buttons
 
-Compact and quiet, with one loud one. Default buttons use the raised fill. **Solid** inverts text and background, and the top bar has exactly one: "Invite a friend". **Danger** appears only as the final confirm step. Hover darkens the fill, press scales to 0.98, focus is a 2px outline in the text color, and disabled drops to 60% opacity.
+Compact and quiet, with one loud one. Default buttons use the raised fill. **Solid** inverts text and background, and the top bar has exactly one: "Invite a friend". **Danger** appears only as the final confirm step, and on "Stop this turn", which has no second step because waiting costs money. Hover darkens the fill, press scales to 0.98, focus is a 2px outline in the text color, and disabled drops to 60% opacity.
 
 ### Tiles
 
@@ -229,6 +229,14 @@ Wherever something fails that an agent could fix, "Copy prompt for agent" sits b
 ### Sheets
 
 Glass dialogs over a lightly dimmed board, 620px wide or 430px for short questions. Escape closes them and focus returns to where it was.
+
+### Asking for attention
+
+Cards above the board, in the tile material, with the person's avatar, what it is about in one bold line, why in the next, and the answers on the right. Only for what needs a decision: an unusual turn, someone asking for more, a choice about sharing chats. The words are never cut off. They go away once answered.
+
+### Friends' chats
+
+A wide sheet with the chats on the left, running ones first and in the friend's color, and one chat on the right. The friend's messages sit on their color; the agent's text and steps are plain. A step is one line, opened for its command, changes and output, and failed ones start open. Changes in files use + and −, weight and strike-through, never red and green. A strip in the friend's color at the bottom says what is happening right now. It follows new lines until you scroll up, and then "Latest" brings you back. There is nowhere to type.
 
 ## Do's and Don'ts
 

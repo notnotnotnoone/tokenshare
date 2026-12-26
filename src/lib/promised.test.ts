@@ -48,7 +48,7 @@ describe("what friends were promised", () => {
 
 describe("the warning", () => {
   const warn = (left: number, yours = 0, promises = [one("Maya", 30)]) =>
-    promiseWarning({ window: "session", left, resetsAt: now + 3 * HOUR, promises, pace: pace({ yours }) }, now);
+    promiseWarning({ window: "session", left, resetsAt: now + 3 * HOUR, promises, pace: pace({ yours }) }, now)?.text ?? null;
   it("comes before you use what you promised", () => {
     expect(warn(80)).toBeNull();
     expect(warn(80, 60)).toBe("At your pace you start using what you promised Maya in about 50m (5-hour limit).");
