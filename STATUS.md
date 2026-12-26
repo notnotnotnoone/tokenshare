@@ -14,7 +14,8 @@ On `feat/usage-history`, release 1 of `docs/plans/1.0.md`. Only the lender has t
 - Every friend's turn is kept: who, project name, tool, when, how long, cost, and how it ended.
 - Failed and stopped turns are added up apart as wasted, each with a plain reason.
 - "Where did it go?" splits the 5-hour and weekly limits by person.
-- A usage chart from a year down to 2 minutes, with a small one on the board.
+- A usage chart from a year down to 2 minutes, with a small one on the board, in 3D or 2D.
+- Settings has light, dark or the same as the computer.
 - What friends may still use shows on your limits in their colors, with a warning before you use into it.
 - Each limit says whether it will last until it resets.
 - Blocked tries to leave the shared project are counted.

@@ -98,6 +98,8 @@ export const api = {
   /** Overwrites both values, so callers always pass the current one for whichever they are not changing. */
   setProfile: (displayName: string, lenderRemainingPct: number | null) =>
     call<void>("set_profile", { displayName, lenderRemainingPct }),
+  /** The window's own frame. The page looks after itself. */
+  setTheme: (theme: "system" | "light" | "dark") => call<void>("set_theme", { theme }),
   setLending: (enabled: boolean) => call<void>("set_lending_enabled", { enabled }),
   addProvider: (input: AddProviderInput) => call<LocalProvider>("add_local_provider", { input }),
   removeProvider: (providerId: string) => call<void>("remove_local_provider", { providerId }),

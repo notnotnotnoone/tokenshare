@@ -2,9 +2,10 @@ import { useState, type FormEvent } from "react";
 import { ChevronRight } from "lucide-react";
 import { explain, type AddProviderInput } from "../lib/api";
 import { DOWNLOAD, type SetupTools } from "../lib/useSetup";
+import { setTheme, useTheme } from "../lib/theme";
 import type { AppUpdate } from "../lib/useUpdate";
 import type { DashboardSnapshot, LocalProvider } from "../types";
-import { AgentPrompt, CopyButton, Problem, Sheet } from "./ui";
+import { AgentPrompt, CopyButton, Options, Problem, Sheet } from "./ui";
 
 /** Splits typed arguments on spaces, supporting double quotes, single quotes, and escaped quotes without mangling Windows paths. */
 export function splitArgs(text: string): string[] {
@@ -65,6 +66,7 @@ export function SettingsSheet({
   onClose: () => void;
 }) {
   const [name, setName] = useState(data.displayName);
+  const theme = useTheme();
   const [saved, setSaved] = useState(false);
   const [editing, setEditing] = useState<LocalProvider | "new" | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -138,6 +140,18 @@ export function SettingsSheet({
         </div>
         <p className="muted mt-2 text-[13px]">People in your squads see it change. Codes you already sent keep the old name.</p>
       </form>
+
+      <h3>Appearance</h3>
+      <Options
+        label="Appearance"
+        value={theme}
+        onChange={setTheme}
+        options={[
+          { value: "system", label: "Same as computer" },
+          { value: "light", label: "Light" },
+          { value: "dark", label: "Dark" },
+        ]}
+      />
 
       <h3>Tools friends can use</h3>
       {setup.setupError && (

@@ -1,6 +1,7 @@
 // The chart itself: two canvases, the loop that moves them, and the mouse, touch and keys.
 // It only draws while something is moving. When all is still it sleeps until time has visibly passed.
 import { isFriend, type ActivityFilter } from "../lib/history";
+import { onThemeChange } from "../lib/theme";
 import { DEPTH, fitCamera, HEIGHT, project, ray, type Camera, type Frame, type Vec } from "./camera";
 import { drawFlat, drawOverlay, flatX, FLAT_LEFT, FLAT_RIGHT, printFloor, type Shown } from "./draw";
 import { DAY, HOUR, HOUR_LEVEL, makeAxis, pickLevel, WEEK_LEVEL, YEAR, type Axis } from "./levels";
@@ -84,7 +85,6 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
   const strip = document.createElement("canvas");
 
   const calmQuery = matchMedia("(prefers-reduced-motion: reduce)");
-  const darkQuery = matchMedia("(prefers-color-scheme: dark)");
   let calm = calmQuery.matches;
 
   let data: Usage | null = null;
@@ -252,7 +252,7 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
             if (slow > 24 && quality > 0.55) [quality, slow] = [Math.max(0.55, quality - 0.15), 16];
           }
           const full = Math.min(devicePixelRatio || 1, 1.5);
-          r.draw({ camera, scene, theme, half: HALF, gray, width: size.width, height: size.height }, full * (still > 2 ? 1 : quality), changed);
+          r.draw({ camera, scene: { ...scene, count: scene.rows.length }, theme, half: HALF, gray, width: size.width, height: size.height }, full * (still > 2 ? 1 : quality), changed);
         }
         const running = data.running[0];
         const color = running && view.follow && !isStale(data.readAt, now) ? (theme.people[slotOf(running.who)] ?? null) : null;
@@ -564,7 +564,7 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
 
   const resize = new ResizeObserver(measure);
   for (const element of [host, ...watch]) resize.observe(element);
-  darkQuery.addEventListener("change", retheme, { signal: events.signal });
+  const stopTheme = onThemeChange(retheme);
   calmQuery.addEventListener("change", () => (calm = calmQuery.matches), { signal: events.signal });
   document.addEventListener(
     "visibilitychange",
@@ -642,6 +642,7 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
       clearTimeout(sleep);
       clearInterval(clock);
       events.abort();
+      stopTheme();
       resize.disconnect();
       renderer?.dispose();
       renderer = null;

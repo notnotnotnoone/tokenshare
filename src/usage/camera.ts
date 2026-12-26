@@ -3,9 +3,12 @@ export type Vec = [number, number, number];
 
 export const HEIGHT = 2.1;
 export const DEPTH = 0.95;
-const AZIMUTH = Math.PI - 0.8;
-const ELEVATION = 0.36;
-const DISTANCE = 15.4;
+export interface Pose {
+  azimuth: number;
+  elevation: number;
+  distance: number;
+}
+const POSE: Pose = { azimuth: Math.PI - 0.8, elevation: 0.36, distance: 15.4 };
 const LENS = 3.6;
 
 export interface Camera {
@@ -36,11 +39,11 @@ const norm = (v: Vec): Vec => {
 const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
-function view(tx: number, ty: number): Camera {
+function view(tx: number, ty: number, { azimuth, elevation, distance }: Pose): Camera {
   const target: Vec = [0, 1, 0.1];
-  const az = AZIMUTH - tx * 0.22;
-  const el = ELEVATION + ty * 0.1;
-  const ro: Vec = [target[0] - Math.cos(az) * Math.cos(el) * DISTANCE, target[1] + Math.sin(el) * DISTANCE, target[2] + Math.sin(az) * Math.cos(el) * DISTANCE];
+  const az = azimuth - tx * 0.22;
+  const el = elevation + ty * 0.1;
+  const ro: Vec = [target[0] - Math.cos(az) * Math.cos(el) * distance, target[1] + Math.sin(el) * distance, target[2] + Math.sin(az) * Math.cos(el) * distance];
   const W = norm([target[0] - ro[0], target[1] - ro[1], target[2] - ro[2]]);
   const U = norm(cross(W, [0, 1, 0]));
   return { ro, W, U, V: cross(U, W), zoom: 1, sx: 0, sy: 0 };
@@ -54,8 +57,8 @@ export function project(camera: Camera, p: Vec, { width, height }: Frame): [numb
 }
 
 /** Sizes the picture to the space between the headline and the buttons. */
-export function fitCamera(frame: Frame, tilt: [number, number]): Camera {
-  const level = view(0, 0);
+export function fitCamera(frame: Frame, tilt: [number, number], pose = POSE): Camera {
+  const level = view(0, 0, pose);
   const lo = [Infinity, Infinity];
   const hi = [-Infinity, -Infinity];
   for (const x of [-frame.half - 0.25, frame.half + 0.15]) {
@@ -67,7 +70,7 @@ export function fitCamera(frame: Frame, tilt: [number, number]): Camera {
     }
   }
   const zoom = Math.max((hi[0] - lo[0]) / (frame.width - 34), (hi[1] - lo[1]) / Math.max(40, frame.bottom - frame.top));
-  const camera = view(tilt[0], tilt[1]);
+  const camera = view(tilt[0], tilt[1], pose);
   camera.zoom = zoom;
   camera.sx = ((lo[0] + hi[0]) / 2 - frame.width / 2) / zoom;
   camera.sy = (frame.top + frame.bottom) / 2 - frame.height / 2 - ((lo[1] + hi[1]) / 2 - frame.height / 2) / zoom;

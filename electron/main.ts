@@ -7,6 +7,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   session,
   shell,
   Tray,
@@ -201,6 +202,13 @@ async function handleInvoke(event: IpcMainInvokeEvent, command: unknown, args: u
   }
   if (args !== undefined && args !== null && (typeof args !== "object" || Array.isArray(args))) {
     return { ok: false, error: "That request isn't valid." };
+  }
+  // The window's frame is Electron's, so the backend has no part in it.
+  if (command === "set_theme") {
+    const theme = (args as { theme?: unknown } | null | undefined)?.theme;
+    if (theme !== "system" && theme !== "light" && theme !== "dark") return { ok: false, error: "That request isn't valid." };
+    nativeTheme.themeSource = theme;
+    return { ok: true, result: null };
   }
   if (!backend) return { ok: false, error: "TokenShare is still starting. Try again in a moment." };
   try {

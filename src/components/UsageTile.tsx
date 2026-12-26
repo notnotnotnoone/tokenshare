@@ -4,8 +4,19 @@ import type { DashboardSnapshot, UsageRows } from "../types";
 import { DAY } from "../usage/levels";
 import { plansOf } from "../usage/plans";
 import { summarize, type Summary } from "../usage/tile";
+import { TilePicture } from "../usage/TilePicture";
+import { Options } from "./ui";
 
 const EVERY = 30_000;
+const VIEW_KEY = "tokenshare.usage-tile";
+
+function savedFlat(): boolean {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "2d";
+  } catch {
+    return false;
+  }
+}
 
 interface Shown extends Summary {
   id: string;
@@ -13,12 +24,14 @@ interface Shown extends Summary {
   since: number | null;
 }
 
-/** The last day of use on the board, in flat bars. Opens the full chart. */
+/** The last day of use on the board, in 3D or flat. Opens the full chart. */
 export function UsageTile({ data, onOpen }: { data: DashboardSnapshot; now: number; onOpen: (providerId: string | null) => void }) {
   const plans = plansOf(data);
   const key = plans.map((plan) => plan.id).join();
   const [shown, setShown] = useState<Shown | null>(null);
   const [failed, setFailed] = useState(false);
+  const [flat, setFlat] = useState(savedFlat);
+  const [canDraw3d, setCanDraw3d] = useState(true);
 
   useEffect(() => {
     const ids = key ? key.split(",") : [];
@@ -64,32 +77,61 @@ export function UsageTile({ data, onOpen }: { data: DashboardSnapshot; now: numb
         ? "Couldn't load your usage."
         : "Loading usage";
   const width = 10;
+  // With nothing to show, the flat outline stands in for either.
+  const glass = !flat && canDraw3d && shown !== null && !nothing;
+
+  function pickView(view: "3d" | "2d") {
+    setFlat(view === "2d");
+    try {
+      localStorage.setItem(VIEW_KEY, view);
+    } catch {
+      // It lasts until the window closes.
+    }
+  }
 
   return (
-    <button type="button" className="tile usage-tile" style={{ gridArea: "usage" }} onClick={() => onOpen(shown?.id ?? null)}>
-      <span className="head">
-        <span className="usage-tile-title">{name ? `Usage, ${name}` : "Usage"}</span>
+    <section className="tile usage-tile" style={{ gridArea: "usage" }}>
+      <div className="head">
+        <button type="button" className="usage-tile-title" onClick={() => onOpen(shown?.id ?? null)}>
+          {name ? `Usage, ${name}` : "Usage"}
+        </button>
         <span className="muted">Last 24 hours</span>
-      </span>
-      <svg className="usage-tile-bars" viewBox="0 0 480 100" preserveAspectRatio="none" aria-hidden="true">
-        {(shown?.bars ?? Array.from({ length: 48 }, () => null)).map((bar, i) => {
-          if (!bar || nothing) return <rect key={i} className="ghost-bar" x={i * width + 1.5} y={88} width={7} height={12} rx={1.5} />;
-          if (bar.noData) return <rect key={i} className="no-data" x={i * width + 1.5} y={94} width={7} height={6} rx={1.5} />;
-          let top = 100;
-          return (
-            <g key={i}>
-              <rect className="floor-bar" x={i * width + 1.5} y={98} width={7} height={2} />
-              {shown!.slots.map((slot, k) => {
-                const height = bar.amounts[k] > 0 ? Math.max(3, (bar.amounts[k] / shown!.most) * 96) : 0;
-                if (!height) return null;
-                top -= height;
-                return <rect key={slot.key} x={i * width + 1.5} y={Math.max(0, top)} width={7} height={height} style={{ fill: slot.color }} />;
-              })}
-            </g>
-          );
-        })}
-      </svg>
+        {canDraw3d && !nothing && (
+          <Options
+            className="seg"
+            label="How to draw it"
+            value={flat ? "2d" : "3d"}
+            onChange={pickView}
+            options={[
+              { value: "3d", label: "3D" },
+              { value: "2d", label: "2D" },
+            ]}
+          />
+        )}
+      </div>
+      {glass ? (
+        <TilePicture shown={shown} onFail={() => setCanDraw3d(false)} />
+      ) : (
+        <svg className="usage-tile-bars" viewBox="0 0 480 100" preserveAspectRatio="none" aria-hidden="true">
+          {(shown?.bars ?? Array.from({ length: 48 }, () => null)).map((bar, i) => {
+            if (!bar || nothing) return <rect key={i} className="ghost-bar" x={i * width + 1.5} y={88} width={7} height={12} rx={1.5} />;
+            if (bar.noData) return <rect key={i} className="no-data" x={i * width + 1.5} y={94} width={7} height={6} rx={1.5} />;
+            let top = 100;
+            return (
+              <g key={i}>
+                <rect className="floor-bar" x={i * width + 1.5} y={98} width={7} height={2} />
+                {shown!.slots.map((slot, k) => {
+                  const height = bar.amounts[k] > 0 ? Math.max(3, (bar.amounts[k] / shown!.most) * 96) : 0;
+                  if (!height) return null;
+                  top -= height;
+                  return <rect key={slot.key} x={i * width + 1.5} y={Math.max(0, top)} width={7} height={height} style={{ fill: slot.color }} />;
+                })}
+              </g>
+            );
+          })}
+        </svg>
+      )}
       <span className="usage-tile-line">{line}</span>
-    </button>
+    </section>
   );
 }

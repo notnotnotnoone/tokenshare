@@ -19,7 +19,7 @@ type Uniforms = Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
 
 export interface Picture {
   camera: Camera;
-  scene: Scene;
+  scene: Pick<Scene, "texels" | "pitch"> & { count: number; holes: { x0: number; x1: number }[] };
   theme: Theme;
   half: number;
   gray: number;
@@ -137,7 +137,7 @@ export function createRenderer(canvas: HTMLCanvasElement, onLost: () => void): R
       gl.uniform1f(at.DZ, DEPTH);
       gl.uniform1f(at.HT, HEIGHT);
       gl.uniform1f(at.HALF, half);
-      gl.uniform1i(at.COUNT, scene.rows.length);
+      gl.uniform1i(at.COUNT, scene.count);
       gl.uniform1f(at.GRAY, gray);
       gl.uniform1f(at.DARK, theme.dark ? 1 : 0);
       gl.uniform4f(at.PR, 0, DEPTH + 0.08 + PRINT_DEPTH, half + 1, PRINT_DEPTH);

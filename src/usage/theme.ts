@@ -1,4 +1,6 @@
 // Reads the app's colors as they are right now, light or dark, and turns them into what WebGL wants.
+import { isDark } from "../lib/theme";
+
 export type Rgb = [number, number, number];
 
 /** The shader works in linear light and writes with this gamma. */
@@ -31,7 +33,7 @@ export function readTheme(element: Element, colors: string[]): Theme {
     return [(r / 255) ** GAMMA, (gr / 255) ** GAMMA, (b / 255) ** GAMMA];
   };
   const people = colors.map((color) => color.replace(/var\((--[\w-]+)\)/g, (_, name: string) => token(name)));
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = isDark();
   const wall = linear(token("--wall"));
   return {
     dark,

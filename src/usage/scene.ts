@@ -15,7 +15,7 @@ const NICE_PERCENT = [0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 0.8, 1, 1.5, 2, 2.5, 3, 4,
 const NOTHING = 1e-9;
 
 /** What a quiet bar keeps, so the row still reads as time. */
-const SLIVER = 0.012;
+export const SLIVER = 0.012;
 
 export interface Gap {
   /** The first bar in it, and the one after the last. */
