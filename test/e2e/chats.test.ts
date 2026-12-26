@@ -103,7 +103,8 @@ describe("friends' chats", () => {
       const path = (update.locations ?? start.locations)[0].path;
       expect(existsSync(join(world.project.dir, `${how}.png`))).toBe(false);
       expect({ how, there: existsSync(path) }).toEqual({ how, there: true });
-      expect(JSON.stringify(update)).not.toContain("tokenshare/picture");
+      // With its quotes, as the folder the copy is in can have the same words in its path.
+      expect(JSON.stringify(update)).not.toContain(`"tokenshare/picture"`);
       await world.a.invoke("stop_turn", { turnId: (await running())[0].id });
       await turn;
       expect(existsSync(join(world.project.dir, `${how}.png`))).toBe(true);
