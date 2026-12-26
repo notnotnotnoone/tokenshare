@@ -5,6 +5,8 @@
 //   read <file>           answers with the file's contents, or "(missing)"
 //   git <args>            runs git in the session's folder
 //   cwd                   answers with the session's folder
+//   fail <why>            answers the prompt with an error
+//   hang                  reports what it cost so far, and never answers
 //   anything else         is echoed back
 // FAKE_COST_USD sets what each turn reports as its cost (default 0.25).
 import { spawnSync } from "node:child_process";
@@ -67,6 +69,11 @@ createInterface({ input: process.stdin }).on("line", (raw) => {
     const cwd = sessions.get(params.sessionId);
     if (!cwd) return send({ id, error: { code: -32602, message: "No such session" } });
     const text = (params.prompt ?? []).map((part) => part.text ?? "").join("\n");
+    if (/^fail /m.test(text)) return send({ id, error: { code: -32603, message: text.split("fail ")[1] } });
+    if (/^hang$/m.test(text)) {
+      const update = { sessionUpdate: "usage_update", used: 10, size: 100, cost: { amount: 0.4, currency: "USD" } };
+      return send({ method: "session/update", params: { sessionId: params.sessionId, update } });
+    }
     for (const line of text.split("\n").filter(Boolean)) {
       send({
         method: "session/update",
