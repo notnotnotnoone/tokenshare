@@ -1,1 +1,428 @@
 /* The usage chart and its tile on the board. */
+
+@layer components {
+  /* The tile */
+
+  .usage-tile {
+    align-items: stretch;
+    text-align: left;
+    transition: background-color 0.15s;
+  }
+
+  .usage-tile:hover {
+    background: color-mix(in srgb, var(--card) 92%, var(--fg));
+  }
+
+  .usage-tile:focus-visible {
+    outline-offset: -3px;
+  }
+
+  .usage-tile-title {
+    overflow: hidden;
+    font-weight: 550;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .usage-tile-bars {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    margin: 12px 0 10px;
+  }
+
+  .usage-tile-bars .floor-bar,
+  .usage-tile-bars .ghost-bar {
+    fill: var(--up);
+  }
+
+  .usage-tile-bars .no-data {
+    fill: none;
+    stroke: var(--dim);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .usage-tile-line {
+    overflow: hidden;
+    font-weight: 550;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The sheet: the whole window but a margin, and solid, since the picture fills it. */
+
+  dialog.sheet:has(.usage) {
+    --wall: #efeef1;
+    --button: #fff;
+    --track: #d9d8de;
+    width: min(1408px, calc(100vw - 32px));
+    height: calc(100vh - 32px);
+    background: var(--wall);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    dialog.sheet:has(.usage) {
+      --wall: #0e0e10;
+      --button: #242427;
+      --track: #1b1b1e;
+    }
+  }
+
+  dialog.sheet:has(.usage)[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .sheet-body:has(> .usage) {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .usage {
+    position: relative;
+    height: 100%;
+    font-size: 13px;
+  }
+
+  .usage-blank {
+    display: grid;
+    height: 100%;
+    place-content: center;
+    justify-items: center;
+    gap: 10px;
+    padding: 24px;
+    text-align: center;
+  }
+
+  .usage-blank p:first-child {
+    font-weight: 600;
+  }
+
+  .usage-corner {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 2;
+    display: flex;
+    gap: 6px;
+  }
+
+  .usage-plans {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 12px;
+    background: var(--track);
+  }
+
+  .usage-plans button {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 10px;
+    font-weight: 550;
+    white-space: nowrap;
+  }
+
+  .usage-plans button[aria-pressed="true"] {
+    background: var(--fg);
+    color: var(--bg);
+  }
+
+  .usage-btn {
+    height: 36px;
+    padding: 0 13px;
+    border-radius: 10px;
+    background: var(--button);
+    font-weight: 550;
+    white-space: nowrap;
+  }
+
+  .usage-btn:hover {
+    background: color-mix(in srgb, var(--button) 90%, var(--fg));
+  }
+
+  .usage-btn.square {
+    width: 36px;
+    padding: 0;
+  }
+
+  .usage-btn.gone {
+    visibility: hidden;
+  }
+
+  .usage-push {
+    margin-left: auto;
+  }
+
+  /* The chart */
+
+  .usage-chart,
+  .usage-stage,
+  .usage-stage canvas {
+    position: absolute;
+    inset: 0;
+  }
+
+  .usage-stage canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .usage-canvas {
+    touch-action: none;
+  }
+
+  .usage-canvas:focus-visible {
+    outline: 2px solid var(--fg);
+    outline-offset: -6px;
+    border-radius: 24px;
+  }
+
+  .usage-headline {
+    position: absolute;
+    top: 20px;
+    left: 26px;
+    display: flex;
+    align-items: flex-end;
+    gap: 12px;
+    pointer-events: none;
+  }
+
+  .usage-big {
+    min-height: 0.8em;
+    padding: 6px 6px 0 0;
+    font-size: clamp(56px, 13vh, 104px);
+    font-weight: 600;
+    letter-spacing: -0.07em;
+    line-height: 0.78;
+  }
+
+  .usage-headline p {
+    font-size: clamp(18px, 3.6vh, 24px);
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1.04;
+  }
+
+  .usage-status {
+    position: absolute;
+    top: 58px;
+    right: 18px;
+    color: var(--mu);
+    text-align: right;
+    pointer-events: none;
+  }
+
+  .usage-status b {
+    display: block;
+    color: var(--fg);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .usage-status span {
+    display: block;
+  }
+
+  .usage-foot {
+    position: absolute;
+    right: 16px;
+    bottom: 16px;
+    left: 16px;
+    display: grid;
+    gap: 8px;
+  }
+
+  .usage-row {
+    display: flex;
+    gap: 6px;
+  }
+
+  .usage-ranges {
+    display: flex;
+    flex: 0 1 310px;
+    border-radius: 10px;
+    background: var(--track);
+  }
+
+  .usage-ranges button {
+    flex: 1;
+    height: 36px;
+    padding: 0 3px;
+    border-radius: 10px;
+    font-weight: 550;
+  }
+
+  .usage-ranges button[aria-pressed="true"] {
+    background: var(--fg);
+    color: var(--bg);
+  }
+
+  .usage-people {
+    display: grid;
+    grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+    gap: 8px;
+    min-height: 58px;
+  }
+
+  .usage-person {
+    display: grid;
+    align-content: center;
+    min-width: 0;
+    height: 62px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    background: var(--c);
+    color: var(--ink);
+    line-height: 1.2;
+    text-align: left;
+    transition: opacity 0.15s;
+  }
+
+  .usage-person.closed {
+    color: var(--fg);
+  }
+
+  .usage-person.others {
+    color: var(--bg);
+  }
+
+  .usage-person span {
+    overflow: hidden;
+    font-weight: 550;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .usage-person b {
+    margin-top: 2px;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1;
+  }
+
+  /* The share of everything used, as a meter along the bottom. */
+  .usage-person i {
+    display: block;
+    height: 4px;
+    margin-top: 5px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, currentColor var(--v), color-mix(in srgb, currentColor 20%, transparent) var(--v));
+  }
+
+  .usage-person.off {
+    opacity: 0.4;
+  }
+
+  .old .usage-person {
+    filter: saturate(0.25);
+  }
+
+  .usage-card {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 208px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--card);
+    box-shadow:
+      inset 0 0 0 1px var(--line),
+      0 14px 34px -14px #0007;
+    line-height: 1.55;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.14s;
+  }
+
+  .usage-card.on {
+    opacity: 1;
+  }
+
+  .sheet .usage-card h3 {
+    margin: 0 0 5px;
+    font-size: 13px;
+    letter-spacing: 0;
+  }
+
+  .usage-card p {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .usage-card i {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+  }
+
+  .usage-card p span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .usage-card p b {
+    margin-left: auto;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .usage-card p.picked {
+    margin: 0 -6px;
+    padding: 0 6px;
+    border-radius: 6px;
+    background: var(--up);
+  }
+
+  .usage-card p.sum {
+    margin-top: 5px;
+    padding-top: 5px;
+    border-top: 1px solid var(--line);
+  }
+
+  .usage-card p.note,
+  .usage-card p.hint {
+    margin-top: 5px;
+    color: var(--mu);
+    font-size: 12px;
+    line-height: 1.35;
+  }
+}
+
+/* The smallest window: the picture gets the room. */
+@media (max-height: 620px) {
+  .usage-people {
+    min-height: 50px;
+  }
+
+  .usage-person {
+    height: 52px;
+    padding: 6px 10px;
+    border-radius: 12px;
+  }
+
+  .usage-person b {
+    font-size: 17px;
+  }
+
+  .usage-person i {
+    height: 3px;
+    margin-top: 4px;
+  }
+
+  .usage-foot {
+    bottom: 12px;
+  }
+}
