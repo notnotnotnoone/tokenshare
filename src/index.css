@@ -2,6 +2,8 @@
 @import "@fontsource-variable/geist";
 @import "./styles/share.css";
 @import "./styles/squad.css";
+@import "./styles/usage.css";
+@import "./styles/activity.css";
 
 /* Board structure studied from Web3Bento (21st.dev/@romanvasnev) and Leaderboard (21st.dev/@xevrion, MIT). */
 
@@ -141,25 +143,28 @@
   .board {
     display: grid;
     gap: 10px;
-    min-height: 938px;
+    min-height: 1148px;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    grid-template-rows: minmax(306px, auto) minmax(200px, 1fr) minmax(200px, 1fr) minmax(200px, auto);
+    grid-template-rows: minmax(306px, auto) minmax(200px, 1fr) minmax(200px, 1fr) 200px minmax(200px, auto);
     grid-template-areas:
       "people people quota quota"
       "people people live lent"
       "people people live resets"
+      "usage usage activity activity"
       "ledger ledger ledger ledger";
   }
 
   @media (max-width: 899px) {
     .board {
-      min-height: 1090px;
+      min-height: 1510px;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-template-rows: minmax(312px, auto) minmax(350px, 1fr) minmax(196px, auto) minmax(196px, auto);
+      grid-template-rows: minmax(312px, auto) minmax(350px, 1fr) minmax(196px, auto) 200px 200px minmax(196px, auto);
       grid-template-areas:
         "people quota"
         "people live"
         "lent resets"
+        "usage usage"
+        "activity activity"
         "ledger ledger";
     }
   }

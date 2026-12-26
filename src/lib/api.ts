@@ -1,4 +1,4 @@
-import type { CodePreview, DashboardSnapshot, Ends, Extra, Goal, Grant, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck, UpdateOffer } from "../types";
+import type { BlockedTry, CodePreview, DashboardSnapshot, Ends, Extra, Goal, Grant, LimitSplit, LocalProvider, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck, TurnPage, TurnQuery, UpdateOffer, UsageQuery, UsageRows } from "../types";
 
 /** What the Electron preload script puts on the window. Errors come back as text, not thrown. */
 export interface DesktopBridge {
@@ -133,6 +133,13 @@ export const api = {
   extras: () => call<Extra[]>("list_extras"),
   /** Null goes back to what they'd get without a choice of their own. */
   setExtras: (key: string, ids: string[] | null) => call<void>("set_extras", { key, ids }),
+  /** Friends' past turns, and what the failed and stopped ones came to. */
+  turns: (query: TurnQuery) => call<TurnPage>("get_turns", { ...query }),
+  /** Tries to leave the shared project that were blocked, newest first. */
+  blocked: () => call<BlockedTry[]>("get_blocked"),
+  /** Who used a plan's limits since they last reset. Leaves out a limit that has reset since it was read. */
+  split: (providerId: string) => call<LimitSplit[]>("get_split", { providerId }),
+  usage: (query: UsageQuery) => call<UsageRows>("get_usage", { ...query }),
   acknowledgeStateRecovery: () => call<void>("acknowledge_state_recovery"),
 };
 

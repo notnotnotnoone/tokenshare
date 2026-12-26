@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, RefreshCw, Settings } from "lucide-react";
+import { ActivitySheet } from "./components/ActivitySheet";
+import { ActivityTile } from "./components/ActivityTile";
 import { BorrowedSheet } from "./components/BorrowedSheet";
 import { InviteSheet, LeaveSheet } from "./components/InviteSheet";
 import { LedgerTile } from "./components/LedgerTile";
@@ -12,11 +14,15 @@ import { SettingsSheet } from "./components/SettingsSheet";
 import { SetupSheet } from "./components/SetupSheet";
 import { ShareSheet } from "./components/ShareSheet";
 import { LentTile, ResetsTile } from "./components/SpendTiles";
+import { SplitSheet } from "./components/SplitSheet";
 import { UpdateSheet } from "./components/UpdateSheet";
+import { UsageSheet } from "./components/UsageSheet";
+import { UsageTile } from "./components/UsageTile";
 import { AgentPrompt, Problem, SheetNoticeContext } from "./components/ui";
 import { Welcome, type WelcomeNext } from "./components/Welcome";
 import { agentCanHelp, api, explain, inDesktopApp } from "./lib/api";
 import { hasCode } from "./lib/codes";
+import type { ActivityFilter } from "./lib/history";
 import { friendColor, friendsFrom, joinNames, running as runningNow, toBorrowed } from "./lib/model";
 import { forEveryone, outsiders, peopleIn, sentText, type Person } from "./lib/people";
 import { useDashboard } from "./lib/useDashboard";
@@ -33,6 +39,9 @@ type Open =
   | { sheet: "leave"; squadId: string }
   | { sheet: "person"; key: string }
   | { sheet: "borrowed"; id: string }
+  | { sheet: "usage"; providerId: string | null }
+  | { sheet: "activity"; filter: ActivityFilter }
+  | { sheet: "split"; providerId: string }
   | null;
 
 /** A new name shows setup once more to everyone, as 0.3.0 does for its new setup. */
@@ -167,6 +176,7 @@ export default function App() {
 
   const close = () => openSheet(null);
   const squad = data.squads.find((s) => s.id === squadId) ?? data.squads[0];
+  const showTurns = (filter: ActivityFilter) => openSheet({ sheet: "activity", filter });
   const invite = () => openSheet({ sheet: "invite", squadId: squad?.id ?? null });
 
   function showNotice(text: string) {
@@ -348,7 +358,7 @@ export default function App() {
           )}
 
           <div className="board">
-            <QuotaTile data={data} now={now} onSave={(value) => attempt(() => api.setProfile(data.displayName, value)).then(() => {})} />
+            <QuotaTile data={data} now={now} onSave={(value) => attempt(() => api.setProfile(data.displayName, value)).then(() => {})} onSplit={(providerId) => openSheet({ sheet: "split", providerId })} />
             <PeopleTile
               data={data}
               squad={squad}
@@ -366,6 +376,8 @@ export default function App() {
             <LiveTile friends={running} history={history} lending={lending} lendingBusy={lendingBusy} now={now} onLending={(enabled) => void setLending(enabled)} />
             <LentTile friends={friends} />
             <ResetsTile data={data} friends={friends} borrowed={borrowed} now={now} />
+            <UsageTile data={data} now={now} onOpen={(providerId) => openSheet({ sheet: "usage", providerId })} />
+            <ActivityTile data={data} now={now} onOpen={showTurns} />
             <LedgerTile members={data.leaderboard} nodeId={data.nodeId} />
           </div>
         </main>
@@ -486,6 +498,9 @@ export default function App() {
         {open?.sheet === "update" && update.offer && (
           <UpdateSheet update={update} offer={update.offer} working={new Set(data.activeSessions.map((s) => s.borrowerPeerId ?? s.grantId)).size} onClose={close} />
         )}
+        {open?.sheet === "usage" && <UsageSheet data={data} providerId={open.providerId} onTurns={showTurns} onClose={close} />}
+        {open?.sheet === "activity" && <ActivitySheet data={data} now={now} filter={open.filter} onClose={close} />}
+        {open?.sheet === "split" && <SplitSheet data={data} now={now} providerId={open.providerId} onTurns={showTurns} onClose={close} />}
         {shown && (
           <BorrowedSheet
             borrowed={shown}

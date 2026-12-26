@@ -3,9 +3,10 @@
  * Pick a situation with ?sample=empty, manual, one, many, paused, drained, spent, onmaya, signedout, bare, nosquad, alone, duo,
  * offers, port, offline, update or update-mac.
  */
-import type { BorrowedGrant, Check, CodePreview, DashboardSnapshot, Ends, Goal, Grant, GrantPolicy, MemberScore, Offer, PlanLeft, PlanWindow, Recipient, Redeemed, Report, Setup, Squad, SquadMember, ToolCheck } from "../types";
+import type { BorrowedGrant, Check, CodePreview, DashboardSnapshot, Ends, Goal, Grant, GrantPolicy, MemberScore, Offer, PlanLeft, PlanWindow, Recipient, Redeemed, Report, Setup, Squad, SquadMember, ToolCheck, TurnQuery, UsageQuery } from "../types";
 import type { CreateGrantInput, ShareLimits, ShareWithInput } from "./api";
 import { planWindow } from "./model";
+import { sampleHistory } from "./sampleHistory";
 
 const MIN = 60_000;
 const start = Date.now();
@@ -294,12 +295,15 @@ if (scenario === "many") {
   state.leaderboard.push(member("b", "Bartholomew Featherstone", 0, 1204.5), member("w", "Wei", 3, 3), member("p", "Priya", 0, 9.9));
 }
 
+const past = sampleHistory(state);
+
 let lastTurn = start;
 
 /** One made-up turn every five seconds, so the live tile has something to show. */
 function advance() {
   while (Date.now() - lastTurn > 5000) {
     lastTurn += 5000;
+    past.tick(lastTurn);
     if (!state.lendingEnabled) continue;
     for (const session of state.activeSessions) {
       const g = state.issuedGrants.find((x) => x.id === session.grantId);
@@ -448,6 +452,9 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
   switch (command) {
     case "get_dashboard":
       advance();
+      state.pace = Object.fromEntries(
+        Object.keys(state.providerQuotas).map((id) => [id, { session: past.data.pace(id, "session", Date.now()), weekly: past.data.pace(id, "weekly", Date.now()) }]),
+      );
       return structuredClone(state);
     case "set_profile":
       state.displayName = String(args.displayName).trim() || state.displayName;
@@ -540,6 +547,14 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
     case "sync_all_peers":
       await wait(600);
       return;
+    case "get_turns":
+      return structuredClone(past.data.listTurns(args as unknown as TurnQuery));
+    case "get_blocked":
+      return structuredClone([...past.data.blocked].sort((a, b) => b.at - a.at));
+    case "get_split":
+      return structuredClone(past.data.split(String(args.providerId), Date.now()));
+    case "get_usage":
+      return structuredClone(past.data.usage(args as unknown as UsageQuery, Date.now()));
     case "list_extras":
       return [
         { id: "skill:diagnose", name: "diagnose", kind: "skill", description: "Disciplined diagnosis loop for hard bugs and performance regressions.", recommended: true },

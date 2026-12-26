@@ -192,11 +192,14 @@ export function QuotaTile({
   data,
   now,
   onSave,
+  onSplit,
 }: {
   data: DashboardSnapshot;
   now: number;
   /** Resolves once the value is stored and shown in `data`, or once a failure has been reported. */
   onSave: (value: number) => Promise<void>;
+  /** Shows who used this plan's limits. */
+  onSplit: (providerId: string) => void;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [draft, setDraft] = useState<number | null>(null);
@@ -285,6 +288,9 @@ export function QuotaTile({
         <>
           {!data.lendingEnabled && <p className="muted mt-1">Sharing is paused, so nobody else can use this right now.</p>}
           <Windows data={data} providerId={tool.id} quota={quota} stale={stale} now={now} />
+          <button type="button" className="btn split-open" onClick={() => onSplit(tool.id)}>
+            Where did it go?
+          </button>
         </>
       ) : (
         <>
