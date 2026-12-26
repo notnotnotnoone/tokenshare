@@ -14,6 +14,7 @@ import { pickDirectShare } from "./app/direct";
 import { peerContextFor } from "./app/squads";
 import { startDaemon, type Daemon } from "./daemon/server";
 import { VERSION } from "./doctor";
+import { History } from "./history/store";
 import type { Backend, BackendOptions } from "./host";
 import { clearBoxes } from "./lender/box";
 import { startIroh } from "./net/iroh";
@@ -31,6 +32,7 @@ import { adoptShellPath, findProgram } from "./tools/find";
 import { spawnHelperUpdates } from "./tools/helper";
 import type { QuotaReading } from "./types";
 import { writeLaunchers } from "./launcher";
+import { shortName } from "./util";
 import { ALPN_ACP, ALPN_CONTROL } from "./wire";
 
 /** Extra controls for tests and unusual launches. None of these change how the app behaves. */
@@ -93,6 +95,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
   let store: Store | null = null;
   let network: Network | null = null;
   let daemon: Daemon | null = null;
+  let history: History | null = null;
   const stops: Array<() => void | Promise<void>> = [];
 
   try {
@@ -115,6 +118,14 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
         log,
       }));
     await clearBoxes(dataDir).catch((error) => log.warn("Couldn't clear old sessions' temporary files", error));
+    history = await History.open(dataDir, { log, now, background });
+    const past = history;
+    past.fillIn(Object.values(store.state.ledger.records), network.id, (record) => {
+      const grant = store!.state.issuedGrants.find((one) => one.id === record.grantId);
+      const provider = store!.state.localProviders.find((one) => one.id === grant?.localProviderId || one.displayName === record.providerLabel);
+      return { providerId: grant?.localProviderId ?? provider?.id ?? "gone", name: (grant && !grant.direct && grant.borrowerName) || shortName(record.borrowerName) || "Someone" };
+    });
+    if (background) void past.thinOut();
     const launchers = await writeLaunchers(dataDir, options.host.launcher);
     const connector = launchers.connector;
     const cli = launchers.cli;
@@ -137,6 +148,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
         const charged = chargedSoFar(issuedGrants);
         const changed = turns.takeReading(providerId, reading, store!.state.issuedGrants, now());
         store!.quotaReadings.set(providerId, reading);
+        past.takeReading(providerId, reading);
         const line = describeReading(providerId, before, reading, parts, charged, issuedGrants);
         if (line) log.info(line);
         if (changed) {
@@ -182,6 +194,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       cli,
       turns,
       quota,
+      history: past,
       peer: null as unknown as PeerContext,
       now,
       get daemon(): Daemon {
@@ -206,6 +219,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       turns,
       guardScript: options.host.launcher.guardScript,
       allowLocalRemotes: env.TOKENSHARE_ALLOW_LOCAL_REMOTES === "1",
+      history: past,
       refreshSoon: () => runtime.refreshQuotasSoon(),
     } as PeerContext;
 
@@ -272,6 +286,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       shutdown: () => {
         if (shutdownPromise) return shutdownPromise;
         stopping = true;
+        history?.startClosing();
         const open = store?.activeSessions ?? [];
         const closing = "TokenShare is closing" + details({ friendsSessions: open.length, cutOff: open.map((one) => one.sessionId).join(",") || undefined });
         if (open.length) log.warn(closing);
@@ -292,6 +307,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
             await network.close().catch((error) => log.warn("Couldn't close the network", error));
             network = null;
           }
+          await history?.close().catch((error) => log.warn("Couldn't save the history on the way out", error));
           if (store) {
             await store.save().catch((error) => log.warn("Couldn't save settings on the way out", error));
           }
@@ -309,6 +325,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
     log.error("TokenShare couldn't start", error);
     await daemon?.close().catch(() => {});
     await network?.close().catch(() => {});
+    await history?.close().catch(() => {});
     if (releaseLock) await releaseLock().catch(() => {});
     throw error;
   }

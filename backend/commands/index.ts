@@ -21,6 +21,8 @@ import { getSetup, installClaudeHelper, setBackgroundCommand, testTool } from ".
 
 export { runLocalCommand } from "./local";
 
+const MAX_BLOCKED = 500;
+
 export async function runCommand(
   runtime: Runtime,
   command: string,
@@ -93,6 +95,15 @@ export async function runCommand(
     case "acknowledge_state_recovery":
       argsFor("acknowledge_state_recovery", rawArgs);
       return acknowledgeStateRecovery(runtime);
+    case "get_turns":
+      return runtime.history.data.listTurns(argsFor("get_turns", rawArgs));
+    case "get_blocked":
+      argsFor("get_blocked", rawArgs);
+      return runtime.history.data.blocked.slice(-MAX_BLOCKED).reverse();
+    case "get_split":
+      return runtime.history.data.split(argsFor("get_split", rawArgs).providerId, runtime.now());
+    case "get_usage":
+      return runtime.history.data.usage(argsFor("get_usage", rawArgs), runtime.now());
     case "list_extras":
       argsFor("list_extras", rawArgs);
       return listExtras(runtime.env);

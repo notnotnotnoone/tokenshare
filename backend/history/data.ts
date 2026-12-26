@@ -1,0 +1,661 @@
+// What happened on the lender's plans: friends' turns, who used what and when, and the plan readings
+// that say how much it came to. Uses nothing from Node, so the window's sample data runs on it too.
+// `store.ts` keeps it on disk.
+import type {
+  BlockedTry,
+  HistoryPerson,
+  LimitSplit,
+  Pace,
+  PastTurn,
+  PlanWindow,
+  SplitPart,
+  TurnPage,
+  TurnQuery,
+  TurnTotals,
+  UsageQuery,
+  UsageRows,
+  Who,
+} from "../../src/types";
+import { startedOver } from "../quota/resets";
+
+const MINUTE = 60_000;
+export const STEP_MS = 10_000;
+export const HOUR_MS = 60 * MINUTE;
+export const DAY_MS = 24 * HOUR_MS;
+/** Detail older than this is added up by the hour. */
+export const KEEP_DETAIL_MS = 31 * DAY_MS;
+/** Longer than this between two readings, and nobody was watching. */
+export const BLIND_MS = 15 * MINUTE;
+/** A friend's cost this long before a reading can still be behind a rise it shows. */
+const PENDING_MS = 15 * MINUTE;
+/** The same limit on what a dollar can account for as `quota/turns.ts`, so both say the same. */
+const MAX_POINTS_PER_USD = 100;
+/** How often a reading that changes nothing is kept, to show somebody was watching. */
+const REPEAT_MS = 5 * MINUTE;
+const RATE_MS = 7 * DAY_MS;
+
+export const YOU: Who = "you";
+export const CLOSED: Who = "closed";
+export const WINDOW_MS: Record<PlanWindow, number> = { session: 5 * HOUR_MS, weekly: 7 * DAY_MS };
+const KINDS: PlanWindow[] = ["session", "weekly"];
+
+/** Something used from `at` on, spread evenly over `ms`. Rows only ever add up. */
+export interface UsageRow {
+  at: number;
+  ms: number;
+  provider: string;
+  who: Who;
+  usd: number;
+  tokens: number;
+  /** Points of each limit. */
+  session: number;
+  weekly: number;
+}
+
+export interface LimitReading {
+  used: number;
+  resetsAt: number | null;
+}
+
+export interface PlanReading {
+  at: number;
+  provider: string;
+  session: LimitReading | null;
+  weekly: LimitReading | null;
+}
+
+export interface BlindSpot {
+  provider: string;
+  from: number;
+  to: number;
+}
+
+/** What is left of a day once it is added up by the hour. */
+export interface DayTotals {
+  rows: UsageRow[];
+  readings: PlanReading[];
+  blind: BlindSpot[];
+}
+
+/** Told about everything new, so it can be saved. */
+export interface Sink {
+  row(row: UsageRow): void;
+  reading(reading: PlanReading): void;
+  turn(turn: PastTurn): void;
+  blocked(blocked: BlockedTry): void;
+}
+
+export const NO_SINK: Sink = { row() {}, reading() {}, turn() {}, blocked() {} };
+
+interface Provider {
+  readings: PlanReading[];
+  /** When each limit was last seen to move. */
+  moved: Record<PlanWindow, number>;
+  /** The first use of the weekly limit and the first cost, and the last cost. */
+  first: { weekly: number; usd: number };
+  lastCost: number;
+}
+
+export interface Amounts {
+  usd: number;
+  tokens: number;
+}
+
+interface Running {
+  turn: PastTurn;
+  soFar: Amounts;
+  steps: Map<number, Amounts>;
+}
+
+/** Where part of a rise belongs. Weights are parts of the whole rise, so they add up to 1 at most. */
+interface Place {
+  at: number;
+  ms: number;
+  who: Who;
+  weight: number;
+}
+
+const stepOf = (at: number) => Math.floor(at / STEP_MS) * STEP_MS;
+export const dayOf = (at: number) => Math.floor(at / DAY_MS);
+const rowKey = (row: UsageRow) => `${row.at}|${row.ms}|${row.provider}|${row.who}`;
+const amount = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
+
+function sum(values: Iterable<number>): number {
+  let total = 0;
+  for (const value of values) total += value;
+  return total;
+}
+
+export const isWasted = (turn: PastTurn) => turn.end === "failed" || turn.end === "stopped";
+
+export class HistoryData {
+  readonly turns = new Map<string, PastTurn>();
+  readonly blocked: BlockedTry[] = [];
+  readonly #names = new Map<Who, string>([
+    [YOU, "You"],
+    [CLOSED, "While closed"],
+  ]);
+  /** Exact rows, by day and then by what they are about. */
+  readonly #days = new Map<number, Map<string, UsageRow>>();
+  /** Rows of the days already added up by the hour. */
+  readonly #hours = new Map<string, UsageRow>();
+  readonly #blind: BlindSpot[] = [];
+  readonly #providers = new Map<string, Provider>();
+  readonly #running = new Map<string, Running>();
+  /** The first day still kept in detail. Before it, readings are hourly and gaps between them mean nothing. */
+  #exactDay = -Infinity;
+  #rates = new Map<string, { at: number; perUsd: number; perSession: number }>();
+
+  constructor(readonly sink: Sink = NO_SINK) {}
+
+  /* Filling it in. What is loaded isn't saved again. */
+
+  loadTurn(turn: PastTurn): void {
+    this.turns.set(turn.id, turn);
+    this.#names.set(turn.who, turn.name);
+  }
+
+  loadBlocked(blocked: BlockedTry): void {
+    this.blocked.push(blocked);
+  }
+
+  loadRow(row: UsageRow): void {
+    const day = dayOf(row.at);
+    let rows = this.#days.get(day);
+    if (!rows) this.#days.set(day, (rows = new Map()));
+    addRow(rows, row);
+    this.#seen(row);
+  }
+
+  #seen(row: UsageRow): void {
+    const provider = this.#provider(row.provider);
+    for (const field of ["weekly", "usd"] as const) if (row[field] > 0) provider.first[field] = Math.min(provider.first[field], row.at);
+    if (row.usd > 0) provider.lastCost = Math.max(provider.lastCost, row.at);
+  }
+
+  loadReading(reading: PlanReading): void {
+    const provider = this.#provider(reading.provider);
+    const last = provider.readings.at(-1);
+    if (last && reading.at <= last.at) return;
+    for (const kind of KINDS) if (moved(last?.[kind] ?? null, reading[kind], reading.at)) provider.moved[kind] = reading.at;
+    provider.readings.push(reading);
+  }
+
+  /** A day that was added up by the hour. These go in oldest first, before any detail. */
+  loadDay(day: number, { rows, readings, blind }: DayTotals): void {
+    for (const row of rows) {
+      addRow(this.#hours, row);
+      this.#seen(row);
+    }
+    for (const reading of readings) this.loadReading(reading);
+    this.#blind.push(...blind);
+    this.#exactDay = Math.max(this.#exactDay, day + 1);
+  }
+
+  #provider(id: string): Provider {
+    let provider = this.#providers.get(id);
+    if (!provider) this.#providers.set(id, (provider = { readings: [], moved: { session: 0, weekly: 0 }, first: { weekly: Infinity, usd: Infinity }, lastCost: 0 }));
+    return provider;
+  }
+
+  #add(row: UsageRow): void {
+    if (!row.usd && !row.tokens && !row.session && !row.weekly) return;
+    this.loadRow(row);
+    this.sink.row(row);
+  }
+
+  /* Friends' turns */
+
+  startTurn(turn: Omit<PastTurn, "ms" | "usd" | "tokens" | "steps" | "end" | "why">): void {
+    const running: PastTurn = { ...turn, ms: null, usd: 0, tokens: 0, steps: null, end: "running", why: null };
+    this.loadTurn(running);
+    this.#running.set(turn.id, { turn: running, soFar: { usd: 0, tokens: 0 }, steps: new Map() });
+    this.sink.turn(running);
+  }
+
+  /** What a running turn has used so far, in all. */
+  progress(id: string, { usd, tokens }: Amounts, now: number): void {
+    const running = this.#running.get(id);
+    if (!running) return;
+    const { turn, soFar, steps } = running;
+    const more = { usd: Math.max(0, amount(usd) - soFar.usd), tokens: Math.max(0, amount(tokens) - soFar.tokens) };
+    if (!more.usd && !more.tokens) return;
+    const at = stepOf(now);
+    for (const total of [soFar, turn]) (total.usd += more.usd), (total.tokens += more.tokens);
+    const step = steps.get(at) ?? { usd: 0, tokens: 0 };
+    steps.set(at, { usd: step.usd + more.usd, tokens: step.tokens + more.tokens });
+    this.#add({ at, ms: STEP_MS, provider: turn.providerId, who: turn.who, ...more, session: 0, weekly: 0 });
+  }
+
+  /** `final` is null when the tool never said what the turn used. What was seen on the way then stands. */
+  endTurn(id: string, final: Amounts | null, end: PastTurn["end"], why: PastTurn["why"], steps: number | null, now: number): void {
+    const running = this.#running.get(id);
+    if (!running) return;
+    this.#running.delete(id);
+    const { turn } = running;
+    if (final) this.#settle(running, { usd: amount(final.usd), tokens: amount(final.tokens) }, now);
+    Object.assign(turn, { ms: Math.max(0, now - turn.at), steps, end, why });
+    this.sink.turn(turn);
+  }
+
+  /** Makes the rows a turn left behind add up to what it was charged. */
+  #settle({ turn, soFar, steps }: Running, final: Amounts, now: number): void {
+    const base = { provider: turn.providerId, who: turn.who, session: 0, weekly: 0 };
+    const change = (is: number, was: number) => (was > 0 ? is / was - 1 : 0);
+    const by = { usd: change(final.usd, soFar.usd), tokens: change(final.tokens, soFar.tokens) };
+    for (const [at, step] of steps) this.#add({ ...base, at, ms: STEP_MS, usd: step.usd * by.usd, tokens: step.tokens * by.tokens });
+    // Nothing was said on the way, so all that is known is when the turn ran.
+    const at = stepOf(turn.at);
+    const ms = Math.max(STEP_MS, stepOf(now) + STEP_MS - at);
+    this.#add({ ...base, at, ms, usd: soFar.usd ? 0 : final.usd, tokens: soFar.tokens ? 0 : final.tokens });
+    Object.assign(turn, final);
+  }
+
+  /** Something learned after a turn ended, such as that its changes never arrived. */
+  amendTurn(id: string, end: PastTurn["end"], why: PastTurn["why"]): void {
+    const turn = this.turns.get(id);
+    if (turn?.end !== "done") return;
+    Object.assign(turn, { end, why });
+    this.sink.turn(turn);
+  }
+
+  /** A turn that never got as far as running, or one from before the history was kept. */
+  addTurn(turn: PastTurn, withCost = true): void {
+    if (this.turns.has(turn.id)) return;
+    this.loadTurn(turn);
+    this.sink.turn(turn);
+    if (withCost) this.#add({ at: stepOf(turn.at), ms: STEP_MS, provider: turn.providerId, who: turn.who, usd: turn.usd, tokens: turn.tokens, session: 0, weekly: 0 });
+  }
+
+  addBlocked(blocked: BlockedTry): void {
+    this.loadBlocked(blocked);
+    this.sink.blocked(blocked);
+  }
+
+  running(): PastTurn[] {
+    return [...this.#running.values()].map((one) => one.turn);
+  }
+
+  /* Plan readings */
+
+  /** Takes a new reading, and works out who used what was used since the last one. */
+  takeReading(reading: PlanReading): void {
+    const { readings, moved: movedAt } = this.#provider(reading.provider);
+    const last = readings.at(-1);
+    if (last && reading.at <= last.at) return;
+    const blind = !last || reading.at - last.at > BLIND_MS;
+    for (const kind of KINDS) {
+      const is = reading[kind];
+      if (!is) continue;
+      const was = last?.[kind] ?? null;
+      const over = resetBetween(was, is, reading.at);
+      const rise = !was || over ? is.used : is.used - was.used;
+      if (!(rise > 0)) continue;
+      const began = is.resetsAt === null ? null : is.resetsAt - WINDOW_MS[kind];
+      let from = Math.max(last?.at ?? began ?? 0, reading.at - WINDOW_MS[kind]);
+      // Nothing that counts here was used before this limit started.
+      if ((!was || over) && began !== null && began < reading.at) from = Math.max(from, began);
+      let places: Place[] = [];
+      if (!blind) {
+        // What a friend used before the last reading may only show up in this one.
+        const pending = Math.max(movedAt[kind], over ? from : last.at - PENDING_MS);
+        places = (kind === "weekly" && this.#sameAsSession(reading, over ? from : movedAt.weekly)) || this.#byCost(reading, pending, rise);
+      }
+      this.#place(reading, kind, rise, places, from, blind ? CLOSED : YOU);
+    }
+    this.#keepReading(reading, readings);
+  }
+
+  #keepReading(reading: PlanReading, readings: PlanReading[]): void {
+    const [before, last] = [readings.at(-2), readings.at(-1)];
+    const unchanged = (one: PlanReading) =>
+      KINDS.every((kind) => one[kind]?.used === reading[kind]?.used && near(one[kind]?.resetsAt, reading[kind]?.resetsAt));
+    if (before && last && reading.at - before.at < REPEAT_MS && unchanged(before) && unchanged(last)) {
+      last.at = reading.at;
+      return;
+    }
+    this.loadReading(reading);
+    this.sink.reading(reading);
+  }
+
+  /** Puts a rise where it belongs. What no place accounts for is `rest`'s, spread evenly from `from`. */
+  #place(reading: PlanReading, kind: PlanWindow, rise: number, places: Place[], from: number, rest: Who): void {
+    const add = (at: number, ms: number, who: Who, points: number) =>
+      this.#add({ at, ms, provider: reading.provider, who, usd: 0, tokens: 0, session: 0, weekly: 0, [kind]: points });
+    for (const place of places) add(place.at, place.ms, place.who, rise * place.weight);
+    const left = 1 - sum(places.map((place) => place.weight));
+    if (left < 1e-9) return;
+    const at = stepOf(from);
+    add(at, Math.max(STEP_MS, stepOf(reading.at) + STEP_MS - at), rest, rise * left);
+  }
+
+  /** Friends' parts of a rise by what they cost since `since`, the way `quota/turns.ts` charges them. */
+  #byCost(reading: PlanReading, since: number, rise: number): Place[] {
+    const start = stepOf(since);
+    const end = stepOf(reading.at) + STEP_MS;
+    const costs: Place[] = [];
+    for (const row of this.#rows(reading.provider, since, end)) {
+      const inside = overlap(row, start, end);
+      if (row.usd > 0 && inside > 0) {
+        const at = Math.max(row.at, start);
+        costs.push({ at, ms: Math.min(row.at + row.ms, end) - at, who: row.who, weight: row.usd * inside });
+      }
+    }
+    const silent = this.running().filter((turn) => turn.providerId === reading.provider && !turn.usd);
+    if (!costs.length && !silent.length) return [];
+    const cost = sum(costs.map((one) => one.weight));
+    // A tool that hasn't said anything yet is taken to use as much as the average friend.
+    const each = costs.length ? cost / new Set(costs.map((one) => one.who)).size : 1;
+    const total = cost + silent.length * each;
+    return [
+      // A tiny turn can't have used a big part of the plan. The rest was the lender.
+      ...costs.map((one) => ({ ...one, weight: Math.min(one.weight / total, (one.weight * MAX_POINTS_PER_USD) / rise) })),
+      ...silent.map((turn) => {
+        const at = stepOf(Math.max(turn.at, since));
+        return { at, ms: Math.max(STEP_MS, end - at), who: turn.who, weight: each / total };
+      }),
+    ];
+  }
+
+  /** The weekly limit moves too rarely to show who moved it, so it is split the way the 5-hour one was since then. */
+  #sameAsSession(reading: PlanReading, since: number): Place[] | null {
+    const parts: Place[] = [];
+    for (const row of this.#rows(reading.provider, since, reading.at + STEP_MS)) {
+      if (row.session > 0 && row.at >= stepOf(since)) parts.push({ at: row.at, ms: row.ms, who: row.who, weight: row.session });
+    }
+    if (!parts.length) return null;
+    const total = sum(parts.map((one) => one.weight));
+    return parts.map((one) => ({ ...one, weight: one.weight / total }));
+  }
+
+  /* Looking things up */
+
+  /** Exact rows about one plan that touch a stretch of time. Copied, as finding them can lead to adding more. */
+  #rows(provider: string, from: number, to: number): UsageRow[] {
+    const found: UsageRow[] = [];
+    for (const [day, rows] of this.#days) {
+      // Nothing is spread over more than the longest limit.
+      if (day > dayOf(to) || day < dayOf(from - WINDOW_MS.weekly) - 1) continue;
+      for (const row of rows.values()) if (row.provider === provider && row.at < to && row.at + row.ms > from) found.push(row);
+    }
+    return found;
+  }
+
+  latest(provider: string): PlanReading | null {
+    return this.#providers.get(provider)?.readings.at(-1) ?? null;
+  }
+
+  person(who: Who): HistoryPerson {
+    return { who, name: this.#names.get(who) ?? "Someone" };
+  }
+
+  listTurns({ who, providerId, from, to, wasted, skip, limit }: TurnQuery): TurnPage {
+    const matching = [...this.turns.values()].filter((turn) => {
+      const until = turn.at + (turn.ms ?? (turn.end === "running" ? Infinity : 0));
+      return (
+        (who === null || turn.who === who) && (providerId === null || turn.providerId === providerId) && (to === null || turn.at < to) && (from === null || until >= from)
+      );
+    });
+    matching.sort((a, b) => b.at - a.at);
+    const bad = matching.filter(isWasted);
+    const reasons = new Map<string, TurnPage["wasted"]["reasons"][number]>();
+    for (const turn of bad) {
+      const why = turn.why ?? "tool";
+      const reason = reasons.get(why) ?? { why, end: turn.end as "stopped" | "failed", turns: 0, usd: 0, tokens: 0 };
+      reasons.set(why, { ...reason, turns: reason.turns + 1, usd: reason.usd + turn.usd, tokens: reason.tokens + turn.tokens });
+    }
+    const people = new Set([...this.turns.values()].map((turn) => turn.who));
+    return {
+      turns: (wasted ? bad : matching).slice(skip, skip + limit).map((turn) => ({ ...turn })),
+      all: totals(matching),
+      wasted: { ...totals(bad), reasons: [...reasons.values()].sort((a, b) => b.usd - a.usd || b.turns - a.turns) },
+      people: [...people].map((one) => this.person(one)).sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  }
+
+  /** Who used the 5-hour and weekly limits since they last reset. */
+  split(provider: string, now: number): LimitSplit[] {
+    const reading = this.latest(provider);
+    if (!reading) return [];
+    return KINDS.flatMap((kind) => {
+      const limit = reading[kind];
+      // Once it has reset, the last reading says nothing about the one running now.
+      if (!limit || (limit.resetsAt !== null && limit.resetsAt <= now)) return [];
+      const from = this.#windowStart(kind, reading);
+      const parts = new Map<Who, SplitPart>();
+      const part = (who: Who) => {
+        let one = parts.get(who);
+        if (!one) parts.set(who, (one = { ...this.person(who), points: 0, usd: 0, turns: 0 }));
+        return one;
+      };
+      for (const row of this.#rows(provider, from, now + STEP_MS)) {
+        if (!row[kind] && !row.usd) continue;
+        const inside = overlap(row, from, now + STEP_MS);
+        const one = part(row.who);
+        one.points += row[kind] * inside;
+        one.usd += row.usd * inside;
+      }
+      for (const turn of this.turns.values()) {
+        if (turn.providerId === provider && turn.at < now && (turn.end === "running" || turn.at + (turn.ms ?? 0) >= from)) part(turn.who).turns++;
+      }
+      parts.delete(YOU);
+      const others = sum([...parts.values()].map((one) => one.points));
+      // Rounding can push the parts past the whole.
+      if (others > limit.used) for (const one of parts.values()) one.points *= limit.used / others;
+      const you: SplitPart = { ...this.person(YOU), points: Math.max(0, limit.used - others), usd: 0, turns: 0 };
+      const listed = [you, ...parts.values()].filter((one) => one.points > 0.005 || one.turns > 0).sort((a, b) => b.points - a.points);
+      return [{ window: kind, from, resetsAt: limit.resetsAt, readAt: reading.at, used: limit.used, parts: listed }];
+    });
+  }
+
+  #windowStart(kind: PlanWindow, reading: PlanReading): number {
+    const resetsAt = reading[kind]?.resetsAt ?? null;
+    if (resetsAt !== null) return resetsAt - WINDOW_MS[kind];
+    // Without a reset time, a drop is the only sign of one.
+    const { readings } = this.#provider(reading.provider);
+    for (let i = readings.length - 1; i > 0; i--) {
+      if (resetBetween(readings[i - 1][kind], readings[i][kind], readings[i].at)) return readings[i - 1].at;
+    }
+    return reading.at - WINDOW_MS[kind];
+  }
+
+  /** Whether a limit will last until it resets, going by the last hour (5-hour limit) or day (weekly limit). */
+  pace(provider: string, kind: PlanWindow, now: number): Pace {
+    const unknown: Pace = { status: "unknown", perHour: 0, yours: 0, at: null, overMs: 0 };
+    const reading = this.latest(provider);
+    const limit = reading?.[kind];
+    if (!reading || !limit || now - reading.at > BLIND_MS || (limit.resetsAt !== null && limit.resetsAt <= now)) return unknown;
+    if (limit.used >= 100) return { ...unknown, status: "empty" };
+
+    const { readings } = this.#provider(provider);
+    const [look, least] = kind === "session" ? [HOUR_MS, 15 * MINUTE] : [DAY_MS, 6 * HOUR_MS];
+    let from = Math.max(this.#windowStart(kind, reading), reading.at - look, readings[0].at);
+    if (kind === "session") {
+      // How fast it went while nobody was watching says little about now.
+      for (let i = readings.length - 1; i > 0 && readings[i].at > from; i--) if (readings[i].at - readings[i - 1].at > BLIND_MS) from = readings[i].at;
+    }
+    const overMs = reading.at - from;
+    if (overMs < least) return unknown;
+
+    let [all, yours] = [0, 0];
+    for (const row of this.#rows(provider, from, reading.at + STEP_MS)) {
+      const points = row[kind] * overlap(row, from, reading.at + STEP_MS);
+      all += points;
+      if (row.who === YOU) yours += points;
+    }
+    const perHour = (all / overMs) * HOUR_MS;
+    const pace = { ...unknown, perHour, yours: (yours / overMs) * HOUR_MS, overMs };
+    if (perHour <= 0.01) return { ...pace, status: "idle" };
+    const at = reading.at + ((100 - limit.used) / perHour) * HOUR_MS;
+    if (limit.resetsAt !== null && at >= limit.resetsAt) return { ...pace, status: "lasts" };
+    return { ...pace, status: "runsOut", at: Math.max(now, at) };
+  }
+
+  /** What a friend's dollar, and one point of the 5-hour limit, came to on the weekly limit lately. */
+  #rateOf(provider: string, now: number): { perUsd: number; perSession: number } {
+    const cached = this.#rates.get(provider);
+    if (cached && Math.abs(now - cached.at) < MINUTE) return cached;
+    // Cost from before the plan was read has no points to go with it.
+    const from = Math.max(now - RATE_MS, this.#provider(provider).readings[0]?.at ?? now);
+    let [usd, friends, session, weekly] = [0, 0, 0, 0];
+    for (const row of this.#rows(provider, from, now)) {
+      usd += row.usd;
+      session += row.session;
+      weekly += row.weekly;
+      if (row.who !== YOU && row.who !== CLOSED) friends += row.weekly;
+    }
+    const rate = { at: now, perUsd: usd > 0 ? friends / usd : 0, perSession: session > 0 ? weekly / session : 0 };
+    this.#rates.set(provider, rate);
+    return rate;
+  }
+
+  /** What was used over time: weekly points where the plan can be read, otherwise what friends cost. */
+  usage({ providerId, from, to, detail }: UsageQuery, now: number): UsageRows {
+    const provider = this.#providers.get(providerId);
+    const readings = provider?.readings ?? [];
+    const latest = readings.at(-1) ?? null;
+    const unit = readings.some((one) => one.weekly) ? "percent" : "usd";
+    const field = unit === "percent" ? "weekly" : "usd";
+    const people = new Map<Who, number>([[YOU, 0]]);
+    const found = new Map<string, UsageRows["rows"][number]>();
+    const add = (at: number, ms: number, who: Who, value: number) => {
+      if (at >= to || at + ms <= from) return;
+      const key = `${at}|${ms}|${who}`;
+      const old = found.get(key);
+      if (old) old[3] += value;
+      else {
+        if (!people.has(who)) people.set(who, people.size);
+        found.set(key, [at, ms, people.get(who)!, value]);
+      }
+    };
+    const take = (row: UsageRow, value: number) => {
+      if (Math.abs(value) < 1e-9) return;
+      if (detail === "fine") return add(row.at, row.ms, row.who, value);
+      for (const [hour, part] of byHour(row)) add(hour, HOUR_MS, row.who, value * part);
+    };
+    const first = Math.min(readings[0]?.at ?? Infinity, provider?.first[field] ?? Infinity);
+    const since = first === Infinity ? null : first;
+    // Older days are only there by the hour, and asking for more detail than there is must not hide them.
+    for (const row of this.#hours.values()) if (row.provider === providerId) take(row, row[field]);
+    for (const row of this.#rows(providerId, from, to)) take(row, row[field]);
+
+    // The weekly limit only moves in whole points. What came after the last one is worked out from cost.
+    let estimatedFrom: number | null = null;
+    const movedAt = provider?.moved.weekly ?? 0;
+    if (unit === "percent" && to > movedAt) {
+      const { perUsd, perSession } = this.#rateOf(providerId, now);
+      for (const row of this.#rows(providerId, movedAt, now + STEP_MS)) {
+        const value = row.who === YOU || row.who === CLOSED ? row.session * perSession : row.usd * perUsd;
+        if (row.at < stepOf(movedAt) || value <= 0) continue;
+        take(row, value);
+        estimatedFrom = movedAt;
+      }
+    }
+    return {
+      providerId,
+      unit,
+      people: [...people.keys()].map((who) => this.person(who)),
+      rows: [...found.values()].filter((row) => row[3] > 1e-9).sort((a, b) => a[0] - b[0]),
+      blind: unit === "percent" ? this.#blindBetween(providerId, since, from, Math.min(to, now), now) : [],
+      since,
+      estimatedFrom,
+      readAt: latest?.at ?? null,
+      callAt: provider?.lastCost || null,
+      weekEndsAt: latest?.weekly?.resetsAt ?? null,
+      running: this.running()
+        .filter((turn) => turn.providerId === providerId)
+        .map(({ who, name, at, usd }) => ({ who, name, at, usd })),
+    };
+  }
+
+  #blindBetween(provider: string, since: number | null, from: number, to: number, now: number): [number, number][] {
+    const spots: [number, number][] = this.#blind.filter((one) => one.provider === provider).map((one) => [one.from, one.to]);
+    const readings = this.#providers.get(provider)?.readings ?? [];
+    if (!readings.length) return [];
+    if (since !== null && since < readings[0].at) spots.push([since, readings[0].at]);
+    readings.forEach((one, i) => {
+      const next = readings[i + 1]?.at ?? now;
+      if (dayOf(next) >= this.#exactDay && next - one.at > BLIND_MS) spots.push([one.at, next]);
+    });
+    return spots.filter((one) => one[1] > from && one[0] < to).sort((a, b) => a[0] - b[0]);
+  }
+
+  /* Thinning out */
+
+  /** Days old enough to be added up by the hour, oldest first. */
+  oldDays(now: number): number[] {
+    const days = new Set(this.#days.keys());
+    for (const { readings } of this.#providers.values()) for (const one of readings) if (dayOf(one.at) >= this.#exactDay) days.add(dayOf(one.at));
+    return [...days].filter((day) => day < dayOf(now - KEEP_DETAIL_MS)).sort((a, b) => a - b);
+  }
+
+  /** One day of detail by the hour. Changes nothing until `replaceDay`. */
+  addUp(day: number): DayTotals {
+    const rows = new Map<string, UsageRow>();
+    for (const row of this.#days.get(day)?.values() ?? []) {
+      for (const [at, part] of byHour(row)) {
+        addRow(rows, { ...row, at, ms: HOUR_MS, usd: row.usd * part, tokens: row.tokens * part, session: row.session * part, weekly: row.weekly * part });
+      }
+    }
+    const readings: PlanReading[] = [];
+    const blind: BlindSpot[] = [];
+    for (const provider of this.#providers.values()) {
+      const hours = new Map<number, PlanReading>();
+      provider.readings.forEach((one, i) => {
+        if (dayOf(one.at) !== day) return;
+        // The very first one says since when anybody was watching.
+        if (i === 0) hours.set(-1, one);
+        hours.set(Math.floor(one.at / HOUR_MS), one);
+        const before = provider.readings[i - 1];
+        if (before && one.at - before.at > BLIND_MS) blind.push({ provider: one.provider, from: before.at, to: one.at });
+      });
+      readings.push(...new Set(hours.values()));
+    }
+    return { rows: [...rows.values()], readings, blind };
+  }
+
+  /** Puts the hourly totals in the place of a day's detail. */
+  replaceDay(day: number, { rows, readings, blind }: DayTotals): void {
+    this.#days.delete(day);
+    for (const row of rows) addRow(this.#hours, row);
+    this.#blind.push(...blind);
+    const kept = new Set(readings);
+    for (const provider of this.#providers.values()) provider.readings = provider.readings.filter((one) => dayOf(one.at) !== day || kept.has(one));
+    this.#exactDay = Math.max(this.#exactDay, day + 1);
+  }
+}
+
+function addRow(rows: Map<string, UsageRow>, row: UsageRow): void {
+  const old = rows.get(rowKey(row));
+  if (!old) {
+    rows.set(rowKey(row), { ...row });
+    return;
+  }
+  old.usd += row.usd;
+  old.tokens += row.tokens;
+  old.session += row.session;
+  old.weekly += row.weekly;
+}
+
+/** How much of a row lies between two moments, from 0 to 1. */
+const overlap = (row: UsageRow, from: number, to: number) => Math.max(0, Math.min(row.at + row.ms, to) - Math.max(row.at, from)) / row.ms;
+
+function* byHour(row: UsageRow): Iterable<[hour: number, part: number]> {
+  for (let hour = Math.floor(row.at / HOUR_MS) * HOUR_MS; hour < row.at + row.ms; hour += HOUR_MS) {
+    const part = overlap(row, hour, hour + HOUR_MS);
+    if (part > 0) yield [hour, part];
+  }
+}
+
+/** Reported reset times wobble a little. */
+const near = (a: number | null | undefined, b: number | null | undefined) => (a == null || b == null ? a == b : Math.abs(a - b) < 5 * MINUTE);
+
+const asReset = (one: LimitReading | null) => one && { usedPercent: one.used, resetsAt: one.resetsAt === null ? null : new Date(one.resetsAt).toISOString() };
+const resetBetween = (was: LimitReading | null, is: LimitReading | null, at: number) => startedOver(asReset(was), asReset(is), at);
+const moved = (was: LimitReading | null, is: LimitReading | null, at: number) => !!is && (!was || is.used !== was.used || resetBetween(was, is, at));
+
+const totals = (turns: PastTurn[]): TurnTotals => ({
+  turns: turns.length,
+  usd: sum(turns.map((one) => one.usd)),
+  tokens: sum(turns.map((one) => one.tokens)),
+});

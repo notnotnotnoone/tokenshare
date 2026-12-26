@@ -24,7 +24,23 @@ const limits = z.object({
   windowSecs: z.number().nullable(),
 });
 
+const moment = z.number().finite();
+
 export const schemas = {
+  get_turns: z
+    .object({
+      who: z.string().max(300).nullable(),
+      providerId: z.string().max(64).nullable(),
+      from: moment.nullable(),
+      to: moment.nullable(),
+      wasted: z.boolean(),
+      skip: z.number().int().nonnegative(),
+      limit: z.number().int().min(1).max(200),
+    })
+    .strict(),
+  get_blocked: noArgs,
+  get_split: z.object({ providerId: z.string().min(1).max(64) }).strict(),
+  get_usage: z.object({ providerId: z.string().min(1).max(64), from: moment, to: moment, detail: z.enum(["fine", "hour"]) }).strict(),
   get_dashboard: noArgs,
   set_profile: z
     .object({

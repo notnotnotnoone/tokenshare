@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import esbuild from "esbuild";
@@ -26,6 +26,20 @@ describe("the guard Claude Code runs", () => {
     expect(run(call(join(tmpdir(), "chats", "abc", "tool-results", "1.txt"))).status).toBe(0);
     expect(run(call(join(tmpdir(), "chats", "other", "tool-results", "1.txt"))).status).toBe(2);
     expect(run(call(join(tmpdir(), "chats", "abc.jsonl"))).status).toBe(2);
+  });
+
+  it("notes what kind of call it blocked, and nothing about it", () => {
+    const file = join(dir, "blocked.jsonl");
+    const roots = [dir, `--record=${file}`];
+    expect(run(call("a.txt"), roots).status).toBe(0);
+    expect(existsSync(file)).toBe(false);
+    expect(run(call("../secret-name.txt"), roots).status).toBe(2);
+    expect(run("nonsense", roots).status).toBe(2);
+    const lines = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines).toEqual([{ at: expect.any(Number), kind: "file" }, { at: expect.any(Number), kind: "unreadable" }]);
+    // Not being able to write it down must not let anything through.
+    expect(run(call("../a.txt"), [dir, `--record=${join(dir, "no", "such", "folder")}`]).status).toBe(2);
+    expect(run(call("a.txt"), [`--record=${file}`]).status).toBe(2);
   });
 
   it("refuses when it can't tell", () => {

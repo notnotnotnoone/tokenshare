@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGrant } from "../domain/grant";
 import { signRecord } from "../domain/squad";
 import { borrowerSync, copiesDir, findProject } from "../git/sync";
+import { History } from "../history/store";
 import { silentLog } from "../log";
 import type { Channel } from "../net/channel";
 import { memoryHub } from "../net/memory";
@@ -91,8 +92,10 @@ async function world(options: { policy?: Partial<GrantPolicy>; commandArgs?: str
   const clock = { now: NOW };
   const sessions: Promise<void>[] = [];
   const channels: Channel[] = [];
+  const history = await History.open(dataDir, { background: false, now: () => clock.now });
   const context: LenderContext = {
     store,
+    history,
     turns,
     me: lender.id,
     log: silentLog,
@@ -118,6 +121,7 @@ async function world(options: { policy?: Partial<GrantPolicy>; commandArgs?: str
     borrower,
     clock,
     context,
+    past: () => [...history.data.turns.values()],
     sessions,
     channels,
     syncOptions: { env, allowLocalRemotes: true },
@@ -282,6 +286,11 @@ describe("lender session", () => {
       cachedTokens: 0,
       estimatedUsd: 0.25,
     });
+
+    // One id for both, so the history never counts a turn twice.
+    expect(w.past()).toMatchObject([
+      { id: records[0].recordId, who: w.borrower.id, name: "Friend", project: "remote", tool: "Fake Tool", usd: 0.25, tokens: 1500, end: "done", why: null },
+    ]);
 
     await channel.send({ type: "syncAfterPrompt", shadowRef: sync.shadowRef, acpSessionId: thread });
     const back = await recv(channel);
@@ -638,6 +647,7 @@ process.stdin.on("end", () => process.exit(0));
     expect(records).toHaveLength(1);
     expect(records[0].estimatedUsd).toBeCloseTo(0.4, 9);
     expect(records[0].inputTokens + records[0].outputTokens + records[0].cachedTokens).toBe(0);
+    expect(w.past()).toMatchObject([{ usd: expect.closeTo(0.4), end: "failed", why: "connection" }]);
   });
 
   it("charges a Claude turn that is cut off, and keeps Claude's own messages to itself", async () => {
@@ -796,6 +806,25 @@ process.stdin.on("end", () => process.exit(0));
     await withTimeout(w.sessions[running.index], 10_000, "revoked session didn't stop");
     expect(w.store.activeSessions).toEqual([]);
     expect(running.grant.usage.turns).toBe(1);
+    expect(w.past()).toMatchObject([{ end: "stopped", why: "shareEnded" }]);
+  });
+
+  it("notes what the guard blocked, and never what it was", async () => {
+    const w = await world({ provider: { kind: "claudeCode" } });
+    const guard = join(w.root, "guard.cjs");
+    await fs.writeFile(guard, "");
+    w.context.guardScript = guard;
+    const { channel, index } = await openHello(w, w.grant(), "sess-blocked");
+    const opened = await request(channel, { jsonrpc: "2.0", id: 1, method: "session/new", params: { cwd: join(w.root, "proj") } });
+    const { sessionId } = opened.message.result as { sessionId: string };
+    const line = (kind: string) => `${JSON.stringify({ at: NOW, kind })}\n`;
+    await fs.writeFile(join(w.dataDir, "boxes", "sess-blocked", "blocked.jsonl"), line("file") + line("file") + line("command"));
+    await request(channel, { jsonrpc: "2.0", id: 2, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text: `look at @${w.root}` }] } });
+    await channel.close();
+    await withTimeout(w.sessions[index], 10_000, "the session didn't stop");
+    const { blocked } = w.context.history!.data;
+    expect(blocked.map((one) => [one.kind, one.count])).toEqual([["mention", 1], ["file", 2], ["command", 1]]);
+    expect(JSON.stringify(blocked)).not.toContain(w.root);
   });
 
   it("asks for a fresh plan reading after a plan-share turn and releases deleted threads (L-05)", async () => {

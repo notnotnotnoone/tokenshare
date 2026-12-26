@@ -6,32 +6,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { PlanWindow, ProviderKind, QuotaReading, QuotaWindow } from "../types";
+import { clampUsed, parseMs, startedOver } from "./resets";
+
+export { parseMs, startedOver, type ResetState } from "./resets";
 
 /** Past this age a reading no longer tells us what is left; unknown must stay unknown. */
 export const READING_MAX_AGE_MS = 15 * 60_000;
-/** Reported reset times wobble a little between readings. */
-const RESET_WOBBLE_MS = 5 * 60_000;
-/** A drop this large, with no reset time to compare, means a new window started. */
-const RESET_DROP_PERCENT = 15;
 const MAX_WINDOWS = 100;
 const MAX_CLOCK_SKEW_MS = 5 * 60_000;
-
-export interface ResetState {
-  resetsAt: string | null;
-  usedPercent: number;
-}
-
-export function parseMs(iso: string | null | undefined): number | null {
-  if (!iso) return null;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-function clampUsed(value: number): number {
-  // A corrupt/non-finite used percentage counts as fully used, never as free quota.
-  if (!Number.isFinite(value)) return 100;
-  return Math.min(100, Math.max(0, value));
-}
 
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
 
@@ -65,28 +47,6 @@ export function usedNow(window: QuotaWindow, nowMs: number): number {
   const reset = parseMs(window.resetsAt);
   if (reset !== null && reset <= nowMs) return 0;
   return clampUsed(window.usedPercent);
-}
-
-/** Whether a limit started over between two readings. */
-export function startedOver(
-  was: ResetState | null | undefined,
-  is: ResetState | null | undefined,
-  readAtMs: number,
-): boolean {
-  if (!was) return false;
-  const wasAt = parseMs(was.resetsAt);
-  const isAt = is ? parseMs(is.resetsAt) : null;
-  const wasUsed = clampUsed(was.usedPercent);
-  if (!is) return wasAt !== null && wasAt <= readAtMs;
-  const isUsed = clampUsed(is.usedPercent);
-  const dropped = wasUsed - isUsed > RESET_DROP_PERCENT;
-  if (wasAt === null) {
-    // With no reset time to compare, a sharp drop is the only sign a new window began.
-    return dropped;
-  }
-  if (isAt === null) return wasAt <= readAtMs || dropped;
-  if (isAt - wasAt > RESET_WOBBLE_MS) return true;
-  return wasAt <= readAtMs && isUsed < wasUsed;
 }
 
 /** The whole-plan limit of one kind, whichever tool it came from. */

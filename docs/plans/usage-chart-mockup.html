@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Usage chart</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&display=swap">
+<style>
+  *{box-sizing:border-box}
+  .tks{position:relative;height:620px;overflow:hidden;border-radius:18px;background:#e9e8ea;color:#17161a;font:400 13px/1.35 Geist,system-ui,sans-serif;font-variant-numeric:tabular-nums;user-select:none;-webkit-user-select:none}
+  .tks canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #c{touch-action:pan-y;cursor:grab}
+  .head{position:absolute;left:26px;top:22px;display:flex;align-items:flex-end;gap:12px;pointer-events:none}
+  .num{font-weight:600;font-size:104px;line-height:.78;letter-spacing:-.07em;padding:6px 6px 0 0}
+  .head p{margin:0;font-size:24px;font-weight:600;letter-spacing:-.04em;line-height:1.04}
+  .side{position:absolute;right:26px;top:22px;text-align:right;color:#45434c;pointer-events:none}
+  .side b{display:block;color:#17161a;font-size:14px;font-weight:600}
+  .side span{display:block}
+  .foot{position:absolute;left:18px;right:18px;bottom:16px;display:grid;gap:8px}
+  .row{display:flex;gap:6px}
+  button{font:550 13px/1 Geist,system-ui,sans-serif;color:inherit;border:0;border-radius:10px;height:36px;padding:0 13px;background:#fff;cursor:pointer}
+  button:hover{background:#f6f5f8}
+  button:focus-visible,#c:focus-visible{outline:3px solid #17161a;outline-offset:2px}
+  #c:focus-visible{outline-offset:-5px;border-radius:18px}
+  .seg{display:flex;background:#d6d5da;border-radius:10px;flex:0 1 310px}
+  .seg button{flex:1;background:none;padding:0 3px}
+  .seg button[aria-pressed=true]{background:#17161a;color:#fff}
+  #skip{margin-left:auto}
+  .tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+  .tile{height:66px;border-radius:14px;padding:10px 13px;text-align:left;line-height:1.2;background:linear-gradient(90deg,var(--c) var(--v),#d6d5da var(--v));transition:opacity .15s,filter .5s}
+  .tile:hover{background:linear-gradient(90deg,var(--c) var(--v),#cfced4 var(--v))}
+  .tile span,.tile b{display:block}
+  .tile b{margin-top:6px;font-size:22px;font-weight:600;letter-spacing:-.04em;line-height:1}
+  .tile.off{opacity:.45}
+  .old .tile{filter:saturate(.25)}
+  .card{position:absolute;left:0;top:0;width:186px;padding:12px 14px;border-radius:14px;background:#fff;box-shadow:0 14px 34px -14px #17161a55;pointer-events:none;opacity:0;transition:opacity .14s;line-height:1.55}
+  .card.on{opacity:1}
+  .card h3{margin:0 0 5px;font-size:13px;font-weight:600}
+  .card p{margin:0;display:flex;align-items:center;gap:7px}
+  .card i{width:10px;height:10px;border-radius:3px}
+  .card p b{margin-left:auto;font-weight:600}
+  .card p.sum{border-top:1px solid #e4e3e8;margin-top:5px;padding-top:5px}
+  .demo{margin-top:10px;display:flex;gap:10px;align-items:center;color:var(--muted-foreground);font:400 13px/1.35 Geist,system-ui,sans-serif}
+  .demo button{background:var(--secondary);color:var(--foreground)}
+  @media (max-width:560px){
+    .tks{height:660px}
+    .head{left:18px;top:16px}.num{font-size:76px}.head p{font-size:20px}
+    .side{left:18px;right:18px;top:86px;text-align:left}.side span{display:inline}.side b{display:inline;margin-right:6px}
+    .row{flex-wrap:wrap}.seg{flex:1 0 100%}.foot{left:12px;right:12px;bottom:12px}
+    .tiles{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.tile{height:54px;padding:8px 11px}.tile b{font-size:18px;margin-top:4px}
+  }
+</style>
+</head>
+<body>
+<div class="tks" id="u">
+  <canvas id="gl" aria-hidden="true"></canvas>
+  <canvas id="c" tabindex="0" role="img" aria-label="Usage over time by person. Arrow keys move, plus and minus zoom."></canvas>
+  <div class="head"><span class="num" id="num"></span><p><span id="w1"></span><br><span id="w2"></span></p></div>
+  <div class="side"><b id="st"></b><span id="st2"></span> <span id="range"></span></div>
+  <div class="card" id="card"></div>
+  <div class="foot" id="foot">
+    <div class="row"><div class="seg" id="seg" role="group" aria-label="Time range"></div>
+      <button id="now">Now</button><button id="skip" aria-pressed="true">Show empty</button><button id="flat">Flat</button><button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button></div>
+    <div class="tiles" id="tiles"></div>
+  </div>
+</div>
+<div class="demo"><span>Sample data.</span><button id="stale">Show it going stale</button></div>
+<script>
+const VERT=`#version 300 es
+// One triangle over the whole target.
+void main() {
+  gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0);
+}`,FRAG=`#version 300 es
+#define ROWS 1
+// Upright sheets of acrylic on a studio floor, one per week, ray traced. The renderer puts #version and
+// the sheet layout (ROWS, WEEKS, PITCH, HALF) in front of this.
+// Each scene function is called from one place and loops start at Z (always 0): ANGLE's D3D compiler
+// inlines every call site and unrolls every fixed loop, which costs seconds.
+precision highp float;
+precision highp int;
+out vec4 outColor;
+
+uniform vec2 R;            // canvas, device px
+uniform vec2 J;            // sub-pixel jitter and picture shift, device px
+uniform vec2 Q;            // jitter of the light, for soft shadows
+uniform vec3 ro, U, V, W;  // camera
+uniform float HALF, GRAY; // half the row, how stale
+uniform int COUNT;
+uniform vec4 PR;           // the dates on the floor: centre, half size
+uniform float ZM;
+uniform int Z;
+uniform highp sampler2D D; // two texels per sheet: four cumulative tops; then the last top, height off the floor, -, glow
+uniform sampler2D PRINT;
+uniform float TH, DZ, HT;  // half thickness, half depth, height of a sheet
+uniform float SO;          // 1 = solid colour, 0 = glass
+uniform float RZ[ROWS];    // where each plan stands
+uniform float AZ;
+
+const float RADIUS = 0.085;
+const vec3 CLEAR = vec3(0.80, 0.80, 0.84);
+const vec3 PERSON[5] = vec3[5](vec3(1.0, 0.27, 0.015), vec3(0.32, 0.12, 1.0), vec3(1.0, 0.03, 0.24), vec3(0.30, 0.78, 0.01), vec3(0.01, 0.32, 1.0));
+
+// What fills a sheet at height y (0..1): colour, and 0 in alpha where it is clear.
+vec4 segment(float y, vec4 a, float top, int row) {
+  int k = y < a.x ? 0 : y < a.y ? 1 : y < a.z ? 2 : y < a.w ? 3 : y < top ? 4 : 5;
+  if (k == 5) return vec4(CLEAR, 0.0);
+  int who = k == 0 ? row : (k <= row ? k - 1 : k);
+  return vec4(PERSON[who], 1.0);
+}
+
+float roundRect(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + r;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// The first sheet standing at x or further along: they are in order, but not evenly spaced.
+int seek(float x) {
+  int a = 0, b = COUNT;
+  for (int n = Z; n < 8; n++) {
+    if (a >= b) break;
+    int m = (a + b) / 2;
+    if (texelFetch(D, ivec2(m, 1), 0).z < x) a = m + 1; else b = m;
+  }
+  return a;
+}
+
+// Which sheets of a plan a ray can touch: x = first, y = last, or y < x for none.
+ivec2 span(vec3 p, vec3 d, float z) {
+  vec3 b = vec3(HALF + 0.5, HT * 0.5 + 0.35, DZ + 0.01);
+  vec3 c = p - vec3(0.0, HT * 0.5 + 0.35, z);
+  vec3 iv = 1.0 / d;
+  vec3 a = -c * iv, k = abs(iv) * b;
+  vec3 u = a - k, v = a + k;
+  float n = max(max(u.x, max(u.y, u.z)), 0.0), f = min(v.x, min(v.y, v.z));
+  if (n > f) return ivec2(1, 0);
+  float g = p.x + d.x * n, h = p.x + d.x * f;
+  return ivec2(seek(min(g, h) - TH - 0.02), seek(max(g, h) + TH + 0.02) - 1);
+}
+
+// The light that gets from p to the lamp through the coloured sheets.
+vec3 light(vec3 p, vec3 l) {
+  vec3 through = vec3(1.0);
+  for (int r = Z; r < ROWS; r++) {
+    float z = RZ[r];
+    ivec2 s = span(p, l, z);
+    for (int i = s.x; i <= s.y; i++) {
+      float t = (texelFetch(D, ivec2(i, 1), 0).z - p.x) / l.x;
+      if (t < 0.0) continue;
+      vec3 q = p + l * t;
+      vec4 a = texelFetch(D, ivec2(i, r * 2), 0), b = texelFetch(D, ivec2(i, r * 2 + 1), 0);
+      float d = roundRect(vec2(q.y - b.y - HT * 0.5, q.z - z), vec2(HT * 0.5, DZ), RADIUS);
+      if (d > 0.0) continue;
+      vec4 c = segment((q.y - b.y) / HT, a, b.x, r);
+      float edge = smoothstep(-0.045, 0.0, d);
+      through *= mix(mix(vec3(0.955), mix(vec3(1.0), c.rgb * 1.1 + 0.10, 0.50), c.a), vec3(0.72), edge * 0.5);
+    }
+  }
+  return max(through, vec3(0.05));
+}
+
+float print(sampler2D s, vec2 p, vec2 extent) {
+  float ink = texture(s, p / extent * 0.5 + 0.5).a;
+  return any(greaterThan(abs(p), extent)) ? 0.0 : ink;
+}
+
+vec3 floorColor(vec3 p) {
+  vec3 l = normalize(vec3(0.62 + Q.x * 0.05, 1.15, -0.52 + Q.y * 0.05));
+  vec3 lit = light(p + vec3(0.0, 0.002, 0.0), l);
+  vec2 q = abs(p.xz) - vec2(HALF, AZ);
+  float ao = 1.0 - 0.18 * exp(-max(max(q.x, q.y), 0.0) * 3.0);
+  float ink = print(PRINT, p.xz - PR.xy, PR.zw);
+  return vec3(0.86, 0.855, 0.865) * (lit * 0.86 + 0.14) * ao * (1.0 - 0.86 * ink);
+}
+
+void main() {
+  vec2 uv = (2.0 * (gl_FragCoord.xy + J) - R) * ZM / R.y;
+  vec3 rd = normalize(uv.x * U + uv.y * V + 3.6 * W);
+  vec3 through = vec3(1.0), c = vec3(0.0);
+  float floorAt = rd.y < 0.0 ? -ro.y / rd.y : 1e9;
+
+  for (int rn = Z; rn < ROWS; rn++) {
+    int r = rd.z < 0.0 ? rn : ROWS - 1 - rn;
+    float z = RZ[r];
+    ivec2 sp = span(ro, rd, z);
+    for (int n = 0; n <= sp.y - sp.x; n++) {
+      int i = rd.x > 0.0 ? sp.x + n : sp.y - n;
+      vec4 da = texelFetch(D, ivec2(i, r * 2), 0), db = texelFetch(D, ivec2(i, r * 2 + 1), 0);
+      vec3 b = vec3(TH, HT * 0.5, DZ), oo = ro - vec3(texelFetch(D, ivec2(i, 1), 0).z, HT * 0.5 + db.y, z);
+      vec3 iv = 1.0 / rd, a = -oo * iv, k = abs(iv) * b, t1 = a - k, t2 = a + k;
+      float tn = max(t1.x, max(t1.y, t1.z)), tf = min(t2.x, min(t2.y, t2.z));
+      if (tn > tf || tf < 0.0 || tn > floorAt) continue;
+      tf = min(tf, floorAt);
+      vec3 m = oo + rd * (tn + tf) * 0.5;
+      float d = roundRect(m.yz, b.yz, RADIUS);
+      if (d > 0.0) continue;
+      float len = min((tf - tn) / (2.0 * TH), 7.0);
+      bool side = t1.x >= max(t1.y, t1.z);
+      float y = (m.y + HT * 0.5) / HT;
+      vec4 s = segment(y, da, db.x, r);
+      float edge = side ? smoothstep(-0.050, -0.005, d) : 1.0;
+      vec3 tint = exp(-(1.0 - mix(s.rgb, s.rgb * 0.93 + 0.05, s.a)) * mix(0.055, 0.34, s.a) * len * 1.25);
+      vec3 glow = mix(vec3(0.012), s.rgb * (0.10 + 0.05 * y), s.a);
+      float fresnel = 0.035 + 0.9 * pow(1.0 - abs(rd.x), 6.0);
+      vec3 rf = reflect(rd, vec3(-sign(rd.x), 0.0, 0.0));
+      float sky = 0.75 + 0.5 * smoothstep(0.0, 0.9, rf.y) + 1.1 * smoothstep(0.10, 0.0, abs(rf.z * 0.9 + rf.y * 0.35 - 0.05) - 0.05);
+      vec3 cc = glow + (side ? fresnel * sky * mix(0.55 * (1.0 - 0.6 * SO), 1.0 - SO, s.a) * vec3(0.95, 0.96, 1.0) : vec3(0.0));
+      // The engraved scale: a tick each 10%, longer at the half, near the front edge; and a line where colours meet.
+      if (side) {
+        float g = abs(fract(y * 10.0 + 0.5) - 0.5) * HT * 0.1, tickLen = abs(y - 0.5) < 0.05 ? 0.30 : 0.16;
+        float tick = (1.0 - SO) * smoothstep(0.010, 0.004, g) * step(DZ - tickLen, m.z) * step(m.z, DZ - 0.07) * step(0.05, y) * step(y, 0.95);
+        cc += tick * 0.30;
+        vec4 e4 = abs(da - y);
+        float line = min(min(e4.x, e4.y), min(min(e4.z, e4.w), abs(db.x - y))) * HT;
+        cc += smoothstep(0.014, 0.004, line) * 0.22 * (1.0 - SO) * step(0.01, db.x);
+      }
+      float solid = SO * s.a * 0.93;
+      if (solid > 0.0) {
+        vec3 hc = mix(s.rgb, vec3(1.0), 0.045) * (side ? 0.84 + 0.22 * y : t1.y > t1.z ? 1.35 : 1.06);
+        c += through * hc * solid;
+        through *= 1.0 - solid;
+      }
+      if (edge > 0.0) {
+        vec3 ec = mix(vec3(0.93, 0.94, 0.97), mix(s.rgb, vec3(1.0), 0.10) * 1.12, s.a);
+        float al = edge * mix(mix(0.42, 0.15, SO), 0.92, s.a);
+        if (!side && t1.y > t1.z) ec *= 1.12;
+        c += through * ec * al;
+        through *= 1.0 - al;
+      }
+      c += through * cc * (1.0 + db.w);
+      through *= tint * (1.0 - fresnel * 0.5);
+      if (max(through.x, max(through.y, through.z)) < 0.02) break;
+    }
+    if (max(through.x, max(through.y, through.z)) < 0.02) break;
+  }
+
+  vec3 wall = vec3(0.885, 0.88, 0.89), back = wall;
+  if (rd.y < 0.0) {
+    vec3 p = ro + rd * (-ro.y / rd.y);
+    back = mix(floorColor(p), wall, smoothstep(9.0, 24.0, length(p.xz)));
+  }
+  c += through * back;
+  c = c / (1.0 + max(c - 1.0, 0.0) * 0.6);
+  c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))), GRAY);
+  outColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.05)), 1.0);
+}`;
+const $=id=>document.getElementById(id), S=1e3,M=60*S,H=60*M,D=24*H,W7=7*D,Y=364*D;
+const PEOPLE=[['You','#ff7a1a'],['Maya','#9d74ff'],['Jonas','#ff5fa2'],['Priya','#8fd925'],['Tom','#3fa9ff']];
+const LEVELS=[10*S,2*M,10*M,H,6*H,D,W7];
+const RANGES=[['Year',Y],['Month',30*D],['Week',W7],['Day',D],['Hour',H]];
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const START=Date.now(),m0=new Date(START);m0.setHours(0,0,0,0);m0.setDate(m0.getDate()-((m0.getDay()+6)%7)-53*7);
+const BASE=+m0;
+let seed=7;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+const bins=LEVELS.map(()=>new Map());
+function add(t,k,v){LEVELS.forEach((size,l)=>{const i=Math.floor((t-BASE)/size);let a=bins[l].get(i);if(!a)bins[l].set(i,a=[0,0,0,0,0]);a[k]+=v})}
+function turn(t,k,pct,len){const n=6+Math.floor(rnd()*12);let w=[],s=0;for(let i=0;i<n;i++){const v=.3+rnd();w.push(v);s+=v}
+  w.forEach((v,i)=>{const at=t+len*(i+rnd()*.6)/n;if(at<START)add(at,k,pct*v/s)})}
+const JOIN=[0,8,15,23,31],WANT=[34,23,17,15,18],PEAK=[15,20,13,17,22];
+for(let w=0;w<54;w++){let want=WANT.map((x,k)=>w<JOIN[k]?0:x*(.45+rnd())*(w<8&&!k?1.15:1));const sum=want.reduce((a,b)=>a+b);if(sum>97)want=want.map(x=>x*97/sum);
+  want.forEach((total,k)=>{if(!total)return;const n=7+Math.floor(rnd()*7),ws=[...Array(n)].map(()=>.3+rnd()),s=ws.reduce((a,b)=>a+b);
+    ws.forEach(v=>{const day=Math.floor(rnd()*7),h=Math.max(7,Math.min(23.6,PEAK[k]+(rnd()+rnd()-1)*6)),t=BASE+w*W7+day*D+h*H;if(t<START-70*M)turn(t,k,total*v/s,(4+rnd()*22)*M)})})}
+turn(START-52*M,3,1.1,9*M);turn(START-38*M,0,1.7,14*M);turn(START-21*M,4,.6,5*M);turn(START-6*M,1,.9,6*M);
+let lastCall=START-2*S,lastRead=START-9*S,cost=2.9,staleAt=0,nextCall=START+1500,gray=0;
+
+let span=Y,end=START,tSpan=Y,tEnd=START,follow=true,level=6,only=null,hot=null,pin=null,flat=false,dirty=true;
+let W=0,HH=0,top0=0,bot=0,dpr=1;const cv=$('c'),g=cv.getContext('2d');
+const clock=()=>Date.now(),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const pick=s=>{for(let l=0;l<7;l++)if(s/LEVELS[l]<=(l===2?150:60))return l;return 6};
+function clampTo(){const n=clock();tSpan=clamp(tSpan,2*M,Y);tEnd=Math.max(Math.min(n,tEnd),n-Y+tSpan);follow=tEnd>=n-tSpan*.004;if(follow)tEnd=n}
+function zoom(f,at){pin=hot=null;const u=at??(follow?1:.5),t=tEnd-tSpan*(1-u),s=clamp(tSpan*f,2*M,Y);tEnd=t+s*(1-u);tSpan=s;clampTo()}
+const f=(t,o)=>new Date(t).toLocaleString('en-US',o),HM={hour:'numeric',minute:'2-digit'},MD={month:'short',day:'numeric'};
+const pct=v=>v>=10?Math.round(v)+'%':v>=1?v.toFixed(1)+'%':v>0?v.toFixed(2)+'%':'0%';
+
+/* Scene: the portfolio's one-plan lens, mirrored so the newest sheet is nearest. */
+const MAXN=160,HT=2.1,DZ=.95,AZ0=Math.PI-.8,EL0=.36,DIST=15.4;let HALF=5;
+const cells=new Map();let scaleV=100,cellLevel=6,count=0,PITCH=.2,row=[],cum=[],cumAt=0,gaps=[],gapW=1,skip=true,snap=true;const eased=new Map();
+const texels=new Float32Array(MAXN*8),tiltNow=[0,0];let pointer=[0,0],cam=null;
+const norm=v=>{const l=Math.hypot(...v);return v.map(x=>x/l)},cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const NICE=[.02,.05,.1,.2,.3,.5,1,2,3,5,10,15,20,30,50,100];
+function view(tx,ty){const ta=[0,1,.1],az=AZ0-tx*.22,el=EL0+ty*.1,ro=[ta[0]-Math.cos(az)*Math.cos(el)*DIST,ta[1]+Math.sin(el)*DIST,ta[2]+Math.sin(az)*Math.cos(el)*DIST];
+  const w=norm(ta.map((v,i)=>v-ro[i])),u=norm(cross(w,[0,1,0]));return{ro,W:w,U:u,V:cross(u,w),zm:1,sx:0,sy:0}}
+function project(c,p){const d=p.map((v,i)=>v-c.ro[i]),k=3.6/c.zm/dot(c.W,d)*HH;return[(dot(c.U,d)*k+W)/2-c.sx,HH-(dot(c.V,d)*k+HH)/2+c.sy]}
+/** Sizes the picture to the space between the headline and the buttons. */
+function camera(){const c0=view(0,0);let a=[1e9,1e9],b=[-1e9,-1e9];
+  for(const x of[-HALF-.25,HALF+.15])for(const y of[0,HT])for(const z of[-DZ,DZ+(y?0:.5)]){const q=project(c0,[x,y,z]);for(const i of[0,1]){a[i]=Math.min(a[i],q[i]);b[i]=Math.max(b[i],q[i])}}
+  const zm=Math.max((b[0]-a[0])/(W-34),(b[1]-a[1])/(bot-top0));const c=view(tiltNow[0],tiltNow[1]);c.zm=zm;
+  c.sx=((a[0]+b[0])/2-W/2)/zm;c.sy=(top0+bot)/2-HH/2-((a[1]+b[1])/2-HH/2)/zm;return c}
+const ray=(c,x,y)=>{const ux=(2*(x+c.sx)-W)*c.zm/HH,uy=(2*(HH-y)-HH+2*c.sy)*c.zm/HH;return norm([0,1,2].map(i=>ux*c.U[i]+uy*c.V[i]+3.6*c.W[i]))};
+/** Where along the visible time (0..1) a screen point is, measured on the front edge. */
+const timeAt=(x,y)=>timeOf(clamp(rawAt(x,y),-.2,1.2));
+function rawAt(x,y){if(flat||!cam)return(x-46)/(W-74);const d=ray(cam,x,y),t=(DZ-cam.ro[2])/d[2];return(cam.ro[0]+d[0]*t+HALF)/(2*HALF)}
+function barAt(x,y){
+  if(flat||!cam){const u=rawAt(x,y);if(u<-.03||u>1.04||y<top0-20||y>bot)return null;const X=(u*2-1)*HALF;let best=null,near=Math.max(PITCH*.6,.12);for(const q of row)if(Math.abs(q.x-X)<near){near=Math.abs(q.x-X);best=q.i}return best}
+  const d=ray(cam,x,y);let best=null,near=1e9;for(let j=0;j<count;j++){const t=(row[j].x-cam.ro[0])/d[0];if(t<0||t>near)continue;const yy=cam.ro[1]+d[1]*t,z=cam.ro[2]+d[2]*t;if(yy>0&&yy<HT&&Math.abs(z)<DZ&&texels[(MAXN+j)*4+1]>-.3){near=t;best=row[j].i}}return best}
+
+/** A moment's distance along the row, in bars. A folded gap is only a sliver of it. */
+function timeOf(raw){const a=units(end-span),b=units(end),u=a+raw*(b-a);let j=0;while(j<cum.length-2&&cum[j+1]<=u)j++;return(BASE+(cumAt+j+(u-cum[j])/(cum[j+1]-cum[j]||1))*LEVELS[level]-(end-span))/span}
+function units(t){const v=(t-BASE)/LEVELS[level]-cumAt,j=clamp(Math.floor(v),0,cum.length-2);return cum[j]+(v-j)*(cum[j+1]-cum[j])}
+const xOf=t=>{const a=units(end-span),b=units(end);return((units(t)-a)/(b-a)*2-1)*HALF};
+const used=(l,i)=>{const a=bins[l].get(i);return!!a&&(only===null?a.some(v=>v>0):a[only]>0)};
+const MIN=[6,3,4,3,3,3,1e9];
+/** The real edges of a quiet stretch: the last call before it and the first one after. */
+function edges(g){const size=LEVELS[level],per=size/LEVELS[0],oldest=(START-Y-W7-BASE)/size;let a=g.a-1;while(a>oldest&&!used(level,a))a--;
+  let from=null,to=null;if(a>oldest)for(let q=(a+1)*per-1;q>=a*per;q--)if(used(0,q)){from=BASE+(q+1)*LEVELS[0];break}
+  if(!g.open)for(let q=g.b*per;q<(g.b+1)*per;q++)if(used(0,q)){to=BASE+q*LEVELS[0];break}return[from,to]}
+function gapText(g){const[a,b]=g.edge;const day=t=>new Date(t).toDateString(),long=(b||clock())-(a||0)>20*H,far=a&&clock()-a>20*H;
+  const say=(t,d)=>level>=4?f(t,span<9*D?{weekday:'short',hour:'numeric'}:MD):(d?f(t,{weekday:'short'})+' ':'')+f(t,HM);
+  if(!a)return b?'until '+say(b,far):'nothing yet';if(!b)return'since '+say(a,day(a)!==day(clock()));
+  let x=say(a,span>25*H||long),y=say(b,span>25*H||long);if(level<4&&x.slice(-2)===y.slice(-2)&&b-a<12*H){x=x.slice(0,-3);y=y.slice(0,-3)}return x===y?x:x+'–'+y}
+function step(dt){
+  const size=LEVELS[level],t0=end-span,known=staleAt||clock();
+  const i0=Math.floor((t0-BASE)/size),i1=Math.floor((Math.min(end,known)-BASE)/size),iz=Math.max(i1,Math.floor((end-BASE)/size));
+  let max=0;for(let i=i0;i<=i1;i++){const a=bins[level].get(i);if(a)max=Math.max(max,only===null?a.reduce((x,y)=>x+y):a[only])}
+  scaleV=level===6?100:NICE.find(v=>v>=max*1.03)||100;
+  if(cellLevel!==level){// A finer or coarser cut starts from the shape that was standing there.
+    const old=new Map(cells),was=LEVELS[cellLevel];cells.clear();
+    for(let i=i0-1;i<=i1+1;i++){const o=old.get(Math.floor(((i+.5)*size)/was));if(o)cells.set(i,{cur:[...o.cur],vel:[0,0,0,0,0],lift:0,up:used(level,i)?o.up:0})}cellLevel=level;hot=pin=null;snap=true}
+  let moving=0;
+  // Quiet stretches fold up. Each remembers how folded it is by the bar that ends it. Time we know nothing about never folds.
+  const was=new Map(gaps.map(g=>[g.key,g]));let found=[];
+  for(let i=i0;i<=i1;i++){if(used(level,i))continue;let b=i;while(b<=i1&&!used(level,b))b++;if(b-i>=MIN[level]&&!(b>i1&&staleAt))found.push({a:i,b,key:level+':'+only+':'+(b>i1?'open':b),open:b>i1&&follow,cut:b>i1&&!follow});i=b}
+  found=found.sort((x,y)=>y.b-y.a-x.b+x.a).slice(0,W<560?6:9).sort((x,y)=>x.a-y.a);
+  if(!skip)found.forEach(g=>g.off=true);
+  for(const[key,g]of was)if(!found.some(q=>q.key===key)&&key.startsWith(level+':')&&eased.get(key)>.01&&g.a<=i1&&g.b>=i0)found.push({...g,off:true});
+  let folded=0,n=0;for(const g of found)if(!g.off){folded+=g.b-g.a;n++}
+  const share=Math.min(W<560?.085:.06,.45/Math.max(1,n)),goalW=Math.min(MIN[level],share*(iz-i0+1-folded)/(1-n*share));
+  gapW+=(goalW-gapW)*(snap||calm?1:1-Math.exp(-dt*9));if(Math.abs(goalW-gapW)<.004)gapW=goalW;else moving+=.1;
+  const wide=new Map();
+  for(const g of found){const goal=g.off?0:1;let w=eased.has(g.key)&&!snap?eased.get(g.key):snap?goal:0;const e=goal-w;w+=e*(calm?1:1-Math.exp(-dt*8));if(Math.abs(goal-w)<.003)w=goal;moving+=Math.abs(goal-w);eased.set(g.key,w);g.w=w;
+    const old=was.get(g.key);g.edge=old&&old.a===g.a&&!g.open?old.edge:edges(g);const len=g.b-g.a;for(let i=g.a;i<g.b;i++)wide.set(i,1-w+w*Math.min(1,gapW/len))}
+  if(eased.size>200)eased.clear();gaps=found.sort((x,y)=>x.a-y.a);snap=false;
+  cumAt=i0;cum=[0];for(let i=i0;i<=iz+1;i++)cum.push(cum[cum.length-1]+(wide.get(i)??1));
+  PITCH=2*HALF/(units(end)-units(t0));
+  const hidden=new Set();for(const g of gaps)if(!g.off)for(let i=g.a;i<g.b;i++)hidden.add(i);
+  for(const i of cells.keys())if(i<i0-1||i>i1+1)cells.delete(i);
+  row=[];for(let i=i0;i<=i1&&row.length<MAXN;i++){let c=cells.get(i);if(!c)cells.set(i,c={cur:[0,0,0,0,0],vel:[0,0,0,0,0],lift:0,up:0});
+    const a=bins[level].get(i),x=xOf(BASE+(i+.5)*size),inside=x>-HALF-.02&&!hidden.has(i);
+    const goUp=inside?1:0;moving+=Math.abs(goUp-c.up);c.up+=(goUp-c.up)*(calm?1:1-Math.exp(-dt*7));if(Math.abs(goUp-c.up)<.002)c.up=goUp;
+    const l=hot===i?HT*.2:0;moving+=Math.abs(l-c.lift)*.5;c.lift+=(l-c.lift)*(calm?1:1-Math.exp(-dt*16));
+    if(!c.up)continue;
+    let sum=0;const j=row.length,o=j*4,b=(MAXN+j)*4;row.push({i,x,c});
+    for(let k=0;k<5;k++){const goal=a&&(only===null||only===k)?a[k]/scaleV:0,e=goal-c.cur[k];if(calm)c.cur[k]=goal;else{c.vel[k]+=(e*80-c.vel[k]*16)*dt;c.cur[k]+=c.vel[k]*dt;if(Math.abs(e)<2e-4&&Math.abs(c.vel[k])<2e-3){c.cur[k]=goal;c.vel[k]=0}}
+      moving+=Math.abs(e)+Math.abs(c.vel[k])*.1;sum+=Math.max(0,c.cur[k]);texels[k<4?o+k:b]=sum}
+    texels[b+1]=c.lift-(1-c.up)*(HT+.75);texels[b+2]=x;texels[b+3]=c.lift*1.2}
+  count=row.length;
+  const g2=staleAt?.82:0;moving+=Math.abs(g2-gray);gray+=(g2-gray)*(calm?1:1-Math.exp(-dt*4));if(Math.abs(g2-gray)<.003)gray=g2;
+  const k=1-Math.exp(-dt*6);for(const i of[0,1]){moving+=Math.abs(pointer[i]-tiltNow[i]);tiltNow[i]+=(pointer[i]-tiltNow[i])*k;if(Math.abs(pointer[i]-tiltNow[i])<.002)tiltNow[i]=pointer[i]}
+  return moving}
+
+/* Dates, printed on the floor. */
+const strip=document.createElement('canvas'),sx=strip.getContext('2d');const SZ=.34;
+function marks(room){const t0=end-span,out=[],n=room*Math.min(4,span/LEVELS[level]/(units(end)-units(t0)));
+  if(span>75*D){const every=Math.ceil(span/(30.4*D)/n),d=new Date(t0);d.setDate(1);d.setHours(0,0,0,0);for(;+d<=end;d.setMonth(d.getMonth()+1))if(d.getMonth()%every===0)out.push([+d,f(d,{month:'short'})])}
+  else{const s=[10*S,30*S,M,2*M,5*M,10*M,15*M,30*M,H,2*H,3*H,6*H,12*H,D,2*D,W7,2*W7].find(s=>span/s<=n)||2*W7;
+    for(let i=Math.ceil((t0-BASE)/s);BASE+i*s<=end;i++){const t=BASE+i*s,o=new Date(t);out.push([t,s<M?f(t,{...HM,second:'2-digit'}).replace(/ [AP]M/,''):s<D&&(o.getHours()||o.getMinutes())?f(t,HM).replace(':00',''):f(t+H,span<9*D&&s<=D?{weekday:'short',day:'numeric'}:MD)])}}
+  return out.filter(([t])=>!gaps.some(g=>g.w>.5&&t>BASE+g.a*LEVELS[level]&&t<BASE+g.b*LEVELS[level]-1)).map(([t,s])=>[(xOf(t)/HALF+1)/2,s]).filter(([u])=>u>=-.002)}
+function printFloor(){const ex=HALF+1,px=128;strip.width=Math.round(ex*2*px);strip.height=SZ*2*px;const big=W<560?.42:.33;sx.scale(px,px);sx.translate(ex,0);sx.textBaseline='middle';
+  const last=follow?1-(W<560?.26:.17):.97;sx.font=`500 ${big}px Geist,sans-serif`;let free=-99;for(const[u,s]of marks(W<560?4:8)){const x=(u*2-1)*HALF-.04;if(u<last&&x>=free){sx.fillText(s,x,SZ*1.3);free=x+sx.measureText(s).width+.25}}
+  sx.lineWidth=.035;for(const g of gaps)if(g.w>.5){const x=(xOf(BASE+g.a*LEVELS[level])+xOf(BASE+g.b*LEVELS[level]))/2;if(x<-HALF||x>HALF-.3)continue;for(const o of[-.06,.06]){sx.beginPath();sx.moveTo(x+o-.05,.2);sx.lineTo(x+o+.05,.04);sx.stroke()}}
+  if(follow){sx.font=`700 ${big}px Geist,sans-serif`;sx.textAlign='center';sx.fillText('Now',HALF,SZ*1.3)}}
+
+/* The portfolio's renderer: one full-screen ray trace, averaged while nothing moves. */
+const SAMPLES=24;let R=null;
+function makeRenderer(){
+  const canvas=$('gl'),gl=canvas.getContext('webgl2',{antialias:false,alpha:false,preserveDrawingBuffer:true,powerPreference:'high-performance'});if(!gl)throw Error('no webgl2');
+  const par=gl.getExtension('KHR_parallel_shader_compile'),p=gl.createProgram();
+  for(const[t,s]of[[gl.VERTEX_SHADER,VERT],[gl.FRAGMENT_SHADER,FRAG]]){const h=gl.createShader(t);gl.shaderSource(h,s);gl.compileShader(h);if(!par&&!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(h));gl.attachShader(p,h)}gl.linkProgram(p);
+  const tex=u=>{const t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+u);gl.bindTexture(gl.TEXTURE_2D,t);return t};
+  tex(0);for(const q of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,q,gl.NEAREST);tex(1);
+  const an=gl.getExtension('EXT_texture_filter_anisotropic');let at=null,n=0;const L=new Proxy({},{get:(o,k)=>k in o?o[k]:o[k]=gl.getUniformLocation(p,k)});
+  const spread=(n,k)=>(n*k)%1-.5;
+  canvas.addEventListener('webglcontextlost',()=>{R=null;setFlat(true)});
+  return{ready(){if(at)return true;if(par&&!gl.getProgramParameter(p,par.COMPLETION_STATUS_KHR))return false;if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p)||'link');gl.useProgram(p);gl.uniform1i(L.D,0);gl.uniform1i(L.PRINT,1);gl.uniform1i(L.Z,0);return at=true},
+    print(){gl.activeTexture(gl.TEXTURE1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,strip);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);if(an)gl.texParameterf(gl.TEXTURE_2D,an.TEXTURE_MAX_ANISOTROPY_EXT,8)},
+    samples:()=>n,
+    draw(c,ratio,restart){const w=Math.round(W*ratio),h=Math.round(HH*ratio);if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;n=0}if(restart)n=0;
+      gl.viewport(0,0,w,h);gl.activeTexture(gl.TEXTURE0);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,MAXN,2,0,gl.RGBA,gl.FLOAT,texels);
+      gl.uniform2f(L.R,w,h);gl.uniform2f(L.J,(n?spread(n,.7549):0)+c.sx*ratio,(n?spread(n,.5698):0)+c.sy*ratio);gl.uniform2f(L.Q,spread(n,.618)*2,spread(n,.3247)*2);
+      gl.uniform3fv(L.ro,c.ro);gl.uniform3fv(L.U,c.U);gl.uniform3fv(L.V,c.V);gl.uniform3fv(L.W,c.W);gl.uniform1f(L.ZM,c.zm);
+      gl.uniform1f(L.TH,Math.min(.06,PITCH*.153));gl.uniform1f(L.DZ,DZ);gl.uniform1f(L.HT,HT);gl.uniform1f(L.SO,0);gl.uniform1fv(L.RZ,[0]);gl.uniform1f(L.AZ,DZ);
+      gl.uniform1f(L.HALF,HALF);gl.uniform1i(L.COUNT,count);gl.uniform1f(L.GRAY,gray);gl.uniform4f(L.PR,0,DZ+.08+SZ,HALF+1,SZ);
+      if(n){gl.enable(gl.BLEND);gl.blendColor(0,0,0,1/(n+1));gl.blendFunc(gl.CONSTANT_ALPHA,gl.ONE_MINUS_CONSTANT_ALPHA)}else gl.disable(gl.BLEND);gl.drawArrays(gl.TRIANGLES,0,3);n++}}}
+function setFlat(v){flat=v;$('gl').style.visibility=v?'hidden':'';$('flat').textContent=v?'3D':'Flat';hot=pin=null;dirty=true}
+
+function pins(){const put=[];g.textAlign='center';
+  for(const q of[...gaps].sort((a,b)=>b.b-b.a-a.b+a.a)){if(q.w<.6)continue;const x=(Math.max(-HALF,xOf(BASE+q.a*LEVELS[level]))+Math.min(HALF,xOf(BASE+q.b*LEVELS[level])))/2,t=project(cam,[x,HT,-DZ]),b=project(cam,[x,0,0]),s=gapText(q);
+    g.font='500 12px Geist,sans-serif';const w=Math.max(40,g.measureText(s).width);
+    // Longest first. One that would sit on another moves up, or slides along; with no room left it keeps only its mark on the floor.
+    const y0=Math.min(t[1],project(cam,[x,HT,DZ])[1])-34,floor0=W<560?138:122,free=(X,Y)=>Y>floor0&&X-w/2>8&&X+w/2<W-8&&!put.some(p=>Math.abs(p[0]-X)<(p[2]+w)/2+10&&Math.abs(p[1]-Y)<33);
+    let at=null;for(const dy of[0,-34,-68,-102]){for(const dx of[0,-w*.3,w*.3,-w*.46,w*.46])if(free(b[0]+dx,y0+dy)){at=[b[0]+dx,y0+dy];break}if(at)break}
+    const ok=!!at,[cx,y]=at||[0,0];
+    if(!ok)continue;put.push([cx,y,w]);g.globalAlpha=(q.w-.6)/.4*(hot===null?1:.25);g.fillStyle='#17161a';g.font='600 12px Geist,sans-serif';g.fillText('Empty',cx,y);g.font='500 12px Geist,sans-serif';g.fillStyle='#45434c';g.fillText(s,cx,y+15);
+    g.fillStyle='#17161a';g.globalAlpha*=.5;g.fillRect(b[0]-.5,y+21,1,b[1]-y-21)}g.globalAlpha=1}
+function drawFlat(){const x0=46,w=W-74,base=bot-26,plot=base-top0;g.font='500 12px Geist,sans-serif';
+  for(const q of[0,.5,1]){const y=base-plot*q;g.fillStyle='#17161a22';g.fillRect(x0,y,w,1);g.fillStyle='#45434c';g.textAlign='right';g.fillText(+(scaleV*q).toFixed(3)+'%',x0-6,y+4)}
+  const bw=clamp(w*PITCH/(2*HALF)*.72,2,34);
+  for(const{i,x:wx,c}of row){if(c.up<.05)continue;const x=x0+(wx+HALF)/(2*HALF)*w;let y=base;g.globalAlpha=c.up*(hot===null||hot===i?1:.45);
+    c.cur.forEach((v,k)=>{const h=Math.max(0,v)*plot;if(h<.2)return;y-=h;g.fillStyle=PEOPLE[k][1];g.fillRect(x-bw/2,y,bw,Math.max(.6,h-(h>4?1:0)))});if(level===6){g.fillStyle='#17161a14';g.fillRect(x-bw/2,base-plot,bw,y-base+plot)}}
+  g.globalAlpha=1;g.textAlign='left';g.fillStyle='#17161a';let free=-99;for(const[u,s]of marks(W<560?4:8))if(u<(follow?.86:.97)&&x0+u*w>=free){g.fillText(s,x0+u*w,base+18);free=x0+u*w+g.measureText(s).width+10}
+  for(const q of gaps)if(q.w>.6){const a=Math.max(x0,x0+(xOf(BASE+q.a*LEVELS[level])/HALF+1)/2*w),b=Math.min(x0+w,x0+(xOf(BASE+q.b*LEVELS[level])/HALF+1)/2*w);if(b-a<12)continue;g.globalAlpha=q.w;g.fillStyle='#17161a0d';g.beginPath();g.roundRect(a+2,base-plot,b-a-4,plot,8);g.fill();g.save();g.translate((a+b)/2+4,base-10);g.rotate(-Math.PI/2);g.textAlign='left';g.fillStyle='#45434c';g.font='600 12px Geist,sans-serif';g.fillText('Empty',0,0);g.font='500 12px Geist,sans-serif';g.fillText(gapText(q),42,0);g.restore();g.globalAlpha=1}
+  g.fillStyle='#17161a';if(follow){g.font='700 12px Geist,sans-serif';g.textAlign='right';g.fillText('Now',x0+w+8,base+18)}}
+
+function el(t,s){const e=document.createElement(t);if(s)e.textContent=s;return e}
+function title(l,i){const a=BASE+i*LEVELS[l],b=a+LEVELS[l];if(l===6)return f(a+H,MD)+' to '+f(b-2*H,MD);if(l===5)return f(a+2*H,{weekday:'short',...MD});if(l===0)return f(a,{...HM,second:'2-digit'});return(l>=3?f(a,{weekday:'short'})+' ':'')+f(a,HM)+' to '+f(b,HM)}
+/** Whole numbers that add up to 100 exactly, as on the portfolio. */
+function apportion(v){const o=v.map(x=>Math.floor(Math.max(0,x)+1e-6)),q=v.map((x,i)=>i).sort((a,b)=>v[b]-o[b]-v[a]+o[a]);let n=100-o.reduce((a,b)=>a+b);for(let i=0;n>0;i=(i+1)%q.length,n--)o[q[i]]++;return o}
+let shown='';
+function card(){const c=$('card');if(hot===null){c.className='card';return}
+  const a=bins[level].get(hot)||[0,0,0,0,0],sum=a.reduce((x,y)=>x+y),open=BASE+(hot+1)*LEVELS[level]>clock(),key=[level,hot,sum.toFixed(3),open].join();
+  if(key!==shown){shown=key;const whole=level===6?apportion([...a,100-sum]):null;c.replaceChildren(el('h3',title(level,hot)));a.forEach((v,k)=>{if(!v)return;const p=el('p'),i=el('i');i.style.background=PEOPLE[k][1];p.append(i,el('span',PEOPLE[k][0]),el('b',whole?whole[k]+'%':pct(v)));c.append(p)});
+    const p=el('p');p.className='sum';p.append(el('span',level===6?(open?'Left':'Deleted'):'Total'),el('b',whole?whole[5]+'%':pct(sum)));c.append(p)}
+  c.className='card on';const x=xOf(BASE+(hot+.5)*LEVELS[level]),at=flat||!cam?[46+(x+HALF)/(2*HALF)*(W-74),top0+30]:project(cam,[x,HT,0]);
+  const left=at[0]>W/2?at[0]-(W<560?212:285):at[0]+(W<560?26:70);c.style.transform=`translate(${clamp(left,8,W-194)}px,${clamp(at[1]-20,8,bot-c.offsetHeight-6)}px)`}
+const ago=ms=>ms<M?Math.max(0,Math.round(ms/S))+'s':ms<H?Math.floor(ms/M)+' min':Math.floor(ms/H)+'h',set=(id,s)=>{if($(id).textContent!==s)$(id).textContent=s};
+let lastWords=0,big=null;
+function words(n){if(n-lastWords<50)return;lastWords=n;const t0=end-span,o=span>2*D?MD:span>20*H?{weekday:'short',...HM}:HM,oo=span>300*D?{...MD,year:'numeric'}:o;
+  set('range',f(t0,oo)+' to '+(follow?'now':f(end,oo)));
+  const l=Math.max(0,level-1),z=LEVELS[l],s=[0,0,0,0,0];for(let i=Math.floor((t0-BASE)/z)+(level===6?0:0);i<=Math.floor((Math.min(end,staleAt||end)-BASE)/z);i++){const a=bins[l].get(i);if(a)a.forEach((v,k)=>s[k]+=v)}
+  const used=s.reduce((a,b)=>a+b),year=level===6;
+  const long=!year&&span>8*D;let goal=long?used/100:used;if(year){goal=0;for(let i=Math.ceil((t0-BASE)/W7);BASE+(i+1)*W7<=end;i++)goal+=1-(bins[6].get(i)||[0]).reduce((a,b)=>a+b)/100}
+  big=big===null||calm?goal:big+(goal-big)*.3;if(Math.abs(big-goal)<.004)big=goal;
+  set('num',year?String(Math.round(big)):long?big.toFixed(1):big>=10?Math.round(big)+'%':big.toFixed(1)+'%');set('w1',year?(Math.round(big)===1?'week of AI':'weeks of AI'):long?'weeks of AI':'of a week’s');set('w2',year?'deleted':long?'used':'limit used');
+  if(staleAt){set('st','Stale, '+ago(n-staleAt)+' old');set('st2','Nothing since '+f(staleAt,HM)+'.')}else{set('st','Live. Maya, $'+cost.toFixed(2)+' so far');set('st2','Last call '+ago(n-lastCall)+' ago, plan checked '+ago(n-lastRead)+' ago.')}
+  $('u').classList.toggle('old',!!staleAt);$('now').style.visibility=follow?'hidden':'';
+  [...$('seg').children].forEach((b,i)=>b.setAttribute('aria-pressed',Math.abs(tSpan/RANGES[i][1]-1)<.02));
+  [...$('tiles').children].forEach((t,k)=>{const p=s[k]/(used||1)*100;t.style.setProperty('--v',p+'%');t.lastChild.textContent=Math.round(p)+'%';t.classList.toggle('off',only!==null&&only!==k)})}
+
+function size(){const r=$('u').getBoundingClientRect();W=r.width;HH=r.height;dpr=Math.min(2,devicePixelRatio||1);cv.width=W*dpr;cv.height=HH*dpr;top0=W<560?204:176;bot=HH-$('foot').offsetHeight-(W<560?34:26);HALF=W<560?2.7:4.6;dirty=true}
+new ResizeObserver(size).observe($('u'));
+let last=0,still=0,quality=1,ms=16,drawnT=0,drawnSpan=0,seen=true;new IntersectionObserver(([e])=>{seen=e.isIntersecting}).observe($('u'));
+function frame(now){requestAnimationFrame(frame);if(!seen||!W)return;const raw=last?now-last:0;last=now;const n=clock(),dt=Math.min(.033,raw/1000);
+  if(!staleAt&&n>nextCall){const v=.03+Math.random()*.09;add(n,1,v);cost+=v*3.2;lastCall=n;nextCall=n+1200+Math.random()*2600}
+  if(!staleAt&&n-lastRead>30*S)lastRead=n;
+  if(follow)tEnd=n;const e=calm?1:1-Math.exp(-dt*10),before=span;
+  // On a log scale, so a zoom from a year to a minute feels even.
+  span=Math.exp(Math.log(span)+(Math.log(tSpan)-Math.log(span))*e);if(Math.abs(span/tSpan-1)<.0005)span=tSpan;
+  if(follow&&tEnd-end<span*.05)end=n;else if(before!==tSpan){const k=(before-span)/(before-tSpan||1);end+=(tEnd-end)*clamp(k,e,1)}else end+=(tEnd-end)*e;
+  level=pick(span);const moving=step(dt);
+  const pxShift=Math.abs(end-drawnT)/span*W,slid=pxShift>.4||span!==drawnSpan;
+  g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,HH);
+  try{if(R&&!flat&&R.ready()){
+    cam=camera();const changed=dirty||moving>.004||slid;
+    if(dirty||slid){printFloor();R.print();drawnT=end;drawnSpan=span}
+    dirty=false;still=changed?0:still+1;
+    if(changed||R.samples()<SAMPLES){if(changed&&raw<200){ms+=(raw-ms)*.1;if(ms>24&&quality>.55){quality=Math.max(.55,quality-.15);ms=16}}
+      R.draw(cam,Math.min(devicePixelRatio||1,W<560?2:1.5)*(still>5||!changed&&still>2?1:quality),changed)}
+    g.font='500 12px Geist,sans-serif';g.fillStyle='#45434c';g.textAlign='right';for(const q of[0,1]){const p=project(cam,[-HALF-.12,HT*q,DZ]);g.fillText(+(scaleV*q).toFixed(3)+'%',Math.max(38,p[0]-4),p[1]+4)}
+    pins();
+    if(follow&&!staleAt){const p=project(cam,[HALF+.35,0,DZ]);g.globalAlpha=calm?1:.55+.45*Math.sin(n/260);g.fillStyle=PEOPLE[1][1];g.beginPath();g.roundRect(p[0],p[1]-4,8,8,3);g.fill();g.globalAlpha=1}
+  }else if(flat){drawFlat();drawnT=end;drawnSpan=span}}catch(err){console.warn(String(err));R=null;setFlat(true)}
+  card();words(n)}
+
+RANGES.forEach(([name,s])=>{const b=el('button',name);b.onclick=()=>{pin=hot=null;const mid=tEnd-tSpan/2;tEnd=follow?clock():s<tSpan?mid+s/2:tEnd;tSpan=s;clampTo()};$('seg').append(b)});
+PEOPLE.forEach(([name,c],k)=>{const b=el('button');b.className='tile';b.style.setProperty('--c',c);b.append(el('span',name),el('b','0%'));b.title='Show only '+name;b.onclick=()=>{only=only===k?null:k};$('tiles').append(b)});
+$('in').onclick=()=>zoom(.45);$('out').onclick=()=>zoom(2.2);$('now').onclick=()=>{follow=true;tEnd=clock();pin=hot=null};$('flat').onclick=()=>{if(R)setFlat(!flat)};
+$('skip').onclick=()=>{skip=!skip;$('skip').textContent=skip?'Show empty':'Hide empty';$('skip').setAttribute('aria-pressed',skip);hot=pin=null};$('stale').onclick=()=>{if(staleAt){staleAt=0;lastRead=clock();nextCall=clock()+400}else staleAt=clock()-18*M;$('stale').textContent=staleAt?'Bring it back live':'Show it going stale';dirty=true};
+const xy=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+cv.addEventListener('wheel',e=>{e.preventDefault();const u=clamp(timeAt(...xy(e)),0,1);if(Math.abs(e.deltaX)>Math.abs(e.deltaY)){tEnd+=e.deltaX/W*tSpan;hot=null;clampTo()}else zoom(Math.exp(clamp(e.deltaY,-60,60)*.006),u>.94&&follow?1:u)},{passive:false});
+const ptr=new Map();let drag=null,moved=0,downY=0;
+function start(x,y){const p=[...ptr.values()],mid=p.length>1?timeOf((p[0]+p[1])/2):0;drag=p.length>1?{d:Math.max(.03,Math.abs(p[0]-p[1])),s:tSpan,m:(p[0]+p[1])/2,l:mid,t:tEnd-tSpan*(1-mid)}:p.length?{u:p[0],e:tEnd,r:(units(end)-units(end-span))*LEVELS[level]/span}:null}
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);const[x,y]=xy(e);if(!ptr.size){downY=y;moved=0}else moved=1;ptr.set(e.pointerId,rawAt(x,downY));pointer=[0,0];start()};
+cv.onpointermove=e=>{const[x,y]=xy(e);if(!ptr.has(e.pointerId)){if(e.pointerType==='mouse'){hot=barAt(x,y);if(!calm)pointer=[x/W-.5,y/HH-.5]}return}
+  ptr.set(e.pointerId,rawAt(x,downY));const p=[...ptr.values()];
+  if(p.length>1&&drag.d){hot=pin=null;const d=Math.max(.03,Math.abs(p[0]-p[1])),c=(p[0]+p[1])/2;tSpan=clamp(drag.s*drag.d/d,2*M,Y);tEnd=drag.t+tSpan*(1-drag.l-(c-drag.m));clampTo()}
+  else if(drag&&drag.u!==undefined){const du=p[0]-drag.u;if(Math.abs(du)>.015)moved=1;if(moved){hot=pin=null;tEnd=drag.e-du*tSpan*drag.r;clampTo()}}};
+cv.onpointerup=cv.onpointercancel=e=>{const[x,y]=xy(e);ptr.delete(e.pointerId);if(e.type==='pointerup'&&!moved&&!ptr.size){const i=e.pointerType==='touch'&&pin!==null&&barAt(x,y)!==null&&Math.abs(barAt(x,y)-pin)<=1?pin:barAt(x,y);
+  if(i===null)pin=hot=null;else if(pin===i&&level>0){const z=LEVELS[level];tSpan=Math.max(2*M,z);tEnd=BASE+(i+1)*z;pin=hot=null;clampTo()}else pin=hot=i}start()};
+cv.onpointerleave=e=>{if(e.pointerType==='mouse'&&!ptr.size){hot=pin=null;pointer=[0,0]}};
+cv.onkeydown=e=>{const k=e.key;if(k==='+'||k==='=')zoom(.6);else if(k==='-')zoom(1.7);else if(k==='ArrowLeft'||k==='ArrowRight'){tEnd+=(k==='ArrowLeft'?-1:1)*tSpan*.15;clampTo()}else return;e.preventDefault()};
+document.fonts?.load('600 40px Geist').then(()=>dirty=true,()=>{});
+if(window.START_RANGE!==undefined){tSpan=span=RANGES[START_RANGE][1];level=cellLevel=pick(span)}
+try{R=makeRenderer()}catch(err){console.warn(String(err));setFlat(true)}
+size();requestAnimationFrame(frame);
+/*TEST*/
+</script>
+</body>
+</html>

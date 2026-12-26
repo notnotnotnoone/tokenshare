@@ -30,6 +30,10 @@ export function dashboardSnapshot(runtime: Runtime): DashboardSnapshot {
       remainingPct: readingRemaining(reading, now),
     };
   }
+  const pace: DashboardSnapshot["pace"] = {};
+  for (const id of store.quotaReadings.keys()) {
+    pace[id] = { session: runtime.history.data.pace(id, "session", now), weekly: runtime.history.data.pace(id, "weekly", now) };
+  }
   const quotaErrors: Record<string, string> = {};
   for (const provider of state.localProviders) {
     const health = runtime.quota.health(provider.id);
@@ -47,6 +51,7 @@ export function dashboardSnapshot(runtime: Runtime): DashboardSnapshot {
     quotaErrors,
     lenderRemainingPct: state.lenderRemainingPct,
     providerQuotas,
+    pace,
     quotasUrl: `http://127.0.0.1:${port}/quotas`,
     shimPath: runtime.connector,
     t3SettingsPath: defaultT3SettingsPath(runtime.env),

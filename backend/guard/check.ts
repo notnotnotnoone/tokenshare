@@ -139,6 +139,13 @@ const HARMLESS = new Set([
   "TaskOutput", "TaskStop", "TaskUpdate", "TodoWrite", "WebFetch", "WebSearch", "ToolSearch", "Skill",
 ]);
 
+/** What kind of call was refused, for the lender's record. Never what was in it. */
+export function kindOf(tool: string): "file" | "command" | "mention" | "tool" {
+  if (tool === "Bash" || tool === "Monitor") return "command";
+  if (tool === "Agent" || tool === "Task") return "mention";
+  return Object.hasOwn(PATHS, tool) ? "file" : "tool";
+}
+
 /** Why a call may not go ahead, or null if it may. Anything unknown is refused. */
 export function refusal(call: GuardedCall): string | null {
   const { tool, input, cwd, roots } = call;

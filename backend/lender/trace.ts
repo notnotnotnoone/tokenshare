@@ -70,8 +70,24 @@ export class TurnTrace {
   #outside = 0;
   #context = 0;
   #rateLimit = "";
+  #limitReached = false;
   #cancelledAt: number | null = null;
   #ended = false;
+  /** Failed calls that named a place outside the project copy, for a tool that refuses those itself. */
+  readonly refused = { file: 0, command: 0 };
+
+  get tools(): number {
+    return this.#tools;
+  }
+
+  get wasCancelled(): boolean {
+    return this.#cancelledAt !== null;
+  }
+
+  /** The lender's plan had nothing left for this turn. */
+  get limitReached(): boolean {
+    return this.#limitReached;
+  }
 
   /** `waiting` says how many messages have not reached the friend's computer yet. */
   constructor(log: Log, start: TurnStart, waiting: () => number = () => 0, now: () => number = Date.now) {
@@ -151,7 +167,10 @@ export class TurnTrace {
     }
     if (update.status === "completed" || update.status === "failed") {
       this.#calls.delete(id);
-      if (update.status === "failed") this.#failed++;
+      if (update.status === "failed") {
+        this.#failed++;
+        if (call.outside) this.refused[/^(?:execute|bash|shell)$/i.test(call.name) ? "command" : "file"]++;
+      }
       this.#say("Tool call ended", { tool: call.name, status: update.status, ms: now - call.at });
     }
   }
@@ -165,6 +184,8 @@ export class TurnTrace {
     if (typeof cost === "number") this.#say("Tool reported its cost", { threadUsd: cost });
     const limit = objectOf(objectOf(update._meta)?.["_claude/rateLimit"]);
     if (!limit) return;
+    // Paid extra usage carries on where the plan stops.
+    this.#limitReached = limit.status === "rejected" && limit.isUsingOverage !== true && limit.overageStatus !== "allowed";
     const known = details({
       status: textOf(limit.status),
       window: textOf(limit.rateLimitType),

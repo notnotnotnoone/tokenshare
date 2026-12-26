@@ -25,11 +25,13 @@ import {
   type LenderCopies,
 } from "../git/sync";
 import { details, silentLog, type Log } from "../log";
+import type { History } from "../history/store";
 import type { Channel, Network } from "../net/channel";
 import type { Turns } from "../quota/turns";
 import type { Store } from "../store";
 import { findProgram, findTool } from "../tools";
 import type { ActiveSession, BorrowedQuota, Grant, LocalProvider, SharedThread } from "../types";
+import type { BlockedTry } from "../../src/types";
 import { errorText, randomHex, shortName, sleep, withTimeout } from "../util";
 import {
   acpHello,
@@ -41,9 +43,10 @@ import {
   type LenderFrame,
 } from "../wire";
 import { admit, judgeNow, shareEnded } from "./admit";
-import { boxDir, boxEnv, claudeMeta, guardPrompt, guardWorks, hideCommands, makeBox, removeBox, stopOwnServer, type Guard } from "./box";
+import { blockedFile, boxDir, boxEnv, claudeMeta, guardPrompt, guardWorks, hideCommands, makeBox, removeBox, stopOwnServer, type Guard } from "./box";
 import { chosenExtras, NO_EXTRAS, prepareExtras, type SessionExtras } from "./extras";
 import { Meter, RAW_MESSAGE, type Charge, type Tally } from "./meter";
+import { howItEnded, projectName, type Ending } from "./outcome";
 import { TurnTrace } from "./trace";
 
 const NOT_FOUND = -32601;
@@ -62,6 +65,8 @@ export const MAX_SESSIONS_PER_PEER = 8;
 /** A friend who makes new identities would otherwise get the per-friend limit again each time. */
 export const MAX_SESSIONS_PER_GRANT = 32;
 const REVOKE_CHECK_MS = 500;
+/** How often a running turn's cost goes into the history. */
+const PROGRESS_MS = 1_000;
 /** A message that takes longer than this to reach a friend is worth a line in the log. */
 const SLOW_SEND_MS = 2_000;
 /** How much a friend's computer may have waiting here before its session is closed. */
@@ -146,6 +151,8 @@ export interface LenderContext {
   refreshSoon?: () => void;
   /** Told when a session starts or ends, so squad views can update. */
   sessionsChanged?: (grantId: string) => void | Promise<void>;
+  /** Keeps what happened for the lender to look back on. */
+  history?: History;
 }
 
 interface Opening {
@@ -161,6 +168,9 @@ interface Prompt {
   tally: Tally;
   trace: TurnTrace;
   done: boolean;
+  /** Its turn in the history. */
+  past: string | null;
+  toldAt: number;
 }
 
 interface Pending {
@@ -212,6 +222,12 @@ class LenderSession {
   readonly #toolRequests = new Map<string, { name: string | null }>();
   readonly #promptByThread = new Map<string, Prompt>();
   readonly #synced = new Set<string>();
+  /** What the friend calls each project, by copy. */
+  readonly #projects = new Map<string, string | null>();
+  /** Finished turns whose changes haven't gone back yet, by copy. */
+  readonly #unreturned = new Map<string, string>();
+  #blockedRead = 0;
+  #readingBlocked: Promise<void> = Promise.resolve();
   readonly #newNames: string[] = [];
   readonly #meter = new Meter();
   readonly #box: string;
@@ -233,6 +249,7 @@ class LenderSession {
   #cleanupStarted = false;
   /** Why the session is over, for the log. The first reason is the real one. */
   #ending: string | null = null;
+  #endedBy: Ending = "tool";
   #unsent = 0;
   #turnCount = 0;
   #charged = 0;
@@ -277,8 +294,46 @@ class LenderSession {
     return what + details({ session: this.#hello.sessionId, ...fields });
   }
 
-  #endBecause(why: string): void {
-    this.#ending ??= why;
+  #endBecause(why: string, by: Ending = "tool"): void {
+    if (this.#ending !== null) return;
+    this.#ending = why;
+    this.#endedBy = by;
+  }
+
+  /** What the history says about a turn in this copy. */
+  #aboutTurn(name: string, model: string | null) {
+    const grant = this.#liveGrant();
+    return {
+      at: this.#clock(),
+      who: this.#peerId,
+      name: (grant && !grant.direct && grant.borrowerName) || this.#borrowerName,
+      grantId: this.#grantId,
+      providerId: this.#provider.id,
+      tool: this.#provider.displayName,
+      project: this.#projects.get(name) ?? null,
+      model,
+    };
+  }
+
+  #noteBlocked(name: string, kind: BlockedTry["kind"], count: number): void {
+    const { at, who, name: friend, tool, project } = this.#aboutTurn(name, null);
+    if (count > 0) this.#context.history?.blocked({ at, who, name: friend, tool, project, kind, count });
+  }
+
+  /** Takes in what the guard has blocked since last time. */
+  #readBlocked(name: string): Promise<void> {
+    if (!this.#guard || !this.#context.history) return Promise.resolve();
+    return (this.#readingBlocked = this.#readingBlocked.then(async () => {
+      const raw = await fs.readFile(blockedFile(this.#box), "utf8").catch(() => "");
+      const lines = raw.slice(this.#blockedRead).split("\n").slice(0, -1);
+      this.#blockedRead += lines.reduce((sum, line) => sum + line.length + 1, 0);
+      const counts = new Map<BlockedTry["kind"], number>();
+      for (const line of lines) {
+        const kind = /"kind":"(file|command|mention|tool|unreadable)"/.exec(line)?.[1] as BlockedTry["kind"] | undefined;
+        if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      }
+      for (const [kind, count] of counts) this.#noteBlocked(name, kind, count);
+    }));
   }
 
   async run(): Promise<void> {
@@ -357,7 +412,7 @@ class LenderSession {
     if (this.#promptByThread.size === 0) return;
     if (!shareEnded(this.#store.state, this.#liveGrant(), this.#peerId)) return;
     clearInterval(this.#revokeCheck);
-    this.#endBecause("the share was taken back during a turn");
+    this.#endBecause("the share was taken back during a turn", "shareEnded");
     const message = "Your friend has stopped sharing this with you.";
     const quota = this.#currentQuota();
     void this.#send(quota ? { type: "denied", message, quota } : { type: "error", message }).catch(() => {});
@@ -392,6 +447,10 @@ class LenderSession {
       if (pending.prompt) await this.#finishPrompt(pending.prompt, null, false);
     }
     this.#pending.clear();
+    if (this.#endedBy === "connection") {
+      for (const past of this.#unreturned.values()) this.#context.history?.amendTurn(past, "notSentBack");
+    }
+    await this.#readingBlocked;
     await closingCopies;
     await removeBox(this.#box).catch((error) => this.#log.warn("Couldn't remove a session's temporary files", error));
     for (const name of this.#ownedNames) this.#store.foldersInUse.delete(name);
@@ -470,12 +529,12 @@ class LenderSession {
       if ("wake" in next) continue;
       receive = null;
       if (!next.ok) {
-        this.#endBecause(`the connection to the friend was lost (${errorText(next.error)})`);
+        this.#endBecause(`the connection to the friend was lost (${errorText(next.error)})`, "connection");
         this.#log.warn("Couldn't read from a friend's computer", next.error);
         break;
       }
       if (next.value === null) {
-        this.#endBecause("the friend's computer disconnected");
+        this.#endBecause("the friend's computer disconnected", "connection");
         break;
       }
       const parsed = borrowerFrame.safeParse(next.value);
@@ -486,7 +545,7 @@ class LenderSession {
       }
       const frame = parsed.data;
       if (frame.type === "close") {
-        this.#endBecause("the friend's T3 Code closed the session");
+        this.#endBecause("the friend's T3 Code closed the session", "chatClosed");
         break;
       }
       const size = 256 + (frame.type === "acpJsonRpc" ? frame.line.length : 0);
@@ -720,6 +779,7 @@ class LenderSession {
       return { type: "syncAck", ok: false, newCommitOid: null, error: errorText(error) };
     }
     const opening = !this.#copies.has(name);
+    this.#projects.set(name, projectName(frame.gitRemoteUrl));
     this.#gitWorks = !!frame.git;
     try {
       await this.#takeCopy(name);
@@ -749,6 +809,10 @@ class LenderSession {
       return { type: "syncAck", ok: true, newCommitOid: null, error: null };
     } catch (error) {
       const why = error instanceof SyncError ? error.message : errorText(error);
+      // Before the first message of a thread, there is no turn yet that this could have stopped.
+      if (frame.acpSessionId !== null && !this.#closing) {
+        this.#context.history?.failedStart(this.#aboutTurn(name, this.#meter.modelOf(frame.acpSessionId) ?? null), "repo");
+      }
       return { type: "syncAck", ok: false, newCommitOid: null, error: why };
     }
   }
@@ -768,6 +832,8 @@ class LenderSession {
       return { type: "syncAck", ok: false, newCommitOid: null, error: "The project hasn't been synced yet." };
     }
     if (!this.#copies.has(name)) return { type: "syncAck", ok: true, newCommitOid: null, error: null };
+    const past = this.#unreturned.get(name);
+    this.#unreturned.delete(name);
     try {
       const oid = await this.#copiesApi.commit(name);
       let git: GitChange | null = null;
@@ -780,6 +846,7 @@ class LenderSession {
       if (git) this.#log.info(this.#note("Sending what was done in git", { branches: git.branches.length, tags: git.tags.length, pushes: git.pushes.length, unfinished: git.head === null }));
       return { type: "syncAck", ok: true, newCommitOid: oid, error: null, git };
     } catch (error) {
+      if (past) this.#context.history?.amendTurn(past, "notSentBack");
       const why = error instanceof SyncError ? error.message : errorText(error);
       return { type: "syncAck", ok: false, newCommitOid: null, error: why };
     }
@@ -901,7 +968,8 @@ class LenderSession {
         },
         () => this.#unsent,
       );
-      prompt = { key, turnId, thread, name, tally: { streamed: null }, trace, done: false };
+      const past = this.#context.history?.startTurn(this.#aboutTurn(name, this.#meter.modelOf(thread) ?? null)) ?? null;
+      prompt = { key, turnId, thread, name, tally: { streamed: null }, trace, done: false, past, toldAt: 0 };
       this.#promptByThread.set(thread, prompt);
     }
 
@@ -953,7 +1021,9 @@ class LenderSession {
     if (this.#guard && name && params && opensSession(method)) {
       params._meta = claudeMeta(this.#guard, this.#copyRoot(name), this.#box, this.#extras, this.#gitWorks);
     }
-    if (this.#guard && name && method === "session/prompt") guardPrompt(params, this.#copyRoot(name), this.#extras.commands);
+    if (this.#guard && name && method === "session/prompt" && guardPrompt(params, this.#copyRoot(name), this.#extras.commands)) {
+      this.#noteBlocked(name, "mention", 1);
+    }
     await this.#sendToChild(message);
   }
 
@@ -983,6 +1053,18 @@ class LenderSession {
   #runningTally(thread: string): Tally | null {
     const prompt = this.#promptByThread.get(thread);
     return prompt && !prompt.done ? prompt.tally : null;
+  }
+
+  /** Tells the history what a running turn has used, and what was blocked, without waiting for its end. */
+  #noteProgress(thread: string, message: unknown): void {
+    const prompt = this.#promptByThread.get(thread);
+    if (!prompt?.past || prompt.done) return;
+    const update = objectOf(objectOf(objectOf(message)?.params)?.update);
+    if (update?.status === "failed") void this.#readBlocked(prompt.name);
+    const now = this.#clock();
+    if (now - prompt.toldAt < PROGRESS_MS) return;
+    prompt.toldAt = now;
+    this.#context.history?.progress(prompt.past, this.#meter.soFar(thread, prompt.tally));
   }
 
   async #pumpChild(): Promise<void> {
@@ -1043,11 +1125,15 @@ class LenderSession {
     if (method === RAW_MESSAGE) {
       // Only asked for to count what a turn uses. T3 Code never sees it.
       if (thread) this.#meter.observeCall(objectOf(message.params)?.message, this.#runningTally(thread));
+      if (thread) this.#noteProgress(thread, null);
       return;
     }
     if (method !== undefined) {
       if (thread) this.#promptByThread.get(thread)?.trace.observe(message);
-      if (thread) this.#meter.observe(thread, message, this.#runningTally(thread));
+      if (thread) {
+        this.#meter.observe(thread, message, this.#runningTally(thread));
+        this.#noteProgress(thread, message);
+      }
       if (key) {
         let name = thread ? this.#folderOf(thread) : null;
         if (!name && this.#copies.size === 1) name = [...this.#copies.keys()][0];
@@ -1142,12 +1228,27 @@ class LenderSession {
     prompt.trace.ended(response, charge, this.#ending);
     this.#endTurn(prompt.turnId, charge ? safeUsd(charge.estimatedUsd) : 0);
     releasePromptSlot(this.#store, this.#grantId);
+    this.#remember(prompt, response, charge);
+    await this.#readBlocked(prompt.name);
     if (!charge) return;
-    const quota = await this.#recordUsage(charge);
+    const quota = await this.#recordUsage(charge, prompt.past);
     if (quota && sendUpdate && !this.#closing) await this.#send({ type: "quotaUpdate", quota });
   }
 
-  async #recordUsage(charge: Charge): Promise<BorrowedQuota | null> {
+  #remember(prompt: Prompt, response: unknown, charge: Charge | null): void {
+    const { history } = this.#context;
+    if (!history || !prompt.past) return;
+    const { trace, name, past } = prompt;
+    const { end, why } = howItEnded(response, { endedBy: this.#endedBy, cancelled: trace.wasCancelled, limitReached: trace.limitReached });
+    const tokens = charge ? safeCount(charge.inputTokens) + safeCount(charge.outputTokens) + safeCount(charge.cachedTokens) : 0;
+    history.endTurn(past, charge && { usd: safeUsd(charge.estimatedUsd), tokens }, end, why, trace.tools);
+    if (end === "done" && this.#synced.has(name)) this.#unreturned.set(name, past);
+    if (this.#provider.kind === "openCode") {
+      for (const kind of ["file", "command"] as const) this.#noteBlocked(name, kind, trace.refused[kind]);
+    }
+  }
+
+  async #recordUsage(charge: Charge, past: string | null): Promise<BorrowedQuota | null> {
     const input = safeCount(charge.inputTokens);
     const output = safeCount(charge.outputTokens);
     const cached = safeCount(charge.cachedTokens);
@@ -1174,6 +1275,8 @@ class LenderSession {
       usd,
       now,
     );
+    // One id for both, so filling in the history from the ledger can't add it a second time.
+    if (past) record.recordId = past;
     if (!insertRecord(state.ledger, record)) this.#log.warn("Couldn't add a usage record to the ledger");
     await this.#saveState("usage");
     return this.#currentQuota();

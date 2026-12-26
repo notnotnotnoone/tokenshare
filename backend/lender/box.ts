@@ -29,6 +29,9 @@ const GIT_WORKS = `- Git works as usual here. This is your friend's repository, 
 
 const GIT_SNAPSHOT = "- Only files are sent back, not commits, branches or pushes. If they want those, tell them to update TokenShare.";
 
+/** Where the guard notes what it blocked. Outside every folder the friend's tool may use. */
+export const blockedFile = (box: string) => join(box, "blocked.jsonl");
+
 export const boxDir = (dataDir: string, sessionId: string) => join(dataDir, "boxes", sessionId);
 
 /** Names that carry a login. The tool's own are kept, or it couldn't sign in. */
@@ -145,7 +148,7 @@ export function claudeMeta(guard: Guard, root: string, box: string, extras: Sess
                   {
                     type: "command",
                     command: guard.node,
-                    args: [guard.script, root, join(box, "tmp"), ...extras.plugins, ...extras.allow.map((tool) => `--allow=${tool}`)],
+                    args: [guard.script, root, join(box, "tmp"), ...extras.plugins, ...extras.allow.map((tool) => `--allow=${tool}`), `--record=${blockedFile(box)}`],
                     timeout: 30,
                   },
                 ],
@@ -165,20 +168,29 @@ type Json = Record<string, unknown>;
 const objectOf = (value: unknown): Json | null =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : null;
 
-/** Rewrites what a friend typed so it can't reach past the guard: commands and `@` files skip its checks. */
-export function guardPrompt(params: unknown, root: string, shared: readonly string[] = []): void {
+/**
+ * Rewrites what a friend typed so it can't reach past the guard: commands and `@` files skip its checks.
+ * Returns whether it named a file outside the project.
+ */
+export function guardPrompt(params: unknown, root: string, shared: readonly string[] = []): boolean {
   const parts = objectOf(params)?.prompt;
-  if (!Array.isArray(parts)) return;
+  if (!Array.isArray(parts)) return false;
+  let outside = false;
+  const inside = (text: string) => {
+    const safe = withoutOutsideMentions(text, root);
+    if (safe !== text) outside = true;
+    return safe;
+  };
   const plain = (text: string) => {
     const command = /^\s*\/([^\s/]+)(?=\s|$)/.exec(text)?.[1];
-    const safe = withoutOutsideMentions(text, root);
+    const safe = inside(text);
     return command === undefined || COMMANDS.has(command) || shared.includes(command) ? safe : `(Typed as a message. Commands like this aren't available on a shared plan.) ${safe}`;
   };
   for (const each of parts) {
     const part = objectOf(each);
     if (!part) continue;
     if (typeof part.text === "string") part.text = plain(part.text);
-    if (typeof part.uri === "string") part.uri = withoutOutsideMentions(part.uri, root);
+    if (typeof part.uri === "string") part.uri = inside(part.uri);
     const resource = objectOf(part.resource);
     if (!resource) continue;
     if (typeof resource.blob === "string" && !/^(?:image\/|application\/pdf)/i.test(String(resource.mimeType ?? ""))) {
@@ -186,9 +198,10 @@ export function guardPrompt(params: unknown, root: string, shared: readonly stri
       resource.text = Buffer.from(resource.blob, "base64").toString("utf8");
       delete resource.blob;
     }
-    if (typeof resource.text === "string") resource.text = withoutOutsideMentions(resource.text, root);
-    if (typeof resource.uri === "string") resource.uri = withoutOutsideMentions(resource.uri, root);
+    if (typeof resource.text === "string") resource.text = inside(resource.text);
+    if (typeof resource.uri === "string") resource.uri = inside(resource.uri);
   }
+  return outside;
 }
 
 /** Offers the friend only the commands that will work. */

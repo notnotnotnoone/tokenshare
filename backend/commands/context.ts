@@ -1,5 +1,6 @@
 // What every command may use: this computer's saved state, network, and running parts.
 import type { Daemon } from "../daemon/server";
+import type { History } from "../history/store";
 import type { Host } from "../host";
 import type { Log } from "../log";
 import type { Network } from "../net/channel";
@@ -20,6 +21,7 @@ export interface Runtime {
   readonly cli: string;
   readonly turns: Turns;
   readonly quota: QuotaReader;
+  readonly history: History;
   peer: PeerContext;
   readonly now: () => number;
   readonly daemon: Daemon;

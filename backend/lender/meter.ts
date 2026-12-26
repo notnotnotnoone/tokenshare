@@ -197,6 +197,14 @@ export class Meter {
     }
   }
 
+  /** What a running turn comes to so far. Zero for a tool that only says so at the end. */
+  soFar(thread: string, tally: Tally): { usd: number; tokens: number } {
+    const usage = usageOfCalls(tally) ?? tally.streamed;
+    const [total, billed] = [this.#total.get(thread), this.#billed.get(thread)];
+    const rise = total === undefined || billed === undefined || total < billed ? 0 : total - billed;
+    return { usd: usage?.estimatedUsd || rise, tokens: usage ? totalTokens(usage) : 0 };
+  }
+
   /** What a finished turn is charged. `response` is null when the tool never answered. */
   settle(thread: string, tally: Tally, response: unknown): Charge | null {
     const answered = response === null ? null : extractUsage(response, { model: this.#models.get(thread) });

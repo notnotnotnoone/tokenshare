@@ -280,4 +280,169 @@ export interface DashboardSnapshot {
   offers: Offer[];
   /** Chosen skills and connectors, by a peer id, `code:<name>` or `everyone:<squad id>`. */
   extras: Record<string, string[]>;
+  /** Whether each limit will last until it resets, by local provider id. */
+  pace?: Record<string, Record<PlanWindow, Pace>>;
+}
+
+/* What happened on your plans, kept after closing. Times are in milliseconds. */
+
+/** A friend's peer id, "you", or "closed" for what was used while TokenShare couldn't see. */
+export type Who = string;
+
+export interface HistoryPerson {
+  who: Who;
+  name: string;
+}
+
+/** "unknown" is for turns from before the history was kept. */
+export type TurnEnd = "running" | "done" | "stopped" | "failed" | "unknown";
+
+export type TurnReason =
+  /** The friend pressed stop. */
+  | "stoppedByFriend"
+  /** The friend's T3 Code closed the chat during the turn. */
+  | "chatClosed"
+  /** You stopped sharing during the turn. */
+  | "shareEnded"
+  | "connection"
+  /** The project couldn't be fetched, so the turn never started. */
+  | "repo"
+  /** The turn finished but its changes never reached the friend. */
+  | "notSentBack"
+  | "planEmpty"
+  | "signedOut"
+  /** Your TokenShare closed or the computer stopped. */
+  | "appClosed"
+  /** The tool stopped or answered with an error. */
+  | "tool"
+  /** The model declined, or ran into its own length limit. */
+  | "refused"
+  | "cutShort";
+
+/** One turn a friend ran on your computer. */
+export interface PastTurn {
+  id: string;
+  at: number;
+  /** How long it took, or null when that wasn't recorded or it is still running. */
+  ms: number | null;
+  who: Who;
+  name: string;
+  grantId: string;
+  providerId: string;
+  tool: string;
+  project: string | null;
+  model: string | null;
+  usd: number;
+  tokens: number;
+  /** How many steps (tool calls) it took. */
+  steps: number | null;
+  end: TurnEnd;
+  why: TurnReason | null;
+}
+
+export interface TurnQuery {
+  who: Who | null;
+  providerId: string | null;
+  /** Turns running at any moment from `from` up to `to`. */
+  from: number | null;
+  to: number | null;
+  /** Only failed and stopped ones. */
+  wasted: boolean;
+  /** Skips this many, newest first. */
+  skip: number;
+  limit: number;
+}
+
+export interface TurnTotals {
+  turns: number;
+  usd: number;
+  tokens: number;
+}
+
+export interface TurnPage {
+  turns: PastTurn[];
+  /** How many match in all, and what they came to. Not affected by `skip`, `limit` or `wasted`. */
+  all: TurnTotals;
+  /** The failed and stopped ones among those, in total and by reason, most expensive first. */
+  wasted: TurnTotals & { reasons: (TurnTotals & { why: TurnReason; end: "stopped" | "failed" })[] };
+  /** Everyone who ever ran a turn here, for the filter. */
+  people: HistoryPerson[];
+}
+
+/** A try to leave the shared project that was blocked. What it was after is never recorded. */
+export interface BlockedTry {
+  at: number;
+  who: Who;
+  name: string;
+  tool: string;
+  project: string | null;
+  /** "file" and "command" reached outside the project, "mention" attached a file from outside, "tool" isn't lent. */
+  kind: "file" | "command" | "mention" | "tool" | "unreadable";
+  /** How many like it in the same turn. */
+  count: number;
+}
+
+export interface SplitPart {
+  who: Who;
+  name: string;
+  /** Points of the limit, so percent of the whole. */
+  points: number;
+  usd: number;
+  turns: number;
+}
+
+/** Who used one of your limits since it last reset. */
+export interface LimitSplit {
+  window: PlanWindow;
+  from: number;
+  resetsAt: number | null;
+  readAt: number;
+  used: number;
+  /** Largest first. The points add up to `used`. "you" is what is left over, so an estimate. */
+  parts: SplitPart[];
+}
+
+/**
+ * How long a limit will last at the current pace. "unknown" means there isn't enough to go on, and "idle"
+ * that nothing was used lately.
+ */
+export interface Pace {
+  status: "unknown" | "idle" | "lasts" | "runsOut" | "empty";
+  /** Points an hour, by everyone and by you alone. */
+  perHour: number;
+  yours: number;
+  /** When it runs out, for "runsOut". */
+  at: number | null;
+  /** How far back it looked. */
+  overMs: number;
+}
+
+export interface UsageQuery {
+  providerId: string;
+  from: number;
+  to: number;
+  /** "fine" is exact to 10 seconds and only kept for about a month. "hour" goes back as far as there is anything. */
+  detail: "fine" | "hour";
+}
+
+/** What was used over time, for the chart. */
+export interface UsageRows {
+  providerId: string;
+  /** Points of the weekly limit, or dollars for a plan whose limits can't be read. */
+  unit: "percent" | "usd";
+  /** People in `rows`, by index. "you" is always the first. */
+  people: HistoryPerson[];
+  /** [start, length in ms, index into people, amount], with the amount spread evenly over the length. */
+  rows: [number, number, number, number][];
+  /** Stretches in [from, to) nobody was watching, so what happened isn't known. Never the same as nothing used. */
+  blind: [number, number][];
+  /** When the first thing was recorded, or null if nothing has been. */
+  since: number | null;
+  /** From here on the rows are worked out from cost, until the weekly limit moves again. */
+  estimatedFrom: number | null;
+  readAt: number | null;
+  callAt: number | null;
+  /** When the weekly limit resets, to line weeks up with. */
+  weekEndsAt: number | null;
+  running: { who: Who; name: string; at: number; usd: number }[];
 }

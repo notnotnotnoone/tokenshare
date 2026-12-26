@@ -64,7 +64,7 @@ describe("a friend's session", () => {
       claudeCode: {
         options: {
           settingSources: [], strictMcpConfig: true,
-          settings: { hooks: { PreToolUse: [{ hooks: [{ command: "node", args: ["guard.cjs", "/copy", join("/box", "tmp")] }] }] } },
+          settings: { hooks: { PreToolUse: [{ hooks: [{ command: "node", args: ["guard.cjs", "/copy", join("/box", "tmp"), `--record=${join("/box", "blocked.jsonl")}`] }] }] } },
         },
       },
     });
