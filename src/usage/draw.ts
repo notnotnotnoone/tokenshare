@@ -135,20 +135,27 @@ function pinsFor({ scene, axis, end, span, now }: Shown): Pin[] {
   return [...scene.gaps.filter((g) => g.folded >= 0.6).sort((a, b) => b.b - b.a - (a.b - a.a)).map(gap), ...holes.sort((a, b) => wide(b) - wide(a))];
 }
 
-/** Labels for folded and unknown stretches, placed so none sits on another. */
+/** The rest keep their mark on the floor. More than this and the labels hide the picture. */
+const MOST_PINS = 2;
+
+/** Labels for the longest folded and unknown stretches, placed so none sits on another. */
 function drawPins(g: CanvasRenderingContext2D, shown: Shown, camera: Camera, dim: boolean): void {
   const { frame, theme } = shown;
   const put: [number, number, number][] = [];
   g.textAlign = "center";
   for (const pin of pinsFor(shown)) {
+    if (put.length >= MOST_PINS) break;
     const x = (Math.max(-frame.half, pin.x0) + Math.min(frame.half, pin.x1)) / 2;
     if (pin.x1 < -frame.half || pin.x0 > frame.half) continue;
-    const top = project(camera, [x, HEIGHT, -DEPTH], frame);
+    // Just above what stands around it.
+    const near = shown.scene.rows.filter((row) => Math.abs(row.x - x) < 1.2).map((row) => row.cell.shown.reduce((sum, v) => sum + Math.max(0, v), 0));
+    const high = HEIGHT * Math.min(1, Math.max(0.2, ...near));
+    const top = project(camera, [x, high, -DEPTH], frame);
     const base = project(camera, [x, 0, 0], frame);
     g.font = font(500, 12);
     const w = Math.max(48, g.measureText(pin.text).width);
     // One that would sit on another moves up, or slides along. With no room left it keeps only its mark on the floor.
-    const y0 = Math.min(top[1], project(camera, [x, HEIGHT, DEPTH], frame)[1]) - 34;
+    const y0 = Math.min(top[1], project(camera, [x, high, DEPTH], frame)[1]) - 34;
     const free = (X: number, Y: number) => Y > frame.top - 26 && X - w / 2 > 8 && X + w / 2 < frame.width - 8 && !put.some((p) => Math.abs(p[0] - X) < (p[2] + w) / 2 + 10 && Math.abs(p[1] - Y) < 33);
     let at: [number, number] | null = null;
     for (const dy of [0, -34, -68]) {
@@ -183,8 +190,12 @@ export function drawOverlay(g: CanvasRenderingContext2D, shown: Shown, camera: C
   g.font = font(500, 12);
   g.fillStyle = theme.mu;
   g.textAlign = "right";
+  const ends = [0, 1].map((q) => project(camera, [-frame.half - 0.12, HEIGHT * q, DEPTH], frame));
+  g.globalAlpha = 0.35;
+  g.fillRect(Math.max(38, ends[0][0] - 4) + 5, ends[1][1], 1, ends[0][1] - ends[1][1]);
+  g.globalAlpha = 1;
   for (const q of [0, 1]) {
-    const p = project(camera, [-frame.half - 0.12, HEIGHT * q, DEPTH], frame);
+    const p = ends[q];
     g.fillText(scaleText(scene.scale * q, unit), Math.max(38, p[0] - 4), p[1] + 4);
   }
   drawPins(g, shown, camera, dim);

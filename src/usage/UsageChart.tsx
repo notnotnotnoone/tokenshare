@@ -127,7 +127,10 @@ export function UsageChart({
             >
               <span>{person.name}</span>
               <b>{person.share}%</b>
-              <i aria-hidden="true" />
+              <i aria-hidden="true">
+                <span>{person.name}</span>
+                <b>{person.share}%</b>
+              </i>
             </button>
           ))}
         </div>

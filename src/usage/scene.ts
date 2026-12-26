@@ -11,8 +11,11 @@ export const MAX_SHEETS = 160;
 export const MAX_PEOPLE = 8;
 /** The fewest quiet bars worth folding, by level. Unused weeks were lost quota, so they never fold. */
 const FOLD_AFTER = [6, 3, 4, 3, 3, 3, Infinity];
-const NICE_PERCENT = [0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2, 3, 5, 10, 15, 20, 30, 50, 100];
+const NICE_PERCENT = [0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 0.8, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100];
 const NOTHING = 1e-9;
+
+/** What a quiet bar keeps, so the row still reads as time. */
+const SLIVER = 0.012;
 
 export interface Gap {
   /** The first bar in it, and the one after the last. */
@@ -50,7 +53,7 @@ export interface Hole {
 }
 
 export interface Scene {
-  /** Three texels per sheet: four cumulative tops, four more, then x, height off the floor and glow. */
+  /** Three texels per sheet: four cumulative tops, four more, then x, height off the floor, glow and own height. */
   texels: Float32Array;
   rows: SheetRow[];
   bars: Map<number, Bar>;
@@ -161,6 +164,8 @@ export function makeScene(): Scene {
       };
       const quiet = (i: number) => !used(i) && (bars.get(i)?.unknown ?? 1) < 0.001;
 
+      // Only a week of a plan has a whole to be a part of. There the empty part is what went unused.
+      const whole = axis.level === WEEK_LEVEL && data.unit === "percent";
       scene.scale = axis.level === WEEK_LEVEL && data.unit === "percent" ? 100 : niceScale(Math.max(0, ...[...bars.values()].map(value)), data.unit);
 
       const who = slots.map((slot) => slot.key).join();
@@ -286,6 +291,7 @@ export function makeScene(): Scene {
         scene.texels[at] = x;
         scene.texels[at + 1] = cell.lift - (1 - cell.up) * (HEIGHT + 0.75);
         scene.texels[at + 2] = cell.lift * 1.2;
+        scene.texels[at + 3] = whole ? 1 : Math.min(1, Math.max(SLIVER, top));
       }
       scene.rows = rows;
       scene.holes = holes;

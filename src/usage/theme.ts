@@ -30,11 +30,7 @@ export function readTheme(element: Element, colors: string[]): Theme {
     const [r, gr, b] = g.getImageData(0, 0, 1, 1).data;
     return [(r / 255) ** GAMMA, (gr / 255) ** GAMMA, (b / 255) ** GAMMA];
   };
-  const resolve = (color: string) => {
-    const name = /^var\((--[\w-]+)\)$/.exec(color)?.[1];
-    return name ? token(name) : color;
-  };
-  const people = colors.map(resolve);
+  const people = colors.map((color) => color.replace(/var\((--[\w-]+)\)/g, (_, name: string) => token(name)));
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
   const wall = linear(token("--wall"));
   return {
@@ -45,13 +41,12 @@ export function readTheme(element: Element, colors: string[]): Theme {
     wall,
     floor: wall.map((v) => v * (dark ? 1.25 : 0.97)) as Rgb,
     ink: linear(token("--fg")),
-    // Glass thins a color out, so each sheet takes the middle of its person's two shades. "Nobody's" gray
-    // is the empty color, which as glass would pass for an unused part, so it is darkened.
+    // Glass thins a color out, so it is made purer first. "Nobody's" gray is the empty color, which as
+    // glass would pass for an unused part, so it is darkened.
     paint: colors.map((color, i) => {
-      const second = color === "var(--dim)" ? "--mu" : `${/^var\((--[\w-]+)\)$/.exec(color)?.[1]}-2`;
-      const a = linear(people[i]);
-      const b = linear(token(second) || people[i]);
-      return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+      const c = linear(color === "var(--dim)" ? token("--mu") : people[i]);
+      const gray = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+      return c.map((v) => Math.min(1, Math.max(0.01, gray + (v - gray) * (dark ? 1.1 : 1.35)))) as Rgb;
     }),
   };
 }

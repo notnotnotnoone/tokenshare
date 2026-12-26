@@ -9,12 +9,17 @@ export interface Slot {
   /** A person's `who`, or "others". */
   key: string;
   name: string;
-  /** A CSS color, such as "var(--lime)". */
+  /** A CSS color made from the person's own, such as "var(--lime)". */
   color: string;
   members: Who[];
 }
 
-const cssColor = (who: Who, name: string) => (whoColor({ who, name }) as Record<string, string>)["--a"];
+/** A deep mix of a person's two shades. The lighter one alone looks washed out as glass. */
+function cssColor(who: Who, name: string): string {
+  const color = (whoColor({ who, name }) as Record<string, string>)["--a"];
+  const token = /^var\((--[\w-]+)\)$/.exec(color)?.[1];
+  return !token || who === "closed" ? color : `color-mix(in oklab, var(${token}) 25%, var(${token}-2))`;
+}
 
 /** `totals` ranks the friends. Anyone with nothing recorded gets no tile, except you. */
 export function makeSlots(names: Map<Who, string>, totals: Map<Who, number>): Slot[] {

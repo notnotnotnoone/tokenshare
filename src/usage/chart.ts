@@ -356,14 +356,18 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
       const d: Vec = ray(camera, x, y, frameBox);
       let near = Infinity;
       let found: { i: number; k: number } | null = null;
+      let above: { i: number; k: number } | null = null;
+      let aboveAt = Infinity;
       for (const row of scene.rows.slice(0, MAX_SHEETS)) {
         const t = (row.x - camera.ro[0]) / d[0];
         const h = camera.ro[1] + d[1] * t;
         if (t < 0 || t > near || row.cell.up < 0.7 || h <= 0 || h >= HEIGHT || Math.abs(camera.ro[2] + d[2] * t) >= DEPTH) continue;
-        near = t;
-        found = { i: row.i, k: slotAt(row.cell.shown, h / HEIGHT) };
+        const k = slotAt(row.cell.shown, h / HEIGHT);
+        // Glass that can be seen comes before the empty space over a bar in front of it.
+        if (k >= 0) [near, found] = [t, { i: row.i, k }];
+        else if (t < aboveAt) [aboveAt, above] = [t, { i: row.i, k }];
       }
-      if (found) return found;
+      if (found || above) return found ?? above;
     }
     // A stretch with no data has no sheet, but can still be looked at.
     const at = (across(x, y) * 2 - 1) * HALF;

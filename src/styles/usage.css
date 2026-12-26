@@ -200,7 +200,7 @@
     padding: 6px 6px 0 0;
     font-size: clamp(56px, 13vh, 104px);
     font-weight: 600;
-    letter-spacing: -0.07em;
+    letter-spacing: -0.055em;
     line-height: 0.78;
   }
 
@@ -273,25 +273,18 @@
   }
 
   .usage-person {
+    position: relative;
     display: grid;
     align-content: center;
     min-width: 0;
+    overflow: hidden;
     height: 62px;
     padding: 8px 12px;
     border-radius: 14px;
-    background: var(--c);
-    color: var(--ink);
+    background: var(--track);
     line-height: 1.2;
     text-align: left;
     transition: opacity 0.15s;
-  }
-
-  .usage-person.closed {
-    color: var(--fg);
-  }
-
-  .usage-person.others {
-    color: var(--bg);
   }
 
   .usage-person span {
@@ -309,13 +302,27 @@
     line-height: 1;
   }
 
-  /* The share of everything used, as a meter along the bottom. */
+  /* The tile fills up with the share of everything used. The words are there twice, so they can be read on both parts. */
   .usage-person i {
-    display: block;
-    height: 4px;
-    margin-top: 5px;
-    border-radius: 2px;
-    background: linear-gradient(90deg, currentColor var(--v), color-mix(in srgb, currentColor 20%, transparent) var(--v));
+    position: absolute;
+    inset: 0;
+    display: grid;
+    align-content: center;
+    padding: inherit;
+    background: var(--c);
+    clip-path: inset(0 calc(100% - var(--v)) 0 0);
+    color: var(--ink);
+    font-style: normal;
+    transition: clip-path 0.25s var(--ease);
+  }
+
+  .usage-person.closed i {
+    background: color-mix(in srgb, var(--mu) 45%, var(--track));
+    color: var(--fg);
+  }
+
+  .usage-person.others i {
+    color: var(--bg);
   }
 
   .usage-person.off {
@@ -415,11 +422,6 @@
 
   .usage-person b {
     font-size: 17px;
-  }
-
-  .usage-person i {
-    height: 3px;
-    margin-top: 4px;
   }
 
   .usage-foot {
