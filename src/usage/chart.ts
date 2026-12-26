@@ -1,6 +1,6 @@
 // The chart itself: two canvases, the loop that moves them, and the mouse, touch and keys.
 // It only draws while something is moving. When all is still it sleeps until time has visibly passed.
-import type { ActivityFilter } from "../lib/history";
+import { isFriend, type ActivityFilter } from "../lib/history";
 import { DEPTH, fitCamera, HEIGHT, project, ray, type Camera, type Frame, type Vec } from "./camera";
 import { drawFlat, drawOverlay, flatX, FLAT_LEFT, FLAT_RIGHT, printFloor, type Shown } from "./draw";
 import { DAY, HOUR, HOUR_LEVEL, makeAxis, pickLevel, WEEK_LEVEL, YEAR, type Axis } from "./levels";
@@ -376,8 +376,8 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
   function open(i: number, k: number) {
     const axis = axisFor(levelNow(), Date.now());
     const slot = slots[k];
-    // "While closed" has no turns, and "Others" is more than one person.
-    const who = slot && slot.key !== OTHERS && slot.key !== "closed" ? slot.members[0] : undefined;
+    // Only friends have turns here, and "Others" is more than one person. For the rest, everyone's are shown.
+    const who = slot && slot.key !== OTHERS && isFriend(slot.key) ? slot.key : undefined;
     onOpen({ from: axis.start(i), to: axis.start(i + 1), ...(who ? { who } : {}) });
   }
 
@@ -595,7 +595,7 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
       const totals = sums(next.rows, -Infinity, Infinity, (name) => index.get(name) ?? -1, who.length);
       const made = makeSlots(next.names, new Map(who.map((name, i) => [name, totals[i]])));
       // Keeps the order people already have, so nothing swaps places while you look.
-      const same = made.length === slots.length && made.every((slot) => slots.some((old) => old.key === slot.key));
+      const same = made.length === slots.length && made.every((slot) => slots.some((old) => old.key === slot.key && old.name === slot.name && old.members.length === slot.members.length));
       if (!same || !theme) {
         slots = made;
         slotOf = slotLookup(slots);

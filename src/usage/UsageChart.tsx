@@ -83,7 +83,7 @@ export function UsageChart({
               </p>
             )}
             {shown.note && <p className="note">{shown.note}</p>}
-            {shown.sum?.label !== "No data" && <p className="hint">Click or press Enter to see the turns</p>}
+            {shown.sum?.label !== "No data" && <p className="hint">Click or press Enter to see friends' turns</p>}
           </>
         )}
       </div>
