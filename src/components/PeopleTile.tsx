@@ -178,6 +178,7 @@ function OfferCard({ offer, onAnswer }: { offer: Offer; onAnswer: PeopleActions[
           {offer.lenderName} wants to share {joinNames(offer.tools)}
         </strong>
         <p>{offerText(offer)}</p>
+        <p className="text-[12px]">They see your project's name, when you use it and what it costs.</p>
       </div>
       <div className="flex gap-2">
         <button type="button" className="btn" disabled={busy} onClick={() => void answer(false)}>

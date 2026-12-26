@@ -158,10 +158,12 @@ For someone you don't want to invite, the **…** menu on the board has **Make a
 
 Everything about your quota in one place:
 
-- **Your plan** shows your 5-hour session limit and your weekly limit as separate bars, and the floor where friends get stopped. It warns you when your own use eats into what you promised.
+- **Your plan** shows your 5-hour session limit and your weekly limit as separate bars, and the floor where friends get stopped. What each friend may still use is marked in their color. It isn't set aside, so TokenShare warns you before your own use runs into it, and shows stripes once it has. Under each limit it says whether it will last until it resets at the current pace. **Where did it go?** splits both limits by person.
 - **The people tile** lists everyone in your squad: how much they have left on their own plan, what you get from them, what they get from you, and anything waiting for an answer. Click someone for the details, or to stop sharing.
 - **Live** shows who is running on your plan right now, with turns, tokens and estimated spend.
 - **Used by friends** and **Next resets** show your total and when each friend's limit resets.
+- **Usage** shows who used your plan over time, from a year down to 2 minutes. Click a bar for the turns behind it.
+- **Activity** lists every turn friends ran on your computer, also after TokenShare was closed: who, which project, when, how long, what it cost and how it ended. Failed and stopped turns are added up apart, with a plain reason for each. It also shows when something tried to leave the shared project and was blocked.
 - **Squad ledger** ranks the group by what they lent and took. It is the one place the app lets its hair down.
 
 Limits are set per share in the Share sheet:
@@ -189,11 +191,14 @@ The safety floor for a friend is checked against this number for the tool you ar
 
 **How percent shares are counted.** Tools don't report what one turn costs as a percentage of your plan, so TokenShare watches your limit move. Whatever it rises by while a friend is running counts as theirs. If you use the same tool at the same moment, some of your use is counted as theirs, so a friend can get a little less than you offered. A turn already running is allowed to finish, so the last one can go over.
 
+**Who used what is partly worked out.** TokenShare knows what each friend's turn cost, and sees your limits move. "You" is what is left over, so it is an estimate. What was used while TokenShare was closed is shown apart, because nobody can tell whose it was.
+
 ## What you're agreeing to
 
 Sharing here is generous, and it trusts people. Read this before you send a code.
 
 - **Their prompts run on your computer, using your plan.** Claude is told to stay in the copy of their project, and TokenShare checks each file and command before it runs and blocks what names anything outside it. Your own Claude setup (`CLAUDE.md`, plugins, hooks, claude.ai connectors such as Gmail) isn't loaded, and git, GitHub and npm are signed out.
+- **The lender sees which projects you use their plan for.** TokenShare keeps the name of the project, when each turn ran, how long it took, what it cost, how it ended, and that something was blocked. It doesn't note messages, commands or file names. This stays on the lender's computer, in `~/.tokenshare/history`.
 - **They can use some of your skills.** A few well-known design and coding skills, and 21st.dev if you have it connected, are on to begin with. Open a friend, or **Everyone** in a squad, to pick which. Skills are copied for each session, so a friend can read the ones you share but can't change yours. 21st.dev uses your account, without the parts that spend credits or publish.
 - **That is a guard, not a sandbox.** It reads commands before they run, but can't see what a script does once it is running, and that script can open any file your account can. The borrower answers the tool's permission prompts. Only share with people you trust.
 - **Other tools are held less tightly.** OpenCode is set to refuse files and shell commands that name folders outside the project, but its rules are simpler and it still loads your own OpenCode config. A custom tool is only signed out of git, GitHub and npm.

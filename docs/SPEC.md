@@ -57,11 +57,12 @@ All source is TypeScript (ES modules, strict) except the React JSX UI and small 
 * `backend/` — backend with **no Electron imports**, usable in Node and Electron:
   * `types.ts`, `wire.ts`, `util.ts`, `log.ts`, `redact.ts`, `store.ts`, `host.ts`, `launcher.ts`, `backend.ts` — shared zod schemas, wire messages, storage/migration, redaction, launcher scripts and lifecycle wiring.
   * `domain/` — pure policy and data logic: `grant.ts`, `ticket.ts` (`TS-`/`SQ-` code encoding), `quotas.ts` (T3 quota payload), `squad.ts` (signed member records), `direct.ts` (shares sent to people: who may use them, when they start, T3 Code entries), `scoreboard.ts` (usage records, caps, leaderboard).
-  * `quota/` — `readings.ts` (T3 snapshot and Claude CLI parsing, reset detection, freshness), `reader.ts` (reads T3 cache, probes `claude get_usage`, refresh backoff), `turns.ts` (charges plan-share usage from readings).
+  * `quota/` — `readings.ts` (T3 snapshot and Claude CLI parsing, freshness), `resets.ts` (reset detection), `reader.ts` (reads T3 cache, probes `claude get_usage`, refresh backoff), `turns.ts` (charges plan-share usage from readings).
+  * `history/` — `data.ts` (turns, who used what when, limit split, pace; no Node imports, so sample data runs on it too), `store.ts` (keeps it on disk).
   * `git/` — `borrower.ts` (snapshot upload, apply), `lender.ts` (bare cache + worktree per thread, safe git config), `lender` copies, `apply.ts` (per-file atomic apply, conflicts, backup ref), `workspace.ts` (the git repository the tool sees in a copy), `adopt.ts` (takes its commits, branches and pushes into the borrower's repository), `remote.ts`, `run.ts`, `sync.ts`.
   * `acp/` — `messages.ts` (shared-request filtering, path mapping), `runner.ts` (spawns the local ACP tool).
   * `tools/` — `find.ts`, `locate.ts`, `check.ts`, `session.ts`, `helper.ts` (Claude add-on download/update), `runner.ts`, `types.ts`.
-  * `lender/` — `admit.ts` (grant admission and policy checks), `meter.ts` (token/cost extraction), `session.ts` (one borrower session on the lender's tool: parallel worktrees, path swapping, pre/post-turn sync, usage recording), `box.ts` (what keeps a session to its project), `extras.ts` (the lender's skills and connectors a friend may use).
+  * `lender/` — `admit.ts` (grant admission and policy checks), `meter.ts` (token/cost extraction), `session.ts` (one borrower session on the lender's tool: parallel worktrees, path swapping, pre/post-turn sync, usage recording), `outcome.ts` (how a turn ended and why), `box.ts` (what keeps a session to its project), `extras.ts` (the lender's skills and connectors a friend may use).
   * `guard/` — `check.ts` (is a tool call, command or `@` file inside the project?), `main.ts` (bundled to `dist-app/guard.cjs`, run by Claude Code before each tool call).
   * `peer/` — `node.ts`, `serve.ts`, `client.ts`, `direct.ts` (offers and answers), `plans.ts` (what members have left), `shares.ts`, `ledger.ts`, `sync.ts`, `guard.ts`, `context.ts` — Iroh control/ACP serving, ping/gossip/squad sync, signed own member records.
   * `net/` — `channel.ts` (`Network`, `Channel`), `iroh.ts`, `memory.ts` (tests), `lines.ts`.
@@ -127,6 +128,19 @@ TokenShare's data folder is `~/.tokenshare` (or `$TOKENSHARE_HOME`). `backend/st
 * Other files/folders under the data folder: `logs/tokenshare.log` (redacted log), `logs/connector.log` (the borrower's connectors, same rules), `bin/` (launchers), `tools/claude/<version>/` (add-on), `worktrees/<session-id>/` (active copies), `boxes/<session-id>/` (temporary files of active sessions), `repos/<hash>.git/` (cached bare clones), and the folder lock (`app.sock` or named pipe).
 
 The Electron shell (`electron/main.ts`) runs one instance, creates one 980x680 window (minimum 780x540), a tray icon with Open/Quit, close-to-tray when `state.keepRunning` is true, and optional start-with-the-computer (`--hidden` starts without showing the window). `TOKENSHARE_HOME` also moves Electron's own `userData` to `<dataDir>/electron` so isolated copies can run side by side. The renderer is sandboxed with context isolation, no Node integration, `webSecurity`, a strict CSP header, blocked non-app navigation/downloads and permission prompts limited to clipboard access. IPC accepts only calls from the app's own main frame page and validates command names and argument shapes. Startup failures show an error box pointing at the log. Linux and Intel macOS are not supported targets.
+
+### 4.2.4 History
+Kept on the lender's computer in `<dataDir>/history/`, apart from `state.json`, so neither can damage the other. Files are only added to, one JSON value a line; a line that can't be read is skipped and the rest is used.
+
+* `turns-YYYY-MM.jsonl`: friends' turns. A turn is written when it starts, every minute while it runs and when it ends; its last line counts. One still running at startup was cut off by a crash. Its id is also the id of its usage record, so turns from before the history was kept can be filled in from the ledger once.
+* `detail-YYYY-MM-DD.jsonl`: use in 10-second steps (`{"u": [at, ms, provider, who, usd, tokens, session points, weekly points]}`) and plan readings (`{"r": …}`). Rows only ever add up. After 31 days a day is added up by the hour into `hours.jsonl` and its file removed, or renamed to `.damaged` if some of it couldn't be read.
+* `blocked.jsonl`: blocked tries to leave a project. The guard writes the time and kind to a file in the session's box, outside the folders the friend's tool may use.
+
+Prompts, commands, file names and chat contents are never written. New lines are saved every 5 seconds and on closing; a failed save is tried again and never stops a turn.
+
+**Who used what.** Each rise of a limit is shared among friends by what their turns cost since it last moved, at most 100 points a dollar, and the rest is the lender's. The weekly limit moves too rarely for that, so its rise is split the way the 5-hour limit was since its last move. What rose over more than 15 minutes without a reading counts as "closed". After the last weekly move, use is worked out from cost at the rate of the last 7 days, and the answer says from when.
+
+**Will it last.** The pace over the last hour (5-hour limit) or day (weekly limit), at least 15 minutes or 6 hours of it, against the reset.
 
 ### 4.3 Grant Policy & T3 `/quotas` Schema
 Each grant has:

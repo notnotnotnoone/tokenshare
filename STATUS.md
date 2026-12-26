@@ -7,6 +7,18 @@ everyone in a squad sees how much the others have left. Tested on Windows with s
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
 
+## Not released yet, planned as 0.5.0
+
+On `feat/usage-history`, release 1 of `docs/plans/1.0.md`. Only the lender has to update.
+
+- Every friend's turn is kept: who, project name, tool, when, how long, cost, and how it ended.
+- Failed and stopped turns are added up apart as wasted, each with a plain reason.
+- "Where did it go?" splits the 5-hour and weekly limits by person.
+- A usage chart from a year down to 2 minutes, with a small one on the board.
+- What friends may still use shows on your limits in their colors, with a warning before you use into it.
+- Each limit says whether it will last until it resets.
+- Blocked tries to leave the shared project are counted.
+
 ## In 0.4.3
 
 - Borrowed tools work in T3 Code on Windows again. T3 Code refused them because TokenShare's entries

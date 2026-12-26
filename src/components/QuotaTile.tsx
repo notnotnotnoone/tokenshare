@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { countdown, floorRange, isQuotaStale, isRefused, percentText, planWindow, quotaTools, readBy, readByShort, remainingOn, windowName } from "../lib/model";
-import type { DashboardSnapshot, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
+import { lastsText, limitBars, promisesOn, promiseWarning, totalOf, type Bar, type Promised } from "../lib/promised";
+import type { DashboardSnapshot, Pace, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
 import { Options } from "./ui";
 
 const BARS = 50;
@@ -55,17 +56,6 @@ export function QuotaStrip({
   );
 }
 
-/** Percent of a plan window you've told others they can use and they haven't used yet. */
-function promisedIn(data: DashboardSnapshot, providerId: string, window: PlanWindow, now: number): number {
-  return data.issuedGrants.reduce((sum, g) => {
-    const share = g.policy.planShare;
-    if (g.revoked || isRefused(g) || g.localProviderId !== providerId || share?.window !== window) return sum;
-    if (g.policy.expiresAt && Date.parse(g.policy.expiresAt) <= now) return sum;
-    const current = !g.usage.planResetsAt || Date.parse(g.usage.planResetsAt) > now;
-    return sum + Math.max(0, share.percent - (current ? (g.usage.planUsedPct ?? 0) : 0));
-  }, 0);
-}
-
 function windowLeft(w: QuotaWindow, stale: boolean, now: number): { left: number | null; fresh: boolean; pastReset: boolean; resetsAt: number | null } {
   const resetsAt = w.resetsAt ? Date.parse(w.resetsAt) : null;
   const pastReset = resetsAt !== null && resetsAt <= now;
@@ -75,12 +65,22 @@ function windowLeft(w: QuotaWindow, stale: boolean, now: number): { left: number
   return { left, fresh, pastReset, resetsAt };
 }
 
-function WindowRow({ window: w, name, promised, stale, now, first }: { window: QuotaWindow; name: string; promised: number; stale: boolean; now: number; first?: boolean }) {
-  const { left, fresh, pastReset, resetsAt } = windowLeft(w, stale, now);
-  const shared = left === null ? 0 : Math.min(left, promised);
+interface LimitNow {
+  kind: PlanWindow;
+  left: number | null;
+  fresh: boolean;
+  pastReset: boolean;
+  resetsAt: number | null;
+  promises: Promised[];
+  pace: Pace | undefined;
+}
+
+function WindowRow({ limit, stale, now, first }: { limit: LimitNow; stale: boolean; now: number; first?: boolean }) {
+  const { kind, left, fresh, pastReset, resetsAt, promises, pace } = limit;
   let reset = "";
   if (stale && pastReset) reset = "Stale — refresh in T3 Code";
   else if (resetsAt !== null) reset = fresh ? "Just reset" : `Resets in ${countdown(resetsAt - now)}`;
+  const bars: Bar[] = left === null ? Array.from({ length: BARS }, () => ({ kind: "used" })) : limitBars(left, promises, BARS);
 
   return (
     <div className={`window-row ${first ? "first" : ""}`}>
@@ -88,71 +88,60 @@ function WindowRow({ window: w, name, promised, stale, now, first }: { window: Q
         {left === null ? "?" : left}
         {left !== null && <small>%</small>}
       </span>
-      <h3>{name} left</h3>
+      <h3>{kind === "session" ? "5-hour limit" : "Weekly limit"} left</h3>
       <span className="muted">{reset}</span>
       <div className="meter" aria-hidden="true">
-        {Array.from({ length: BARS }, (_, i) => {
-          const at = (i * 100) / BARS;
-          if (left === null) return <i key={i} />;
-          return <i key={i} className={at >= left ? (at < promised ? "short" : "") : at >= left - shared ? "promised" : "yours"} />;
-        })}
+        {bars.map((bar, i) => (
+          <i key={i} className={bar.kind} style={"color" in bar ? bar.color : undefined} />
+        ))}
       </div>
-      {promised > 0 && left !== null && <span className="sr-only">{Math.round(shared)}% of it is promised to others.</span>}
+      {left !== null && !stale && !fresh && <p className={`lasts ${pace?.status === "runsOut" ? "soon" : ""}`}>{lastsText(pace, resetsAt, now)}</p>}
+      {promises.length > 0 && <span className="sr-only">Promised: {promises.map((one) => `${one.name} ${percentText(one.points)}`).join(", ")}.</span>}
     </div>
   );
 }
 
-/** Says so when you've promised more than is left or your own use has eaten into what you shared. */
-function drainedText(data: DashboardSnapshot, providerId: string, quota: ProviderQuota, promised: Record<PlanWindow, number>, stale: boolean, now: number): string | null {
-  const kinds: PlanWindow[] = ["session", "weekly"];
-  const limits = kinds.flatMap((kind) => {
-    const w = planWindow(quota, kind);
-    if (!w) return [];
-    const { left, resetsAt } = windowLeft(w, stale, now);
-    if (left === null) return [];
-    return [{ left, resetsAt, given: promised[kind], name: windowName(kind) }];
-  });
+/** Nothing you share works while a limit is empty. With two empty, it's the later reset that brings it back. */
+function emptyText(data: DashboardSnapshot, providerId: string, limits: LimitNow[], now: number): string | null {
   const sharing = data.issuedGrants.some((g) => !g.revoked && !isRefused(g) && g.localProviderId === providerId && !(g.policy.expiresAt && Date.parse(g.policy.expiresAt) <= now));
-  // With two limits empty, it's the later reset that brings everything back.
-  const empty = limits.filter((l) => l.left <= 0).sort((a, b) => (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
-  if (empty && sharing) return `Your ${empty.name} is used up, so nothing you shared works ${empty.resetsAt ? `for another ${countdown(empty.resetsAt - now)}` : "until it resets"}.`;
-
-  const shorts = limits.filter((l) => l.given - l.left >= 1);
-  if (!shorts.length) return null;
-  const messages = shorts.map((s) =>
-    s.given > 100
-      ? `You've promised ${percentText(s.given)} of your ${s.name}, more than is left (${percentText(s.left)}).`
-      : `You're draining what you shared: ${percentText(s.given)} promised of your ${s.name}, ${percentText(s.left)} left.`,
-  );
-  return messages.join(" ");
+  const empty = limits.filter((l) => l.left !== null && l.left <= 0).sort((a, b) => (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
+  if (!empty || !sharing) return null;
+  return `Your ${windowName(empty.kind)} is used up, so nothing you shared works ${empty.resetsAt ? `for another ${countdown(empty.resetsAt - now)}` : "until it resets"}.`;
 }
 
-function Windows({ data, providerId, quota, stale, now }: { data: DashboardSnapshot; providerId: string; quota: ProviderQuota; stale: boolean; now: number }) {
-  const session = planWindow(quota, "session");
-  const weekly = planWindow(quota, "weekly");
-  const others = quota.windows.filter((w) => w !== session && w !== weekly);
-  const promised = { session: promisedIn(data, providerId, "session", now), weekly: promisedIn(data, providerId, "weekly", now) };
+function Windows({ data, providerId, quota, stale, now, onSplit }: { data: DashboardSnapshot; providerId: string; quota: ProviderQuota; stale: boolean; now: number; onSplit: () => void }) {
+  const kinds: PlanWindow[] = ["session", "weekly"];
+  const limits = kinds.flatMap((kind): LimitNow[] => {
+    const w = planWindow(quota, kind);
+    return w ? [{ kind, ...windowLeft(w, stale, now), promises: promisesOn(data, providerId, kind, now), pace: data.pace?.[providerId]?.[kind] }] : [];
+  });
+  const others = quota.windows.filter((w) => !kinds.some((kind) => planWindow(quota, kind) === w));
   const { high, guarded } = floorRange(data, providerId, now);
-  const amounts = [
-    promised.session > 0 && `${Math.round(promised.session)}% of 5-hour`,
-    promised.weekly > 0 && `${Math.round(promised.weekly)}% of weekly`,
-  ].filter(Boolean);
-  const sessionLeft = session ? windowLeft(session, stale, now).left : null;
-  const weeklyLeft = weekly ? windowLeft(weekly, stale, now).left : null;
-  const hasShort = (sessionLeft !== null && promised.session > sessionLeft) || (weeklyLeft !== null && promised.weekly > weeklyLeft);
-  const drained = drainedText(data, providerId, quota, promised, stale, now);
+  const warnings = limits.flatMap(({ kind, left, ...l }) => (left === null ? [] : (promiseWarning({ window: kind, left, ...l }, now) ?? [])));
+  const warning = emptyText(data, providerId, limits, now) ?? warnings.join(" ");
+  // One color a person, whichever limit it is on.
+  const names = new Map<string, { color: CSSProperties; amounts: string[] }>();
+  for (const { kind, promises } of limits) {
+    for (const { name, color, points } of promises) {
+      const person = names.get(name) ?? { color, amounts: [] };
+      person.amounts.push(`${percentText(points)}${kind === "weekly" ? " weekly" : ""}`);
+      names.set(name, person);
+    }
+  }
+  const short = limits.find((l) => l.left !== null && totalOf(l.promises) > l.left)?.promises[0];
   const quotaError = data.quotaErrors?.[providerId];
 
   return (
     <div className="windows">
-      {session && <WindowRow first window={session} name="5-hour limit" promised={promised.session} stale={stale} now={now} />}
-      {weekly && <WindowRow first={!session} window={weekly} name="Weekly limit" promised={promised.weekly} stale={stale} now={now} />}
-      {drained && (
+      {limits.map((limit, i) => (
+        <WindowRow key={limit.kind} first={i === 0} limit={limit} stale={stale} now={now} />
+      ))}
+      {warning && (
         <p className="drained" role="status">
-          {drained}
+          {warning}
         </p>
       )}
-      {stale && !drained && (
+      {stale && !warning && (
         <p className="muted text-[12px]" role="status">
           Reading is stale — open T3 Code to refresh.
         </p>
@@ -162,28 +151,35 @@ function Windows({ data, providerId, quota, stale, now }: { data: DashboardSnaps
           Couldn't refresh quota: {quotaError}
         </p>
       )}
-      <p className="legend">
-        <span>
-          <i className="key yours" />
-          Yours
-        </span>
-        <span>
-          <i className="key promised" />
-          {amounts.length ? `Shared: ${amounts.join(", ")}` : "Shared: none"}
-        </span>
-        {hasShort && (
+      <div className="flex items-end justify-between gap-3">
+        <p className="legend">
           <span>
-            <i className="key short" />
-            Short
+            <i className="key yours" />
+            Yours
           </span>
-        )}
-        {others.map((w) => (
-          <span key={w.id}>
-            {w.label.replace(/^.*· /, "")} {Math.max(0, Math.round(100 - w.usedPercent))}% left
-          </span>
-        ))}
-        {guarded > 0 && <span>Some friends stop at {high}%</span>}
-      </p>
+          {[...names].map(([name, { color, amounts }]) => (
+            <span key={name} title={`${name} can still use this much. It isn't set aside, so your own use can run into it.`}>
+              <i className="key promised" style={color} />
+              {name} can use {amounts.join(", ")}
+            </span>
+          ))}
+          {short && (
+            <span>
+              <i className="key short" style={short.color} />
+              Promised, but used
+            </span>
+          )}
+          {others.map((w) => (
+            <span key={w.id}>
+              {w.label.replace(/^.*· /, "")} {Math.max(0, Math.round(100 - w.usedPercent))}% left
+            </span>
+          ))}
+          {guarded > 0 && <span>Some friends stop at {high}%</span>}
+        </p>
+        <button type="button" className="btn flex-none" onClick={onSplit}>
+          Where did it go?
+        </button>
+      </div>
     </div>
   );
 }
@@ -287,10 +283,7 @@ export function QuotaTile({
       {quota ? (
         <>
           {!data.lendingEnabled && <p className="muted mt-1">Sharing is paused, so nobody else can use this right now.</p>}
-          <Windows data={data} providerId={tool.id} quota={quota} stale={stale} now={now} />
-          <button type="button" className="btn split-open" onClick={() => onSplit(tool.id)}>
-            Where did it go?
-          </button>
+          <Windows data={data} providerId={tool.id} quota={quota} stale={stale} now={now} onSplit={() => onSplit(tool.id)} />
         </>
       ) : (
         <>

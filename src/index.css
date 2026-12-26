@@ -477,9 +477,16 @@
     background: linear-gradient(var(--you), var(--you-2));
   }
 
-  .meter i.short {
-    background: none;
-    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--fg) 45%, transparent);
+  .lasts {
+    grid-column: 1 / -1;
+    margin-top: 4px;
+    color: var(--mu);
+    font-size: 12px;
+  }
+
+  .lasts.soon {
+    color: var(--fg);
+    font-weight: 550;
   }
 
   .drained {
@@ -489,7 +496,13 @@
 
   .meter i.promised,
   .key.promised {
-    background: repeating-linear-gradient(135deg, var(--fg) 0 2px, color-mix(in srgb, var(--fg) 34%, transparent) 2px 5px);
+    background: color-mix(in oklab, var(--b) 52%, var(--card));
+  }
+
+  /* Promised to a friend, but your own use has already taken it. */
+  .meter i.short,
+  .key.short {
+    background: repeating-linear-gradient(135deg, var(--b) 0 2px, color-mix(in oklab, var(--b) 18%, var(--card)) 2px 5px);
   }
 
   .legend {
@@ -515,11 +528,6 @@
 
   .key.yours {
     background: var(--you);
-  }
-
-  .key.short {
-    background: none;
-    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--fg) 45%, transparent);
   }
 
   .strip.unknown .handle {

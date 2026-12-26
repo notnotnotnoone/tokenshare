@@ -310,7 +310,7 @@ function toFriend(grants: Grant[], data: DashboardSnapshot, now: number): Friend
   };
 }
 
-function nameOf(grant: Grant, data: DashboardSnapshot): string {
+export function nameOf(grant: Grant, data: DashboardSnapshot): string {
   const { direct } = grant;
   if (!direct) return grant.borrowerName;
   if (direct.everyone) return data.squads.length > 1 && grant.borrowerName !== "Everyone" ? `Everyone in ${grant.borrowerName}` : "Everyone";
