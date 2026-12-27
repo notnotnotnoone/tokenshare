@@ -6,6 +6,7 @@ import { pickDirectShare } from "../app/direct";
 import { findSquadChat, noteSquadChat, pickSquad } from "../app/choice";
 import { setT3Allowed } from "../app/squads";
 import { choices } from "../domain/choice";
+import { isEntryId } from "../domain/direct";
 import { pingQuota, PEER_TIMEOUT_MS } from "../peer/client";
 import { syncAll } from "../peer/sync";
 import { defaultT3SettingsPath, repairT3 as repairT3Config } from "../t3/config";
@@ -58,7 +59,7 @@ export async function repairT3Now(runtime: Runtime, grant: string | null): Promi
 export async function askFriend(runtime: Runtime, id: string): Promise<FriendAnswer> {
   const { store, network } = runtime;
   const connectedHere = network.addr().relayUrl !== null;
-  const code = store.state.borrowedGrants.find((borrowed) => borrowed.ticket.grantId === id);
+  const code = isEntryId(id) ? undefined : store.state.borrowedGrants.find((borrowed) => borrowed.ticket.grantId === id);
   const choice = choices(store.state, runtime.now()).get(id);
   if (choice) {
     // Whoever would get the next chat says whether the entry works.

@@ -281,6 +281,15 @@ describe("sharing with someone in a squad", () => {
     const addr = { id: bo.network.id, relayUrl: null, directAddrs: [] };
     await expect(offerShare(cy.network, addr, squad, { id: "code-x", startSecs: null, items })).rejects.toThrow("couldn't take");
     expect(bo.store.state.offers).toHaveLength(1);
+
+    // Nor may it be named after someone's T3 Code entry, which would be opened instead of theirs.
+    const { entryId } = await import("../domain/direct");
+    const { choiceId } = await import("../domain/choice");
+    for (const grantId of [entryId(ana.network.id, "Claude Code"), choiceId("Claude Code")]) {
+      const posing = items.map((item) => ({ ...item, ticket: { ...item.ticket, lenderNodeId: cy.network.id, grantId } }));
+      await expect(offerShare(cy.network, addr, squad, { id: "code-y", startSecs: null, items: posing })).rejects.toThrow("couldn't take");
+    }
+    expect(bo.store.state.offers).toHaveLength(1);
   });
 
   it("says so when there's nobody to share with", async () => {

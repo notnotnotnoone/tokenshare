@@ -221,6 +221,8 @@ class SquadFront {
       const method = acp.method(message);
       if (method === "session/cancel") {
         for (const key of this.#waiting) this.#cancelled.add(key);
+        // If they refuse it after this, it must not go on to someone else.
+        if (this.#first) this.#cancelled.add(keyOf(this.#first.id));
         if (this.#first || this.#started) this.#forward(message);
         continue;
       }
@@ -318,6 +320,8 @@ class SquadFront {
     }
     if (this.#finished) return;
     if (typeof result !== "string") {
+      // An old chat's messages come before the answer. After it, they would look new.
+      if (this.#started) this.#listen();
       // The id is ours: their computer doesn't get to say which chat this is.
       this.#write({ jsonrpc: "2.0", id: message.id, result: { ...result, sessionId: this.#thread } });
       return this.#listen();
@@ -502,6 +506,11 @@ class SquadFront {
     if (this.#first && key === keyOf(this.#first.id)) {
       const first = this.#first;
       this.#first = null;
+      const givenUp = this.#cancelled.delete(key);
+      if (error && started === false && givenUp) {
+        if (this.#inChat) void this.#note(attempt, false).catch(() => {});
+        return this.#write({ jsonrpc: "2.0", id: message.id, result: { stopReason: "cancelled" } });
+      }
       if (error && started === false) {
         this.#gaveUp(attempt, typeof error.message === "string" ? error.message : "no reason given");
         this.#drop();

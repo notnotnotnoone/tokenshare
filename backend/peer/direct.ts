@@ -1,5 +1,6 @@
 // Getting shares to the people in a group they were sent to, and keeping the ones sent here.
 // The sender repeats an offer until it is answered, so either computer can be off at any point.
+import { posesAsEntry } from "../domain/choice";
 import { directEntries, entryId, groupMember, hasEnded, noteAnswer, recipientOf } from "../domain/direct";
 import { isLive } from "../domain/grant";
 import { MAX_ADDRS, type BorrowedGrant, type Grant, type Offer, type PersistedState } from "../types";
@@ -121,7 +122,7 @@ export async function takeOffer(
   const items = request.items.map(({ ticket, tool }) => ({ ticket, tool: shortName(tool) }));
   if (items.some(({ ticket, tool }) => ticket.lenderNodeId !== peerId || !tool)) return null;
   const grantIds = new Set(items.map(({ ticket }) => ticket.grantId));
-  if (grantIds.size !== items.length) return null;
+  if (grantIds.size !== items.length || [...grantIds].some(posesAsEntry)) return null;
   // Nobody can stand in for a share somebody else gave.
   const held = state.borrowedGrants.filter(({ ticket }) => grantIds.has(ticket.grantId));
   if (held.some(({ ticket }) => ticket.lenderNodeId !== peerId)) return null;

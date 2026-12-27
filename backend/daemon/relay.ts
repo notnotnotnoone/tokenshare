@@ -1,5 +1,6 @@
 // One connector session: joins the WebSocket from the connector to a channel to a friend's computer.
 import { WebSocket, type RawData } from "ws";
+import { isEntryId } from "../domain/direct";
 import { OwnSession } from "../history/own";
 import { details, silentLog } from "../log";
 import type { Channel } from "../net/channel";
@@ -140,7 +141,8 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
 
   /** Finds whose share this is and gets their first answer. An entry for someone in a squad tries their next on failure. */
   async function adopt(): Promise<Adopted> {
-    const direct = context.store.state.borrowedGrants.find((b) => b.ticket.grantId === id)?.ticket;
+    // An entry is always looked up by whose it is, in case a share was given its name before that was refused.
+    const direct = isEntryId(id) ? undefined : context.store.state.borrowedGrants.find((b) => b.ticket.grantId === id)?.ticket;
     const skip = new Set<string>();
     const until = Date.now() + OPEN_MS;
     let refusal: LenderFrame = { type: "error", message: REMOVED };

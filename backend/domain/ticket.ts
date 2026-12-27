@@ -2,6 +2,8 @@
 import { z } from "zod";
 import { grantPolicy, grantTicket, isoTime, squadInvite, MAX_ADDRS, type GrantTicket, type SquadInvite } from "../types";
 import { isPlainId, shortName } from "../util";
+import { posesAsEntry } from "./choice";
+import { isEntryId } from "./direct";
 
 export const TICKET_PREFIX = "TS-";
 export const SQUAD_PREFIX = "SQ-";
@@ -258,6 +260,8 @@ export function decodeTickets(text: string): GrantTicket[] {
     isPlainId(ticket.grantId) &&
     isPlainId(ticket.providerInstanceId) &&
     ticket.providerInstanceId.startsWith("ts-") &&
+    !isEntryId(ticket.providerInstanceId) &&
+    !posesAsEntry(ticket.grantId) &&
     isPlainId(ticket.secret) &&
     isPlainId(ticket.lenderNodeId);
   if (tickets.length === 0 || !tickets.every(sound)) throw new Error("ticket is missing required fields");

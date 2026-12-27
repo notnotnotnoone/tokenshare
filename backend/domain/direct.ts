@@ -13,6 +13,9 @@ export function entryId(peerId: string, tool: string): string {
   return `${ENTRY_PREFIX}${hash.slice(0, 24)}`;
 }
 
+/** Whether an id is an entry's. Those are made here, so nothing from another computer may use one. */
+export const isEntryId = (id: string) => /^ts-from-[0-9a-f]{24}$/.test(id);
+
 /** What a group says about someone who is in it with this computer. */
 export function groupMember(state: PersistedState, peerId: string): MemberRecord | null {
   let found: MemberRecord | null = null;

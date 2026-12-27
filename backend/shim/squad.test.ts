@@ -237,6 +237,28 @@ describe("a new chat from the Squad entry", () => {
     expect(prompts("Cy")).toHaveLength(0);
   });
 
+  it("doesn't move a first message on once it was given up on", async () => {
+    let refuse!: () => void;
+    const { start, until, prompts, chats } = await squad({
+      Ana: (message, say) => {
+        if (message.method !== "session/prompt") return undefined;
+        refuse = () => say({ id: message.id, ...refused("Nothing left.") });
+        return "hang";
+      },
+      Cy: null,
+    });
+    const t3 = start();
+    const id = (await t3.open()).result.sessionId;
+    const reply = t3.prompt(id);
+    await until(() => prompts("Ana").length === 1);
+    t3.send({ method: "session/cancel", params: { sessionId: id } });
+    await sleep(20);
+    refuse();
+    expect((await reply).result).toEqual({ stopReason: "cancelled" });
+    await until(() => chats[id].started === false);
+    expect(prompts("Cy")).toEqual([]);
+  });
+
   it("passes on giving up on a running message, and answers to what the tool asks", async () => {
     const { got, start, until } = await squad({
       Ana: (message, say) => {
@@ -311,6 +333,18 @@ describe("opening an old Squad chat", () => {
     expect(t3.text()).toBe("hi from Cy");
     expect(got.Ana).toEqual([]);
     expect(asked.some((one) => one.do === "squadPick")).toBe(false);
+  });
+
+  it("shows its old messages before saying it is open", async () => {
+    const replay: Act = (message, say) => {
+      if (message.method === "session/load") say({ method: "session/update", params: { sessionId: "old-id", update: { sessionUpdate: "user_message_chunk" } } });
+      return undefined;
+    };
+    const { start } = await squad({ Cy: replay }, { chats: had("Cy") });
+    const t3 = start();
+    const { id } = await t3.load("squad-1");
+    expect(t3.out.map((one) => one.method ?? one.id)).toEqual([1, "session/update", id]);
+    expect(t3.out[1].params.sessionId).toBe("squad-1");
   });
 
   it.each([

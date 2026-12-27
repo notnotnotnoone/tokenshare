@@ -180,7 +180,7 @@ interface TurnBase {
 
 type SyncWait =
   | { kind: "beforeOpen"; request: RequestInfo }
-  | { kind: "beforePrompt"; request: RequestInfo; threadKey: string; commit: string; sync: BorrowerSync }
+  | { kind: "beforePrompt"; request: RequestInfo; threadKey: string; commit: string; sync: BorrowerSync; cancelled?: boolean }
   | {
       kind: "afterPrompt";
       responseLine: string;
@@ -608,6 +608,12 @@ class Shim {
   }
 
   async #cancelPreSync(thread: string | null): Promise<boolean> {
+    const taking = this.#syncWait;
+    if (taking?.kind === "beforePrompt" && threadKeyOf(thread) === taking.threadKey) {
+      // Answered once their computer is done with the project, so the next message can't overlap with it.
+      taking.cancelled = true;
+      return true;
+    }
     const waiting = this.#presync;
     if (!waiting || threadKeyOf(thread) !== waiting.threadKey) return false;
     this.#presync = null;
@@ -984,6 +990,12 @@ class Shim {
     }
     if (wait.kind === "beforePrompt") {
       this.#syncWait = null;
+      if (wait.cancelled) {
+        if (!wait.request.hasId) return;
+        if (wait.request.idKey) this.#pending.delete(wait.request.idKey);
+        await this.#writeJson({ jsonrpc: "2.0", id: wait.request.rawId, result: { stopReason: "cancelled" } });
+        return;
+      }
       if (!ack.ok) {
         const why = redact(ack.error || "your friend's computer couldn't fetch this project");
         if (wait.request.hasId) {

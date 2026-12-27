@@ -320,6 +320,11 @@ async function redeemFriend(
   if (tickets[0].lenderNodeId === network.id) {
     throw new Error("This is your own code. Send it to a friend instead.");
   }
+  // Nobody can stand in for a tool somebody else shared.
+  const taken = store.state.borrowedGrants.some(({ ticket: held }) =>
+    tickets.some((one) => one.lenderNodeId !== held.lenderNodeId && (one.grantId === held.grantId || one.providerInstanceId === held.providerInstanceId)),
+  );
+  if (taken) throw new Error("This code is for something another friend already shares with you. Ask for a new one.");
   const settled = await Promise.allSettled(tickets.map((ticket) => pingQuota(network, ticket)));
   const answers: Array<{ ticket: GrantTicket; quota: BorrowedQuota }> = [];
   for (let i = 0; i < tickets.length; i++) {

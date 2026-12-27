@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_ADDRS, type GrantTicket, type SquadInvite } from "../types";
+import { choiceId } from "./choice";
+import { entryId } from "./direct";
 import {
   decodeSquadInvite,
   decodeTickets,
@@ -110,6 +112,16 @@ describe("TS- tickets", () => {
     }
     expect(() => encodeTickets([])).toThrow("Grant not found");
     expect(() => decodeTickets(encodeTickets([ticket("../up")]))).toThrow();
+  });
+
+  it("rejects a tool named like one of our own T3 Code entries", () => {
+    const good = ticket("claude");
+    const entry = entryId("node-bob", "Claude Code");
+    for (const over of [{ grantId: entry }, { providerInstanceId: entry }, { grantId: choiceId("Claude Code") }]) {
+      expect(() => decodeTickets(rawCode(TICKET_PREFIX, { ...good, ...over }))).toThrow("ticket is missing required fields");
+    }
+    // Someone whose name starts with "From" is fine.
+    expect(decodeTickets(rawCode(TICKET_PREFIX, { ...good, providerInstanceId: "ts-from-bob-claude-code-a1b2c3" }))).toHaveLength(1);
   });
 
   it("rejects tampered tickets and cleans names", () => {

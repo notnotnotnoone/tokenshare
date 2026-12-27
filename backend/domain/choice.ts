@@ -2,12 +2,15 @@
 // Every function is pure apart from the state it is given.
 import { createHash } from "node:crypto";
 import type { BorrowedGrant, PersistedState, PlanLeft } from "../types";
-import { directEntries, groupMember, hasEnded } from "./direct";
+import { directEntries, groupMember, hasEnded, isEntryId } from "./direct";
 
 /** Codes can only bring ids that start with "ts-", so nobody's share can pose as one of these. */
 export const CHOICE_PREFIX = "squad-tool-";
 
 export const isChoice = (id: string) => id.startsWith(CHOICE_PREFIX);
+
+/** A share named like someone's entry would be opened instead of theirs, and get their chats. */
+export const posesAsEntry = (grantId: string) => isEntryId(grantId) || isChoice(grantId);
 
 /** The same tool from different people is one entry, however they write its name. */
 export function choiceId(tool: string): string {

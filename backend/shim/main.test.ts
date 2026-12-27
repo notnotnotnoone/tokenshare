@@ -608,6 +608,41 @@ describe("shim chat and project sync", () => {
     expect(await client.close()).toBe(0);
   });
 
+  it("doesn't run a message that was stopped while the project was on its way in", async () => {
+    const w = await gitWorld();
+    const borrower = await computers.computer("Bo");
+    const lender = await computers.computer("Ana");
+    const ticket = ticketFor(lender, lend(lender));
+    borrow(borrower, ticket);
+    const frames: BorrowerFrame[] = [];
+    let stop: (() => void) | null = null;
+    fakeLender(lender, {
+      ticket,
+      frames,
+      onSyncBefore: async () => {
+        if (stop) {
+          stop();
+          stop = null;
+          await sleep(300);
+        }
+        return { type: "syncAck", ok: true, newCommitOid: null, error: null };
+      },
+    });
+    const daemon = await openDaemon(borrower);
+    const client = shimClient(argsFor(daemon, ticket), borrower.store.dataDir, { env: w.env, allowLocalRemotes: true, log: silentLog });
+    await client.ask(1, "initialize", { protocolVersion: 1, clientInfo: { name: "t3-code" } });
+    await client.ask(2, "session/new", { cwd: w.project, mcpServers: [] });
+    stop = () => client.input.write(`${JSON.stringify({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: "thread-1" } })}\n`);
+    const prompted = () => frames.filter((frame) => frame.type === "acpJsonRpc" && frame.line.includes('"session/prompt"')).length;
+    const stopped = await client.ask(3, "session/prompt", { sessionId: "thread-1", prompt: TEXT });
+    expect(stopped.reply.result?.stopReason).toBe("cancelled");
+    expect(prompted()).toBe(0);
+    // The chat goes on as usual.
+    expect((await client.ask(4, "session/prompt", { sessionId: "thread-1", prompt: TEXT })).reply.result?.stopReason).toBe("end_turn");
+    expect(prompted()).toBe(1);
+    expect(await client.close()).toBe(0);
+  });
+
   it("propagates a fatal error during opening sync into the chat instead of forwarding", async () => {
     const w = await gitWorld();
     const borrower = await computers.computer("Bo");
