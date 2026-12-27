@@ -9,7 +9,7 @@ update together.
 
 ## In 1.0.0
 
-Fixes only, from a bug hunt through the whole app. Released before 0.8.0 had its few days between two real computers.
+Fixes only, from a bug hunt through the whole app.
 
 - **Privacy:** a share can't pass itself off as another person's entry in T3 Code, which could have sent that person's
   chats to someone else. An offer's "Share my chats" box follows the last choice instead of switching sharing back on.
