@@ -80,6 +80,13 @@ export const isOnce = (ends: Ends | null, window: PlanWindow) =>
 /** Rounded, except that something left never reads as nothing. */
 export const percentText = (value: number) => (value > 0 && value < 1 ? "<1%" : `${Math.round(value)}%`);
 
+/** What is left once this much is used. Never nothing while there is some, and never all of it once some is gone. */
+export function percentLeft(used: number): number {
+  const left = Math.max(0, 100 - used);
+  if (left > 0 && left < 1) return left;
+  return left < 100 ? Math.min(99, Math.round(left)) : 100;
+}
+
 /** "20% of every 5-hour limit". A code that ends before a second window starts (`once`) says "the" instead of "every". */
 export function shareText(policy: Pick<GrantPolicy, "mode" | "planShare" | "maxCostUsd" | "maxTokens" | "windowSecs">, once = false): string {
   const { planShare } = policy;
@@ -416,7 +423,7 @@ export function toBorrowed(source: BorrowedGrant, now: number, using: string[]):
 
   const ready = status === "Ready to use";
   if (ready && using.includes(ticket.grantId)) status = "You're on it now";
-  const left = over || unknown ? null : Math.max(0, Math.round(100 - quota.usedPercent));
+  const left = over || unknown ? null : percentLeft(quota.usedPercent);
 
   let caption = "left for you to use";
   if (quota.revoked) caption = "They ended this";

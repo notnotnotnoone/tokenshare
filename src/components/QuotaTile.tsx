@@ -66,7 +66,7 @@ function WindowRow({ limit, stale, now, first }: { limit: LimitNow; stale: boole
   return (
     <div className={`window-row ${first ? "first" : ""}`}>
       <span className={`num ${left === null ? "muted" : ""}`}>
-        {left === null ? "?" : left}
+        {left === null ? "?" : left > 0 && left < 1 ? "<1" : left}
         {left !== null && <small>%</small>}
       </span>
       <h3>{kind === "session" ? "5-hour limit" : "Weekly limit"} left</h3>

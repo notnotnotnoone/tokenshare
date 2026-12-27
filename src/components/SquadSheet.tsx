@@ -9,7 +9,7 @@ export function SquadSheet({ choices, now, onClose }: { choices: SquadChoice[]; 
     <Sheet title="Squad" onClose={onClose}>
       <h2>Squad</h2>
       <p>
-        Pick “{choices[0].name}” in T3 Code and each new chat goes to whoever is online with the most left for you. The chat stays with them until it ends.
+        Pick {choices.map(({ name }) => `“${name}”`).join(" or ")} in T3 Code and each new chat goes to whoever is online with the most left for you. The chat stays with them until it ends.
       </p>
       <p className="muted mt-2">When nobody can take one, it stops and says so. It never uses your own plan.</p>
       {choices.map((choice) => (
@@ -44,7 +44,7 @@ export function SquadSheet({ choices, now, onClose }: { choices: SquadChoice[]; 
 const ago = (ms: number) => (ms < 60_000 ? "just now" : `${countdown(ms)} ago`);
 
 function standingText({ standing, resetsAt }: SquadChoice["people"][number], next: boolean, now: number): string {
-  if (standing === "busy") return "On another chat of yours";
+  if (standing === "busy") return next ? "On one of your chats, gets the next too" : "On another chat of yours";
   if (standing === "offline") return "Offline";
   if (standing === "paused") return "Paused sharing";
   if (standing === "ready") return next ? "Gets the next chat" : "Can take one";

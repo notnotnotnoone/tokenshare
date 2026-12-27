@@ -92,7 +92,7 @@ export function PersonSheet({
                       {b.share} · {b.expiresAt ? `Ends ${expiryText(b.expiresAt, now).toLowerCase()}` : "No end"}
                     </span>
                   </span>
-                  <span className="fig">{b.left === null ? "" : `${b.left}% left`}</span>
+                  <span className="fig">{b.left === null ? "" : `${percentText(b.left)} left`}</span>
                   <ChevronRight size={16} className="muted flex-none" aria-hidden="true" />
                 </button>
               ))}

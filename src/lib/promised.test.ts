@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DashboardSnapshot, Pace } from "../types";
 import { lastsText, limitBars, promisesOn, promiseWarning, type Promised } from "./promised";
+import { percentLeft, percentText } from "./model";
 
 const now = Date.UTC(2026, 5, 10, 12);
 const HOUR = 3_600_000;
@@ -44,6 +45,10 @@ describe("what friends were promised", () => {
     expect(kinds(40, [one("M", 40), one("J", 40)])).toBe("pM pM pJ pJ sM sM sJ sJ u u");
     expect(kinds(0, [one("M", 20)])).toBe("sM sM u u u u u u u u");
   });
+});
+
+it("never says nothing is left while there is some, or all of it once some is gone", () => {
+  expect([0, 0.4, 38, 98.6, 99.6, 100, 120].map((used) => percentText(percentLeft(used)))).toEqual(["100%", "99%", "62%", "1%", "<1%", "0%", "0%"]);
 });
 
 describe("the warning", () => {

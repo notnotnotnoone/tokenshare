@@ -98,6 +98,12 @@ export function PeopleTile({
           <OfferCard key={offer.id} offer={offer} days={data.keepChatsDays} onAnswer={onAnswer} />
         ))}
 
+        {!people.length && data.squadChoices.length > 0 && (
+          <ul>
+            <SquadRow choices={data.squadChoices} onOpen={onOpenSquad} />
+          </ul>
+        )}
+
         {!squad ? (
           <div className="people-none">
             <p className="pitch">Invite a friend once. After that, share your plan with them in a couple of clicks.</p>
@@ -170,7 +176,9 @@ export function PeopleTile({
 
 function OfferCard({ offer, days, onAnswer }: { offer: Offer; days: number; onAnswer: PeopleActions["onAnswer"] }) {
   const [busy, setBusy] = useState(false);
-  const [shareChats, setShareChats] = useState(offer.shareChats ?? true);
+  // Until it is clicked here, it follows what was last chosen for them, which can change while this is on screen.
+  const [picked, setPicked] = useState<boolean | null>(null);
+  const shareChats = picked ?? offer.shareChats ?? true;
   const answer = async (accept: boolean) => {
     setBusy(true);
     await onAnswer(offer, accept, accept ? shareChats : null);
@@ -194,7 +202,7 @@ function OfferCard({ offer, days, onAnswer }: { offer: Offer; days: number; onAn
         </button>
       </div>
       <label className="check">
-        <input type="checkbox" checked={shareChats} disabled={busy} onChange={(event) => setShareChats(event.target.checked)} />
+        <input type="checkbox" checked={shareChats} disabled={busy} onChange={(event) => setPicked(event.target.checked)} />
         <span>
           <b>Share my chats with {offer.lenderName}.</b> {chatsMean(offer.lenderName, days)}
         </span>

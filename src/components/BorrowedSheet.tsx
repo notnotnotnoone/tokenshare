@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { api, explain } from "../lib/api";
 import { OwnTurns } from "../activity/OwnTurns";
 import { chatsMean } from "../lib/chats";
-import { borrowedReset, expiryText, type Borrowed } from "../lib/model";
+import { borrowedReset, expiryText, percentText, type Borrowed } from "../lib/model";
 import type { Check, DashboardSnapshot } from "../types";
 import { AgentPrompt, Avatar, CopyButton, Line, Problem, Sheet } from "./ui";
 
@@ -70,10 +70,10 @@ export function BorrowedSheet({
     b.left === null
       ? "Unknown"
       : b.source.quota.paused
-        ? `${b.left}% (when paused)`
+        ? `${percentText(b.left)} (when paused)`
         : !b.source.quota.online
-          ? `${b.left}% (when last seen)`
-          : `${b.left}%`;
+          ? `${percentText(b.left)} (when last seen)`
+          : `${percentText(b.left)}`;
 
   return (
     <Sheet title={`${b.name}'s ${b.tool}`} small locked={busy} onClose={onClose}>

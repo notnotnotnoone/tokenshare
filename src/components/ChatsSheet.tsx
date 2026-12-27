@@ -21,6 +21,8 @@ export type PickedChat = { chatId: string } | { turnId: string } | null;
 export function ChatsSheet({ data, now, start, onClose }: { data: DashboardSnapshot; now: number; start: PickedChat; onClose: () => void }) {
   const list = usePolled("chats", api.chats, LIST_MS);
   const [picked, setPicked] = useState<PickedChat>(start);
+  // A notification can ask for another one while this is open.
+  useEffect(() => setPicked(start), [start]);
   const [problem, setProblem] = useState("");
   const chats = list.value ?? [];
   // From people who don't share theirs, so there is only what it costs.

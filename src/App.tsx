@@ -538,7 +538,15 @@ export default function App() {
             refresh={refresh}
             onClose={close}
             onRemove={async (id) => {
-              await api.removeBorrowed(id);
+              try {
+                await api.removeBorrowed(id);
+              } catch (reason) {
+                // It can be gone here and still be in T3 Code. This sheet goes with it, so the board has to say so.
+                const after = await refresh();
+                if (!after || after.borrowedGrants.some((b) => b.ticket.grantId === id)) throw reason;
+                setError(explain(reason));
+                return close();
+              }
               close();
               await refresh();
             }}

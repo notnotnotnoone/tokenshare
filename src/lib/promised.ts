@@ -2,7 +2,7 @@
 // A share only caps a friend. Nothing is set aside for them, so your own use can run into it.
 import type { CSSProperties } from "react";
 import type { DashboardSnapshot, Pace, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
-import { countdown, friendColor, isRefused, joinNames, nameOf, percentText, planWindow, windowName } from "./model";
+import { countdown, friendColor, isRefused, joinNames, nameOf, percentLeft, percentText, planWindow, windowName } from "./model";
 
 export interface Promised {
   name: string;
@@ -34,7 +34,7 @@ function windowLeft(w: QuotaWindow, stale: boolean, now: number): { left: number
   const pastReset = resetsAt !== null && resetsAt <= now;
   // Never assume 100% full from an old, unverified reading after a reset time has passed.
   const fresh = !stale && pastReset;
-  const left = stale && pastReset ? null : fresh ? 100 : Math.max(0, Math.round(100 - w.usedPercent));
+  const left = stale && pastReset ? null : fresh ? 100 : percentLeft(w.usedPercent);
   return { left, fresh, pastReset, resetsAt };
 }
 
