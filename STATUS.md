@@ -1,13 +1,13 @@
-# Status: TypeScript + Electron rewrite (0.6.0)
+# Status: TypeScript + Electron rewrite (0.7.0)
 
-`master` is what's released. v0.6.0 is the latest release on GitHub.
+`master` is what's released. v0.7.0 is the latest release on GitHub.
 
 In 0.4.2 squads became the people you share with, instead of a pool (`docs/squads-redesign.md`), and
 everyone in a squad sees how much the others have left. Tested on Windows with sample data and two
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
 
-## Next: 0.7.0 (on `feat/direct-projects`, not released)
+## In 0.7.0
 
 Release 3 of `docs/plans/1.0.md`. Projects go straight between the two computers, so they need no shared
 repo. Both people have to update for it; with 0.4.3 to 0.6.0 on the other side the git remote is still used.
@@ -74,8 +74,8 @@ reader or the packaged app.
 
 ## Next
 
-1. Try 0.6.0 between two real computers, ideally one Windows and one Mac.
-2. Check that an installed 0.5.0 updates itself to 0.6.0. 0.4.0 and older install it by hand.
+1. Try 0.7.0 between two real computers, ideally one Windows and one Mac.
+2. Check that an installed 0.6.0 updates itself to 0.7.0. 0.4.0 and older install it by hand.
 3. The low-priority review findings left over are in the local audit notes.
 
 ## Layout
