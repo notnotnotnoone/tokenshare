@@ -14,6 +14,8 @@ import type { Launch, ToolOptions } from "./types";
 /** A running tool may only send this much on one JSON-RPC line. */
 const MAX_ACP_LINE = 1024 * 1024;
 const MAX_STDERR = 64 * 1024;
+/** Stopping a tool and what it started takes a moment on Windows. */
+const KILL_WAIT_MS = 5_000;
 
 const rpcMessage = z
   .object({
@@ -435,7 +437,11 @@ async function openSession(
 
   if (child.pid && child.exitCode === null && child.signalCode === null) {
     const exited = await waitForExit(child, settings.exitMs);
-    if (!exited) killTree(child);
+    if (!exited) {
+      killTree(child);
+      // Its folder can't be deleted while it still runs.
+      await waitForExit(child, KILL_WAIT_MS);
+    }
   }
   reader?.close();
   child.stdin?.destroy();

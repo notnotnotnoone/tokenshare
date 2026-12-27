@@ -14,6 +14,8 @@ import {
 
 const MAX_STDERR = 64 * 1024;
 const MAX_STDOUT = 256 * 1024;
+/** Stopping a program and what it started takes a moment on Windows. */
+const KILL_WAIT_MS = 5_000;
 
 /** Keeps the last `limit` bytes of a stream without letting it grow without bound. */
 export class TailBuffer {
@@ -102,10 +104,19 @@ export const defaultRunner: CommandRunner = (program, args, options) =>
 
     if (options.timeoutMs !== undefined) {
       timer = setTimeout(() => {
+        const stopped = () => {
+          finish({ code: null, signal: null, stdout, stderr: stderr.text(), timedOut: true });
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        };
+        // Whoever asked may delete its files next, so it goes first, but nobody waits for it forever.
+        const giveUp = setTimeout(stopped, KILL_WAIT_MS);
+        child.removeAllListeners("close");
+        child.once("exit", () => {
+          clearTimeout(giveUp);
+          stopped();
+        });
         killTree(child);
-        finish({ code: null, signal: null, stdout, stderr: stderr.text(), timedOut: true });
-        child.stdout?.destroy();
-        child.stderr?.destroy();
       }, options.timeoutMs);
     }
   });

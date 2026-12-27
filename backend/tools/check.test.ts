@@ -283,6 +283,7 @@ rl.on("line", (line) => {
     expect(check.status).toBe("failed");
     expect(check.detail).toBe("It started but didn't answer in time.");
     expect(Date.now() - started).toBeLessThan(5000);
+    expect(readdirSync(join(dir, "data", "checks"))).toEqual([]);
   });
 
   it("caps a runaway reply line", async () => {
