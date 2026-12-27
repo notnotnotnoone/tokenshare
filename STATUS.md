@@ -7,6 +7,19 @@ everyone in a squad sees how much the others have left. Tested on Windows with s
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
 
+## Next: 0.7.0 (on `feat/direct-projects`, not released)
+
+Release 3 of `docs/plans/1.0.md`. Projects go straight between the two computers, so they need no shared
+repo. Both people have to update for it; with 0.4.3 to 0.6.0 on the other side the git remote is still used.
+
+- Only what the other computer doesn't have is sent, also in a later session.
+- A project on its way for more than 8 seconds says in the chat how far it is.
+- The most one send may be is 4 GB, and the lender needs free disk space for it.
+- Checked on Windows: all tests, two copies over the real connection with a project that has no remote, a
+  real repository, a partial clone, and a real 0.6.0 copy both ways round. Not tried: two real computers, a
+  Mac or a real T3 Code.
+- Not done: folders that aren't git projects, and projects without a first commit.
+
 ## In 0.6.0
 
 Release 2 of `docs/plans/1.0.md`. Both people have to update for the new parts; 0.4.3 and 0.5.0 keep

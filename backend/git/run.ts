@@ -1,7 +1,7 @@
 // Runs git for project sync: it never waits for a password, never follows the caller's GIT_DIR,
 // and takes its helpers down with it when it is stopped.
 import { spawn, type ChildProcess } from "node:child_process";
-import { promises as fs } from "node:fs";
+import { closeSync, openSync, promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Log } from "../log";
@@ -43,6 +43,9 @@ export class GitError extends Error {
 export interface RunOptions {
   extraEnv?: Record<string, string>;
   input?: Uint8Array | string;
+  /** Read as its input, and written with its output, for packs too big to hold. */
+  fromFile?: string;
+  toFile?: string;
   timeoutMs?: number;
 }
 
@@ -105,13 +108,24 @@ function runGit(args: string[], options: SyncOptions, more: RunOptions, signal?:
   const limit = more.timeoutMs ?? options.timeoutMs ?? 10 * 60_000;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new GitError("", "stopped", command));
-    const child = spawn("git", args, {
-      cwd: tmpdir(),
-      env: environment(options.env ?? process.env, more.extraEnv ?? {}),
-      windowsHide: true,
-      detached: process.platform !== "win32",
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const files: number[] = [];
+    let child: ChildProcess;
+    try {
+      const file = (path: string | undefined, flags: string) => {
+        if (path === undefined) return "pipe" as const;
+        files.push(openSync(path, flags));
+        return files.at(-1)!;
+      };
+      child = spawn("git", args, {
+        cwd: tmpdir(),
+        env: environment(options.env ?? process.env, more.extraEnv ?? {}),
+        windowsHide: true,
+        detached: process.platform !== "win32",
+        stdio: [file(more.fromFile, "r"), file(more.toFile, "w"), "pipe"],
+      });
+    } finally {
+      for (const file of files) closeSync(file);
+    }
     const out: Buffer[] = [];
     let size = 0;
     let stderr = "";
@@ -131,22 +145,22 @@ function runGit(args: string[], options: SyncOptions, more: RunOptions, signal?:
       clearTimeout(timer);
       clearTimeout(grace);
       signal?.removeEventListener("abort", onAbort);
-      child.stdout.destroy();
-      child.stderr.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
       if (failed) reject(new GitError(failed.message, failed.code === "ENOENT" ? "missing" : "failed", command));
       else if (code === 0 && !stopped) resolve(Buffer.concat(out));
       else reject(new GitError(stderr, stopped ?? "failed", command));
     };
-    child.stdout.on("data", (chunk: Buffer) => {
+    child.stdout?.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > 256 * 1024 * 1024) stop("tooBig");
       else out.push(chunk);
     });
-    child.stderr.on("data", (chunk: Buffer) => {
+    child.stderr?.on("data", (chunk: Buffer) => {
       if (stderr.length < 32_000) stderr += chunk.toString("utf8");
     });
-    child.stdin.on("error", () => {});
-    child.stdin.end(more.input);
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(more.input);
     child.on("error", (error) => finish(null, error));
     child.on("close", (code) => finish(code));
     // A credential or ssh helper can outlive git and hold the pipes open.

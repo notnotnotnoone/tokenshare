@@ -57,7 +57,7 @@ async function refsOf(git: Git): Promise<Refs> {
 }
 
 /** A git config file. Names from the other computer end up here, so every value is quoted. */
-function configFile(settings: [string, string][]): string {
+export function configFile(settings: [string, string][]): string {
   const quoted = (value: string) => `"${value.replace(/\p{Cc}/gu, " ").replace(/[\\"]/g, "\\$&")}"`;
   return settings
     .map(([key, value]) => {
@@ -84,16 +84,19 @@ async function writePointer(folder: string, gitDir: string): Promise<void> {
 
 /** Sets up git in `folder`, whose files are already the borrower's, on the commit `head`. */
 export async function openWorkspace(
-  { dir, folder, admin, bare, head, url, git: theirs, settled }: {
+  { dir, folder, admin, bare, head, url, git: theirs, settled, shallow = [] }: {
     dir: string;
     folder: string;
     /** The git folder of TokenShare's own worktree there. */
     admin: string;
     bare: string;
     head: string;
-    url: string;
+    /** Null when their repository has no remote. */
+    url: string | null;
     git: CopyGit;
     settled: string[];
+    /** Where the history is cut off, if it is. */
+    shallow?: string[];
   },
   options: SyncOptions,
   signal?: AbortSignal,
@@ -114,6 +117,7 @@ export async function openWorkspace(
         await gitAt([], options, signal)(["init", "--quiet", "--bare", "--template=", made]);
         await fs.mkdir(join(made, "objects", "info"), { recursive: true });
         await fs.writeFile(join(made, "objects", "info", "alternates"), shares);
+        if (shallow.length) await fs.writeFile(join(made, "shallow"), shallow.map((oid) => `${oid}\n`).join(""));
       }
       const pairs = settled.map((setting): [string, string] => [setting.slice(0, setting.indexOf("=")), setting.slice(setting.indexOf("=") + 1)]);
       await fs.writeFile(
@@ -129,9 +133,11 @@ export async function openWorkspace(
           ["push.autoSetupRemote", "true"],
           ["user.name", theirs.name],
           ["user.email", theirs.email],
-          [`remote.${remote}.url`, url],
-          [`remote.${remote}.fetch`, `+refs/heads/*:refs/remotes/${remote}/*`],
-          [`url.${slashed(origin)}.insteadOf`, url],
+          ...(url === null ? [] : [
+            [`remote.${remote}.url`, url],
+            [`remote.${remote}.fetch`, `+refs/heads/*:refs/remotes/${remote}/*`],
+            [`url.${slashed(origin)}.insteadOf`, url],
+          ] as [string, string][]),
         ]),
       );
     }
@@ -144,6 +150,8 @@ export async function openWorkspace(
     // Off any branch while they are replaced.
     await git(["update-ref", "--no-deref", "HEAD", head]);
     await git([...quiet, origin, `+refs/heads/*:refs/remotes/${remote}/*`, "+refs/tags/*:refs/tags/*"]);
+    // Their other branches, when those came along. What the tool made in an earlier turn stays.
+    await git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", bare, "+refs/local/*:refs/heads/*"]);
     if (branch) {
       await git(["update-ref", "-m", "your friend's branch", `refs/heads/${branch}`, head]);
       await git(["symbolic-ref", "HEAD", `refs/heads/${branch}`]);

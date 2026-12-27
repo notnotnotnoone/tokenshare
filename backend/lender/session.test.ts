@@ -318,6 +318,31 @@ describe("lender session", () => {
     expect(folder).toBeTruthy();
   });
 
+  it("turns away project packs it didn't ask about, that are damaged or that claim to be huge", async () => {
+    const w = await world();
+    const { channel, first } = await openHello(w, w.grant(), "sess-1");
+    expect(first).toMatchObject({ type: "ready", direct: true });
+    const project = "a".repeat(32);
+    const data = Buffer.from("not a pack at all").toString("base64");
+    // Nothing asked yet, so this is dropped without an answer.
+    await channel.send({ type: "pack", id: 7, total: 17, data });
+    await channel.send({ type: "projectAsk", id: 1, project, sha256: false });
+    expect(await recv(channel)).toEqual({ type: "projectHave", id: 1, oids: [] });
+    await channel.send({ type: "pack", id: 1, total: 17, data });
+    expect(await recv(channel)).toMatchObject({ type: "packDone", id: 1, error: expect.stringContaining("damaged") });
+    await channel.send({ type: "projectAsk", id: 2, project, sha256: false });
+    expect(await recv(channel)).toMatchObject({ type: "projectHave", id: 2 });
+    // More than it said there would be.
+    await channel.send({ type: "pack", id: 2, total: 5, data });
+    expect(await recv(channel)).toMatchObject({ type: "packDone", id: 2, error: expect.stringContaining("damaged") });
+    await channel.send({ type: "syncBeforePrompt", shadowRef: "refs/tokenshare/sess-1", commitOid: "1".repeat(40), gitRemoteUrl: "", acpSessionId: null,
+      direct: { project, name: "p", hasRemote: false, main: null, remote: [], local: [], tags: [], shallow: [] } });
+    expect(await recv(channel)).toMatchObject({ type: "syncAck", ok: false });
+    await channel.send({ type: "pack", id: 3, total: 1e15, data });
+    expect(await recv(channel)).toMatchObject({ type: "error" });
+    expect((await fs.readdir(join(w.dataDir, "repos"))).filter((name) => name.startsWith(".tmp-"))).toEqual([]);
+  });
+
   it("keeps threads in separate copies, allows only shared methods and rejects bad prompts", async () => {
     const w = await world();
     const grant = w.grant();

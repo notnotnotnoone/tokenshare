@@ -8,6 +8,10 @@ export const isSessionId = (id: string) => PLAIN_ID.test(id) && !/^(con|prn|aux|
 
 export const isOid = (text: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(text);
 
+/** Git's own rules for a branch or tag name, near enough. Git checks it again before using it. */
+export const REF_NAME = /^(?![-/.])(?!.*(?:\.\.|@\{|\/\/|\.lock$|[/.]$))[^\s~^:?*[\\\p{Cc}]+$/u;
+export const isRefName = (name: string) => name.length <= 250 && REF_NAME.test(name);
+
 /** The hidden ref a session's snapshots travel through. */
 export function shadowRefName(sessionId: string): string {
   if (!isSessionId(sessionId)) throw new SyncError("invalid session id");

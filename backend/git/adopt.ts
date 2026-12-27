@@ -25,7 +25,7 @@ async function openElsewhere(git: Git, own: string | null): Promise<Set<string>>
 
 export async function adoptChange(
   git: Git,
-  place: { gitDir: string; remote: string; network: Record<string, string> },
+  place: { gitDir: string; remote: string | null; network: Record<string, string> },
   sent: SentFrom,
   change: GitChange,
   /** False if some of the turn's files couldn't be added. Moving the branch would then make those look undone. */
@@ -92,6 +92,8 @@ export async function adoptChange(
     }
   }
 
+  // Without a remote there was nothing it could have pushed to.
+  if (remote === null) return notes;
   await push(git, remote, place.network, change.pushes, notes);
   for (const { name, to } of change.branches) {
     const here = placed.get(name);

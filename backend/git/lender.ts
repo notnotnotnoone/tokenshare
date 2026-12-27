@@ -7,6 +7,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { silentLog } from "../log";
 import { renameRetrying, serial } from "../util";
 import { safePath } from "./apply";
+import { complete, makePack, takePack, type DirectProject, type PackFile, type RefAt } from "./pack";
 import { alternateUrl, checkRemoteUrl, historyRefs, isOid, isSessionId, shadowRefName, withoutCredentials } from "./remote";
 import {
   addAll, config, copyIndex, exists, gitAt, GitError, NETWORK, quietSsh, reason, removeFolder, signInProblem,
@@ -14,7 +15,7 @@ import {
 } from "./run";
 
 import {
-  detachWorkspace, objectsOf, openWorkspace, workspaceChange, workspaceObjects, type CopyGit, type GitChange, type Workspace,
+  configFile, detachWorkspace, objectsOf, openWorkspace, workspaceChange, workspaceObjects, type CopyGit, type GitChange, type Workspace,
 } from "./workspace";
 
 export const copiesDir = (dataDir: string) => join(dataDir, "worktrees");
@@ -107,6 +108,8 @@ export interface CopyRequest {
   commit: string;
   /** Their branch and name, so git works in the copy. Older versions don't send it. */
   git?: CopyGit | null;
+  /** Set when the project came straight from them, through `receive`. */
+  direct?: DirectProject | null;
 }
 
 export interface LenderCopies {
@@ -114,6 +117,14 @@ export interface LenderCopies {
   open(name: string, subfolder: string | null): Promise<string | null>;
   /** Downloads the borrower's snapshot and checks it out. The first time can take minutes. */
   prepare(request: CopyRequest): Promise<string>;
+  /** The commits already here of a project they send directly, their last snapshot first. */
+  known(project: string): Promise<string[]>;
+  /** An empty folder for a pack that is arriving, if there is room for it. */
+  packFolder(size: number): Promise<string>;
+  /** Takes in a pack of a project they send directly, and deletes it. */
+  receive(project: string, sha256: boolean, file: PackFile): Promise<void>;
+  /** What the borrower needs to have these commits of a project they sent directly. Null if nothing. */
+  packBack(name: string, oids: string[]): Promise<PackFile | null>;
   /** Pushes back what the tool changed since `prepare`. Null if it changed nothing. */
   commit(name: string): Promise<string | null>;
   /** What the tool did to git since `prepare`, sent where the borrower can fetch it. Null if nothing. */
@@ -127,14 +138,20 @@ export interface LenderCopies {
 export function lenderCopies(
   dataDir: string,
   sessionId: string,
-  options: SyncOptions & { retryRemoveMs?: number[] } = {},
+  options: SyncOptions & {
+    retryRemoveMs?: number[];
+    /** Who the session is with, as the connection proves it. Projects sent directly are kept apart by it. */
+    peer?: string;
+  } = {},
 ): LenderCopies {
   const ref = shadowRefName(sessionId);
   const log = options.log ?? silentLog;
   const stop = new AbortController();
   const queue = serial();
   const names = new Map<string, Set<string>>();
-  const ready = new Map<string, { bare: string; admin: string; url: string; base: string }>();
+  /** `known` is null for a project that comes through its git remote. */
+  const ready = new Map<string, { bare: string; admin: string; url: string; base: string; known: string[] | null }>();
+  const bares = new Set<string>();
   const remotes = new Map<string, string>();
   const spaces = new Map<string, Workspace>();
   /** Refs of ours on the shared remote, by project. */
@@ -148,6 +165,107 @@ export function lenderCopies(
   const inBare = (bare: string, signal?: AbortSignal) => gitAt([`--git-dir=${bare}`, ...config(settled)], options, signal);
   const inCopy = (folder: string, admin: string) =>
     gitAt(["-C", folder, `--git-dir=${admin}`, `--work-tree=${folder}`, ...config(settled)], options, stop.signal);
+
+  // One friend must not learn what another has sent, so each has their own.
+  const directBare = (project: string) => {
+    if (!/^[0-9a-f]{32}$/.test(project) || !options.peer) throw new SyncError("invalid project");
+    return join(reposDir(dataDir), `${createHash("sha256").update(`direct\0${options.peer}\0${project}`).digest("hex").slice(0, 32)}.git`);
+  };
+
+  const refsIn = async (git: Git, ...prefixes: string[]): Promise<RefAt[]> =>
+    (await git.line(["for-each-ref", "--format=%(objectname) %(refname)", ...prefixes])).split("\n").filter(Boolean)
+      .map((line) => ({ oid: line.slice(0, line.indexOf(" ")), name: line.slice(line.indexOf(" ") + 1) }));
+
+  async function receive(project: string, sha256: boolean, file: PackFile): Promise<void> {
+    const bare = directBare(project);
+    await locked(bare, async () => {
+      const git = inBare(bare, stop.signal);
+      const healthy = await git.line(["rev-parse", "--is-bare-repository"]).then((said) => said === "true", () => false);
+      if (!healthy) {
+        await removeFolder(bare);
+        await fs.mkdir(reposDir(dataDir), { recursive: true });
+        const partial = await fs.mkdtemp(join(reposDir(dataDir), ".tmp-"));
+        try {
+          const made = join(partial, "repo.git");
+          await gitAt([], options, stop.signal)(["init", "--quiet", "--bare", "--template=", `--object-format=${sha256 ? "sha256" : "sha1"}`, made]);
+          // Saved in the copy, so the tool's own git sees them too.
+          const pairs = settled.map((one): [string, string] => [one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]);
+          await fs.appendFile(join(made, "config"), configFile(pairs));
+          await renameRetrying(made, bare);
+        } finally {
+          await removeFolder(partial);
+        }
+      }
+      try {
+        await takePack(git, file.path, false);
+      } catch (error) {
+        if (!stop.signal.aborted) await startOver(git);
+        throw error;
+      }
+    });
+  }
+
+  /** Forgets what is known to be here, so the next time everything is sent again. */
+  const startOver = async (git: Git) => {
+    await setRefs(git, []).catch((error) => log.warn("couldn't reset a project copy", error));
+  };
+
+  /** Makes these the only branches and tags of a project sent directly. */
+  async function setRefs(git: Git, wanted: RefAt[]): Promise<void> {
+    const next = new Map<string, string>();
+    const taken = new Set<string>();
+    for (const { name, oid } of wanted) {
+      // Two names that differ only in case are one file on Windows and Macs.
+      if (taken.has(name.toLowerCase())) continue;
+      taken.add(name.toLowerCase());
+      next.set(name, oid);
+    }
+    const now = new Map((await refsIn(git, "refs/origin", "refs/local", "refs/tags", "refs/kept")).map(({ name, oid }) => [name, oid]));
+    const gone = [...now.keys()].filter((name) => !next.has(name)).map((name) => `delete ${name}\0\0`);
+    const set = [...next].filter(([name, oid]) => now.get(name) !== oid).map(([name, oid]) => `update ${name}\0${oid}\0\0`);
+    // Apart, since a branch "a" has to be gone before there can be an "a/b".
+    for (const changes of [gone, set]) if (changes.length) await git(["update-ref", "--stdin", "-z"], { input: changes.join("") });
+  }
+
+  /** Points the project's branches and tags at what has just arrived, once all of it is there. */
+  async function settle(direct: DirectProject, commit: string): Promise<{ bare: string; url: string; known: string[] }> {
+    const bare = directBare(direct.project);
+    return locked(bare, async () => {
+      const git = inBare(bare, stop.signal);
+      const under = (prefix: string, list: RefAt[]) => list.map(({ name, oid }) => ({ name: prefix + name, oid }));
+      const refs = [...under("refs/origin/", direct.remote), ...under("refs/local/", direct.local), ...under("refs/tags/", direct.tags)];
+      if (direct.shallow.length && (await exists(bare))) await fs.writeFile(join(bare, "shallow"), direct.shallow.map((oid) => `${oid}\n`).join(""));
+      const before = (await refsIn(git, "refs/origin", "refs/local", "refs/tags", "refs/kept").catch(() => [])).map(({ oid }) => oid);
+      const tips = [...new Set([commit, ...refs.map(({ oid }) => oid)])];
+      if (!(await complete(git, tips, before))) {
+        if (!stop.signal.aborted) await startOver(git);
+        throw new SyncError("part of the project didn't arrive. Send your message again");
+      }
+      // The snapshot is kept, so the next session only needs what changed since.
+      await setRefs(git, [...refs, { name: "refs/kept/last", oid: commit }]);
+      await git(["update-ref", ref, commit]);
+      if (direct.main) await git(["symbolic-ref", "HEAD", `refs/heads/${direct.main}`]);
+      await fs.writeFile(join(bare, "tokenshare-used"), "");
+      return { bare, url: "", known: refs.map(({ oid }) => oid) };
+    });
+  }
+
+  /** What the copy calls their remote. It leads to a stand-in, so it only has to look right. */
+  function shownUrl(direct: DirectProject, url: string): string | null {
+    if (!direct.hasRemote) return null;
+    try {
+      return checkRemoteUrl(withoutCredentials(url), options.allowLocalRemotes);
+    } catch {
+      return "https://your-friends-computer.invalid/project.git";
+    }
+  }
+
+  async function packBack(name: string, oids: string[]): Promise<PackFile | null> {
+    const copy = ready.get(name);
+    if (!copy?.known || !oids.length) return null;
+    const space = spaces.get(name);
+    return makePack(inBare(copy.bare, stop.signal), oids, [copy.base, ...copy.known], space && workspaceObjects(space));
+  }
 
   async function download(url: string, commit: string): Promise<{ bare: string; url: string }> {
     const repos = reposDir(dataDir);
@@ -282,6 +400,7 @@ export function lenderCopies(
           GIT_COMMITTER_EMAIL: "agent@tokenshare.local",
         },
       });
+      if (copy.known) return result;
       const bare = gitAt([...NETWORK, `--git-dir=${copy.bare}`, ...config(settled)], options, stop.signal);
       await bare(
         ["push", "--force", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", "--quiet", "--",
@@ -301,7 +420,7 @@ export function lenderCopies(
     const change = await workspaceChange(space, settled, options, stop.signal);
     if (!change) return null;
     const refs = objectsOf(change).map((oid, i) => [oid, `${historyRefs(sessionId)}${i}`]);
-    if (refs.length) {
+    if (refs.length && !copy.known) {
       const bare = gitAt([...NETWORK, `--git-dir=${copy.bare}`, ...config(settled)], options, stop.signal);
       const ours = waiting.get(copy.bare) ?? waiting.set(copy.bare, new Set()).get(copy.bare)!;
       for (const [, there] of refs) ours.add(there);
@@ -364,18 +483,41 @@ export function lenderCopies(
       });
     },
 
-    async prepare({ name, remoteUrl, shadowRef, commit: wanted, git: theirs }) {
+    known: async (project) => {
+      const bare = directBare(project);
+      if (!(await exists(bare))) return [];
+      const git = inBare(bare, stop.signal);
+      const refs = await locked(bare, async () => [...(await refsIn(git, "refs/kept")), ...(await refsIn(git, "refs/origin", "refs/local", "refs/tags"))]).catch(() => []);
+      return [...new Set(refs.map(({ oid }) => oid))];
+    },
+
+    async packFolder(size) {
+      const repos = reposDir(dataDir);
+      await fs.mkdir(repos, { recursive: true });
+      // Room for the pack, for what it becomes, and for the files.
+      const free = await fs.statfs(repos).then(({ bavail, bsize }) => bavail * bsize, () => Infinity);
+      if (free < size * 4 + 512 * 1024 ** 2) throw new SyncError("there isn't enough free disk space on your friend's computer for this project");
+      return fs.mkdtemp(join(repos, ".tmp-"));
+    },
+
+    receive: (project, sha256, file) =>
+      queue(() => receive(project, sha256, file)).finally(() => file.remove()).catch(explain),
+
+    packBack: (name, oids) => queue(() => packBack(name, oids)).catch(explain),
+
+    async prepare({ name, remoteUrl, shadowRef, commit: wanted, git: theirs, direct }) {
       // Refuse before anything is created.
       const folder = copyOf(name);
       if (shadowRef !== ref) throw new SyncError("invalid session id");
       if (!isOid(wanted)) throw new SyncError("invalid commit");
-      const url = checkRemoteUrl(withoutCredentials(remoteUrl), options.allowLocalRemotes);
+      const url = direct ? "" : checkRemoteUrl(withoutCredentials(remoteUrl), options.allowLocalRemotes);
       opened(name);
       return queue(async () => {
         if (stop.signal.aborted) throw new SyncError("this session has ended");
         ready.delete(name);
-        const { bare, url: used } = await download(url, wanted);
-        remotes.set(bare, used);
+        const { bare, url: used, known } = direct ? await settle(direct, wanted) : { ...(await download(url, wanted)), known: null };
+        bares.add(bare);
+        if (!direct) remotes.set(bare, used);
         claim(folder);
         const dir = join(spacesDir(dataDir), name);
         spaces.delete(name);
@@ -385,7 +527,8 @@ export function lenderCopies(
             const own = await checkOut(folder, bare, wanted);
             if (theirs) {
               const head = await inBare(bare).line(["rev-parse", `${wanted}^1`]);
-              const place = { dir, folder, admin: own, bare, head, url, git: theirs, settled };
+              const shown = direct ? shownUrl(direct, remoteUrl) : url;
+              const place = { dir, folder, admin: own, bare, head, url: shown, git: theirs, settled, shallow: direct?.shallow };
               // The files matter more: without this, git in the copy only shows a snapshot.
               await openWorkspace(place, options, stop.signal).then(
                 (space) => spaces.set(name, space),
@@ -400,7 +543,7 @@ export function lenderCopies(
         );
         // A thread opened in a subfolder that git doesn't keep still needs it to be there.
         for (const inside of opened(name)) await fs.mkdir(inside, { recursive: true });
-        ready.set(name, { bare, admin, url: used, base: wanted });
+        ready.set(name, { bare, admin, url: used, base: wanted, known });
         return folder;
       }).catch(explain);
     },
@@ -421,7 +564,7 @@ export function lenderCopies(
             removeLater(folder, claimed, options.retryRemoveMs ?? RETRY_REMOVE_MS, bare);
           }
         }
-        for (const bare of remotes.keys()) await forget(bare);
+        for (const bare of bares) await forget(bare);
         ready.clear();
         spaces.clear();
         names.clear();
@@ -469,6 +612,8 @@ export async function sweepCopies(
       if ((await list(join(path, "worktrees"))).length) return;
       const used = await fs.stat(join(path, "tokenshare-used")).catch(() => fs.stat(path));
       if (now - used.mtimeMs > KEEP_REPO_MS) await removeFolder(path);
+      // Every turn adds a little. Git itself decides whether that is worth tidying.
+      else await gitAt([`--git-dir=${path}`], options)(["gc", "--auto", "--quiet"]).catch(() => {});
     });
   }
 }

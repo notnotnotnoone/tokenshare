@@ -167,7 +167,7 @@ export function Welcome({
             <Problem agentGoal={goal ?? "both"} onError={setProblem}>
               {problem}
             </Problem>
-            {borrow && <p className="muted">Borrowed projects travel through their git remote, including uncommitted changes.</p>}
+            {borrow && <p className="muted">Projects you work on go straight to your friend's computer, with their git history and uncommitted changes.</p>}
             {share && <p className="muted">Friends' prompts run on this computer, on your plan. They're kept to their project, but not sandboxed. Only share with people you trust.</p>}
             {goal && report && (
               <div className="next">

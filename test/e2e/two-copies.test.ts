@@ -100,7 +100,8 @@ describe("two computers over iroh", () => {
       expect(first.text).toContain("unsaved note");
       expect(first.text).toContain("wrote from-lender.txt");
       expect(await world.project.read("from-lender.txt")).toBe("hello from lender\n");
-      expect((await world.project.remoteShadowRefs()).length).toBeGreaterThan(0);
+      // It went straight from one computer to the other.
+      expect(await world.project.remoteShadowRefs()).toEqual([]);
 
       const after = await world.project.gitState();
       expect(after.head).toBe(before.head);

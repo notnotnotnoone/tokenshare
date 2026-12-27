@@ -1,5 +1,7 @@
 // Messages between computers. Every one is one line of JSON and is parsed with these before use.
 import { z } from "zod";
+import { CHUNK, MAX_PACK, MAX_REFS, MAX_SHALLOW } from "./git/pack";
+import { REF_NAME } from "./git/remote";
 import { MAX_REF_CHANGES } from "./git/workspace";
 import { borrowedQuota, grantTicket, isoTime, MAX_SECS, memberRecord, plainId, planLeft, usageRecord } from "./types";
 
@@ -15,8 +17,7 @@ const nullable = <T extends z.ZodType>(schema: T) => schema.nullable().default(n
 const commitOid = z.string().regex(/^[0-9a-f]{40,64}$/);
 const shadowRef = z.string().regex(/^refs\/tokenshare\/[A-Za-z0-9_-]{1,64}$/);
 
-/** Git's own rules for a branch or tag name, near enough. Git checks it again before using it. */
-const refName = z.string().max(250).regex(/^(?![-/.])(?!.*(?:\.\.|@\{|\/\/|\.lock$|[/.]$))[^\s~^:?*[\\\p{Cc}]+$/u);
+const refName = z.string().max(250).regex(REF_NAME);
 const refChange = z.object({ name: refName, from: nullable(commitOid), to: nullable(commitOid) });
 const refChanges = z.array(refChange).max(MAX_REF_CHANGES);
 
@@ -27,6 +28,24 @@ const copyGit = z.object({
   name: z.string().max(200),
   email: z.string().max(200),
 });
+
+const refsAt = z.array(z.object({ name: refName, oid: commitOid })).max(MAX_REFS);
+
+/** A project sent straight from the borrower's computer. */
+const directProject = z.object({
+  project: z.string().regex(/^[0-9a-f]{32}$/),
+  name: z.string().max(200),
+  hasRemote: z.boolean(),
+  main: nullable(refName),
+  remote: refsAt,
+  local: refsAt,
+  tags: refsAt,
+  shallow: z.array(commitOid).max(MAX_SHALLOW),
+});
+
+/** Which exchange this is about: anything left over from an earlier one is ignored. */
+const exchange = z.number().int().positive();
+const packBytes = { total: z.number().int().positive().max(MAX_PACK), data: z.base64().max(Math.ceil(CHUNK / 3) * 4) };
 
 /** The commits, branches and pushes made in the lender's copy. */
 const gitChange = z.object({
@@ -63,8 +82,10 @@ export const borrowerFrame = z.discriminatedUnion("type", [
     commitOid,
     /** Missing from versions before 0.4.3, and dropped when git there has a name this can't carry. */
     git: copyGit.nullish().catch(null),
-    /** The project's shared Git remote, which both computers must be able to reach. */
+    /** The project's shared Git remote, which both computers must be able to reach unless `direct` is there. */
     gitRemoteUrl: z.string().max(2048),
+    /** Set when the snapshot was sent in packs. Only to a lender that said `direct` when it was ready. */
+    direct: directProject.nullish(),
     /** The tool's own id for the thread, once it has one. Each thread keeps its own copy. */
     acpSessionId: nullable(z.string().max(256)),
   }),
@@ -75,6 +96,9 @@ export const borrowerFrame = z.discriminatedUnion("type", [
     subfolder: nullable(z.string().max(1024)),
   }),
   z.object({ type: z.literal("syncAfterPrompt"), shadowRef, acpSessionId: nullable(z.string().max(256)) }),
+  /** Asks which commits of a project the lender has, before a pack with the rest. */
+  z.object({ type: z.literal("projectAsk"), id: exchange, project: z.string().regex(/^[0-9a-f]{32}$/), sha256: z.boolean() }),
+  z.object({ type: z.literal("pack"), id: exchange, ...packBytes }),
   z.object({ type: z.literal("close") }),
 ]);
 
@@ -89,7 +113,14 @@ const turnTold = z.object({
 });
 
 export const lenderFrame = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("ready"), sessionId: plainId, quota: borrowedQuota }),
+  /** `direct` means projects can be sent straight here. Missing from versions before 0.7.0. */
+  z.object({ type: z.literal("ready"), sessionId: plainId, quota: borrowedQuota, direct: z.boolean().optional().catch(false) }),
+  z.object({ type: z.literal("projectHave"), id: exchange, oids: z.array(commitOid).max(3 * MAX_REFS + 1) }),
+  /** How much of a pack has arrived. */
+  z.object({ type: z.literal("packAck"), id: exchange, got: z.number().int().nonnegative() }),
+  z.object({ type: z.literal("packDone"), id: exchange, error: z.string().max(1000).nullable() }),
+  /** What a turn made, ahead of the `syncAck` that names it. */
+  z.object({ type: z.literal("pack"), ...packBytes }),
   z.object({ type: z.literal("syncAck"), ok: z.boolean(), newCommitOid: nullable(commitOid), error: nullable(z.string()), git: gitChange.nullish() }),
   z.object({ type: z.literal("acpJsonRpc"), line: z.string() }),
   /** `turn` is what the turn that just ended came to. Missing from versions before 0.6.0. */

@@ -148,7 +148,7 @@ export function sampleChats(scenario: string, state: DashboardSnapshot) {
   const own: OwnTurn[] = state.borrowedGrants.length
     ? [
         ownTurn("own-1", 35 * MIN, {}),
-        ownTurn("own-2", 80 * MIN, { usd: 1.32, ms: 212_000, end: "failed", why: "notSentBack", error: "The push to origin was refused.", steps: [{ what: "sendProject", at: start - 80 * MIN, ms: 1800, ok: true, detail: null }, { what: "bringBack", at: start - 76 * MIN, ms: 900, ok: false, detail: "The push to origin was refused." }] }),
+        ownTurn("own-2", 80 * MIN, { usd: 1.32, ms: 212_000, end: "failed", why: "notSentBack", error: "The connection broke while the changes were being sent back.", steps: [{ what: "sendProject", at: start - 80 * MIN, ms: 1800, ok: true, detail: null }, { what: "bringBack", at: start - 76 * MIN, ms: 900, ok: false, detail: "The connection broke while the changes were being sent back." }] }),
         ownTurn("own-3", 26 * 60 * MIN, { lenderPeerId: "maya", lenderName: "Maya", tool: "Maya's Claude Code", grantId: state.borrowedGrants[1]?.ticket.grantId ?? "", usd: null, tokens: null, model: null, ms: 41_000, steps: [] }),
         ownTurn("own-4", 27 * 60 * MIN, { kind: "open", lenderPeerId: "maya", lenderName: "Maya", tool: "Maya's Claude Code", grantId: state.borrowedGrants[1]?.ticket.grantId ?? "", usd: null, tokens: null, project: null, ms: 15_000, end: "failed", why: "connection", times: 3, error: "Can't reach Maya's computer. Maya needs to have it on, with TokenShare running.", steps: [{ what: "connect", at: start - 27 * 60 * MIN, ms: 15_000, ok: false, detail: null }] }),
       ]

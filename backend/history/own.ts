@@ -193,7 +193,9 @@ export class OwnSession {
   }
 
   sent(frame: BorrowerFrame): void {
-    if (frame.type === "syncBeforePrompt") this.#sync = { what: "sendProject", at: this.#own.now() };
+    // Sent straight there, the project is on its way before the message that names it.
+    if (frame.type === "projectAsk") this.#sync = { what: "sendProject", at: this.#own.now() };
+    else if (frame.type === "syncBeforePrompt") this.#sync = { what: "sendProject", at: (frame.direct && this.#sync?.what === "sendProject" ? this.#sync : { at: this.#own.now() }).at };
     else if (frame.type === "syncAfterPrompt") this.#sync = { what: "bringBack", at: this.#own.now() };
     if (frame.type !== "acpJsonRpc" || !this.#ticket) return;
     if (/"session\/(?:new|load|resume)"/.test(frame.line.slice(0, 2_000))) {

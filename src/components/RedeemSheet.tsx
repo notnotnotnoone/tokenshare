@@ -190,7 +190,7 @@ export function RedeemSheet({
         <Problem agentGoal="borrow" onError={setProblem}>
           {problem}
         </Problem>
-        <p className="muted mt-3 text-[13px]">Borrowed projects travel through their git remote, including uncommitted changes. Your friend sees the project's name, when you used their plan and what it cost.</p>
+        <p className="muted mt-3 text-[13px]">Projects you work on go straight to your friend's computer, with their git history and uncommitted changes. Your friend sees the project's name, when you used their plan and what it cost.</p>
         <div className="actions">
           <button type="button" className="btn flex-none!" disabled={busy} onClick={onClose}>
             Cancel
@@ -295,7 +295,7 @@ function Success({
           )}
           {!addToT3 && <p className="mt-2">Open it on the board to copy its command for T3 Code or another editor.</p>}
           {!online && <p className="mt-2">We couldn't reach {lender} just now. It starts working once their TokenShare is open and sharing is on.</p>}
-          <p className="muted mt-2">Your project travels through its git remote (origin), unsaved changes included, so you both need access to it. {lender} sees its name, when you used their plan and what it cost.</p>
+          <p className="muted mt-2">Your project goes straight to {lender}'s computer, with its git history and unsaved changes. Files git ignores stay here. {lender} sees its name, when you used their plan and what it cost.</p>
         </>
       )}
       {addToT3 && !inT3 && <Problem>We couldn't add it to T3 Code. Open T3 Code once on this computer, then enter the code again.</Problem>}

@@ -1,13 +1,15 @@
 // The borrower's side of project sync. Snapshots are made with a throwaway index and results are
 // written file by file. Their branch and index only change for commits Claude made (see adopt.ts).
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { silentLog } from "../log";
 import { randomHex, serial } from "../util";
 import { adoptChange, type SentFrom } from "./adopt";
 import { applyTurn, type Applied } from "./apply";
-import { checkRemoteUrl, historyRefs, isOid, shadowRefName, withoutCredentials } from "./remote";
+import { complete, makePack, MAX_REFS, MAX_SHALLOW, megabytes, present, takePack, type DirectProject, type ProjectLink, type RefAt } from "./pack";
+import { checkRemoteUrl, historyRefs, isOid, isRefName, shadowRefName, withoutCredentials } from "./remote";
 import {
   addAll, config, copyIndex, exists, gitAt, GitError, NETWORK, quietSsh, reason, removeFolder, SyncError,
   unlockIndex, type Git, type SyncOptions,
@@ -15,15 +17,15 @@ import {
 
 import { objectsOf, type CopyGit, type GitChange } from "./workspace";
 
-/** A repository both computers can reach. */
+/** The repository a project is in. */
 export interface Project {
   root: string;
   gitDir: string;
   /** Where in the repository the opened folder is, with `/`; empty at the top. */
   subfolder: string;
-  /** The name of the git remote used. */
-  remote: string;
-  /** Its address for the friend's computer, without any password or token. */
+  /** The name of the git remote used, or null if there is none. */
+  remote: string | null;
+  /** Its address for the friend's computer, without any password or token. Empty if there is none to give. */
   remoteUrl: string;
   /** Where results are fetched from: the remote, or its push address when that differs. */
   fetchFrom: string;
@@ -55,8 +57,8 @@ function repository(root: string, gitDir: string, options: SyncOptions, signal?:
   return gitAt(["-C", root, `--git-dir=${gitDir}`, `--work-tree=${root}`, ...settings], options, signal);
 }
 
-/** The repository `folder` is in, and the remote to send it through. */
-export async function findProject(folder: string, options: SyncOptions = {}): Promise<Project> {
+/** The repository `folder` is in, and the remote to send it through. Sent `direct`, it needs no remote. */
+export async function findProject(folder: string, options: SyncOptions = {}, direct = false): Promise<Project> {
   let found: string;
   try {
     found = await gitAt(["-C", folder], options).line(["rev-parse", "--show-toplevel", "--absolute-git-dir", "--show-prefix"]);
@@ -90,7 +92,9 @@ export async function findProject(folder: string, options: SyncOptions = {}): Pr
     remotes.length === 1 ? remotes[0] : "",
   ];
   const remote = preferred.find((name) => name && remotes.includes(name));
+  const place = { root, gitDir, subfolder: prefix.replace(/\/$/, "") };
   if (!remote) {
+    if (direct) return { ...place, remote: null, remoteUrl: "", fetchFrom: "" };
     const why = remotes.length
       ? "this project has several git remotes and none is named origin"
       : "this project has no git remote named origin";
@@ -98,24 +102,18 @@ export async function findProject(folder: string, options: SyncOptions = {}): Pr
   }
   const fetchUrl = await git.line(["remote", "get-url", "--", remote]);
   const pushUrl = await git.line(["remote", "get-url", "--push", "--", remote]);
-  let remoteUrl: string;
+  let remoteUrl = "";
   try {
     remoteUrl = checkRemoteUrl(withoutCredentials(pushUrl), options.allowLocalRemotes);
   } catch (error) {
-    throw new SyncError(
+    // Sent straight there, it only has to work on this computer.
+    if (!direct) throw new SyncError(
       `your friend's computer can't use this project's git remote "${remote}". It needs an https or ssh address`,
       false,
       error,
     );
   }
-  return {
-    root,
-    gitDir,
-    subfolder: prefix.replace(/\/$/, ""),
-    remote,
-    remoteUrl,
-    fetchFrom: pushUrl === fetchUrl ? remote : pushUrl,
-  };
+  return { ...place, remote, remoteUrl, fetchFrom: pushUrl === fetchUrl ? remote : pushUrl };
 }
 
 /** The tree of the files as they are now, unsaved and new ones included, and the commit they are on. */
@@ -137,10 +135,57 @@ async function snapshotTree(git: Git, root: string): Promise<{ tree: string; hea
   }
 }
 
+/** What travels along with a snapshot: the branches and tags the tool should see, and an id for the project. */
+async function surroundings(git: Git, project: Project, branch: string | null, sha256: boolean): Promise<DirectProject> {
+  const { root, remote } = project;
+  const list = async (prefix: string, sort: string): Promise<RefAt[]> => {
+    const said = await git.line(["for-each-ref", `--sort=-${sort}`, `--count=${MAX_REFS}`, "--format=%(objectname) %(refname)", prefix]);
+    return said.split("\n").filter(Boolean)
+      .map((line) => ({ oid: line.slice(0, line.indexOf(" ")), name: line.slice(line.indexOf(" ") + 1 + prefix.length) }))
+      .filter(({ name }) => isRefName(name));
+  };
+  const common = resolve(root, await git.line(["rev-parse", "--git-common-dir"]));
+  const cut = await fs.readFile(join(common, "shallow"), "utf8").catch(() => "");
+  const shallow = cut.split(/\r?\n/).filter(isOid).sort();
+  if (shallow.length > MAX_SHALLOW) throw new SyncError("this project's history is cut off in too many places. Run git fetch --unshallow, then send your message again");
+
+  let main: string | null = null;
+  let local: RefAt[] = [];
+  if (remote !== null) {
+    const prefix = `refs/remotes/${remote}/`;
+    const head = await git.line(["symbolic-ref", "--quiet", `${prefix}HEAD`]).catch(() => "");
+    if (head.startsWith(prefix) && isRefName(head.slice(prefix.length))) main = head.slice(prefix.length);
+  } else {
+    // Only the main branch: others may never have been meant for anyone else.
+    const usual = [await git.line(["config", "--get", "init.defaultBranch"]).catch(() => ""), "main", "master"];
+    for (const name of usual.filter(isRefName)) {
+      const oid = await git.line(["rev-parse", "--verify", "--quiet", `refs/heads/${name}`]).catch(() => "");
+      if (!oid) continue;
+      main = name;
+      if (name !== branch) local = [{ name, oid }];
+      break;
+    }
+  }
+  const place = process.platform === "win32" ? common.toLowerCase() : common;
+  return {
+    // Another cut-off point is another project to them: what they have would no longer fit together.
+    project: createHash("sha256").update([place, sha256 ? "sha256" : "sha1", ...shallow].join("\0")).digest("hex").slice(0, 32),
+    name: basename(root).slice(0, 200),
+    hasRemote: remote !== null,
+    main,
+    remote: remote === null ? [] : (await list(`refs/remotes/${remote}/`, "committerdate")).filter(({ name }) => name !== "HEAD"),
+    local,
+    tags: await list("refs/tags/", "creatordate"),
+    shallow,
+  };
+}
+
 export interface BorrowerSync {
   readonly shadowRef: string;
   readonly remoteUrl: string;
-  /** Snapshots the project and pushes it. Resolves with the commit to tell the lender about. */
+  /** How the snapshot `base` was sent straight to the friend's computer, or null if it wasn't. */
+  directFor(base: string): DirectProject | null;
+  /** Snapshots the project and sends it. Resolves with the commit to tell the lender about. */
   upload(): Promise<string>;
   /** Adds what the tool changed since the snapshot `base`, which the lender sent back as `result`. */
   bringBack(base: string, result: string): Promise<Applied>;
@@ -152,7 +197,8 @@ export interface BorrowerSync {
   close(graceMs?: number): Promise<void>;
 }
 
-export function borrowerSync(project: Project, sessionId: string, options: SyncOptions = {}): BorrowerSync {
+/** With a `link`, the project goes straight to the friend's computer instead of through its git remote. */
+export function borrowerSync(project: Project, sessionId: string, options: SyncOptions = {}, link: ProjectLink | null = null): BorrowerSync {
   const shadowRef = shadowRefName(sessionId);
   const log = options.log ?? silentLog;
   const { root, gitDir, remote } = project;
@@ -161,7 +207,7 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
   const stop = new AbortController();
   let closed = false;
   let pushed = false;
-  const sent = new Map<string, SentFrom & { git: CopyGit }>();
+  const sent = new Map<string, SentFrom & { git: CopyGit; direct: DirectProject | null }>();
   const waiting = new Set<string>();
 
   async function upload(): Promise<string> {
@@ -172,6 +218,13 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
     const who = { name: (await setting("user.name")).slice(0, 200), email: (await setting("user.email")).slice(0, 200) };
     const { tree, head } = await snapshotTree(git, root);
     const commit = await git.line(["commit-tree", tree, "-p", head, "-m", "tokenshare snapshot"], { extraEnv: AUTHOR });
+    const theirs = { branch, remote: remote ?? "origin", ...who };
+    if (link) {
+      const direct = await sendDirect(git, link, commit, branch);
+      sent.set(commit, { branch, head, git: theirs, direct });
+      return commit;
+    }
+    if (remote === null) throw new SyncError("this project has no git remote", false);
     const extraEnv = await quietSsh(git, options);
     const common = resolve(root, await git.line(["rev-parse", "--git-common-dir"]));
     // Servers refuse a commit whose large files they don't have, and the hook that sends them is off.
@@ -179,7 +232,7 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
       await git([...NETWORK, "lfs", "push", remote, commit], { extraEnv }).catch((error) => log.warn("git lfs push", error));
     }
     pushed = true;
-    sent.set(commit, { branch, head, git: { branch, remote, ...who } });
+    sent.set(commit, { branch, head, git: theirs, direct: null });
     await git(
       [...NETWORK, "push", "--force", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", "--quiet",
         "--", remote, `${commit}:${shadowRef}`],
@@ -188,9 +241,60 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
     return commit;
   }
 
+  async function sendDirect(git: Git, to: ProjectLink, commit: string, branch: string | null): Promise<DirectProject> {
+    const sha256 = commit.length === 64;
+    const direct = await surroundings(git, project, branch, sha256);
+    const want = [commit, ...[...direct.remote, ...direct.local, ...direct.tags].map(({ oid }) => oid)];
+    await to.exchange(async () => {
+      const have = await present(git, await to.ask(direct.project, sha256));
+      // What they have may be something this repository has since thrown half away.
+      const pack = await makePack(git, want, have).catch((error: unknown) => {
+        if (!have.length || error instanceof SyncError || stop.signal.aborted) throw error;
+        log.warn("sending the whole project again", error);
+        return makePack(git, want, []);
+      });
+      if (!pack) return;
+      try {
+        log.info(`Sending ${megabytes(pack.size)} of the project straight to the friend's computer`);
+        await to.send(pack.path, pack.size);
+      } finally {
+        await pack.remove();
+      }
+    });
+    return direct;
+  }
+
+  /** Takes in the objects that came with the last answer. */
+  async function unpack(git: Git, from: ProjectLink): Promise<void> {
+    const file = await from.arrived();
+    if (!file) return;
+    try {
+      await takePack(git, file.path, true);
+    } finally {
+      await file.remove();
+    }
+  }
+
+  /** What they sent must be there, and all of what it leads to, before anything here points at it. */
+  async function checkArrived(git: Git, base: string, oids: string[]): Promise<void> {
+    const direct = sent.get(base)?.direct;
+    const known = direct ? await present(git, [...direct.remote, ...direct.local, ...direct.tags].map(({ oid }) => oid)) : [];
+    if ((await present(git, oids)).length !== new Set(oids).size || !(await complete(git, oids, [base, ...known]))) {
+      throw new SyncError("part of what your friend's computer sent back is missing");
+    }
+  }
+
   async function bringBack(base: string, result: string): Promise<Applied> {
     if (!isOid(base) || !isOid(result)) throw new SyncError("your friend's computer sent back an invalid commit");
     const git = repository(root, gitDir, options);
+    if (link) {
+      await unpack(git, link);
+      await checkArrived(git, base, [result]);
+      if ((await git.line(["rev-list", "--parents", "-n", "1", result])) !== `${result} ${base}`) {
+        throw new SyncError("your friend's computer sent back a different result");
+      }
+      return applyTurn(git, { root, gitDir }, base, result, () => snapshotTree(git, root));
+    }
     // A ref of its own: FETCH_HEAD is shared with every other fetch in this repository.
     const incoming = `refs/tokenshare-incoming/${sessionId}-${randomHex(6)}`;
     let fetched: string;
@@ -218,6 +322,11 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
     if (!from || !objects.every(isOid)) throw new SyncError("your friend's computer sent back an invalid commit");
     const git = repository(root, gitDir, options);
     const network = await quietSsh(git, options);
+    if (link) {
+      await unpack(git, link);
+      if (objects.length) await checkArrived(git, base, objects);
+      return adoptChange(git, { gitDir, remote, network }, from, change, filesIn);
+    }
     const incoming = `refs/tokenshare-incoming/${sessionId}-${randomHex(6)}`;
     const refs = objects.map((_, i) => `${historyRefs(sessionId)}${i}`);
     for (const ref of refs) waiting.add(ref);
@@ -243,7 +352,7 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
 
   /** Takes commits that have arrived off the shared remote again. */
   async function forget(git: Git, network: Record<string, string>): Promise<void> {
-    if (!waiting.size) return;
+    if (!waiting.size || remote === null) return;
     await git([...NETWORK, "push", "--no-verify", "--quiet", "--", remote, ...[...waiting].map((ref) => `:${ref}`)], {
       extraEnv: network,
       timeoutMs: 20_000,
@@ -259,7 +368,8 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
   return {
     shadowRef,
     remoteUrl: project.remoteUrl,
-    upload: () => queue(upload).catch(explain("your project couldn't be pushed to its git remote")),
+    directFor: (base) => sent.get(base)?.direct ?? null,
+    upload: () => queue(upload).catch(explain(link ? "your project couldn't be sent to your friend's computer" : "your project couldn't be pushed to its git remote")),
     bringBack: (base, result) =>
       queue(() => bringBack(base, result)).catch(explain("the changes couldn't be added to your files")),
     gitFor: (base) => sent.get(base)?.git ?? null,
@@ -271,7 +381,7 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
       // Deleting while a push is still running would let it put the snapshot back.
       await queue(async () => {});
       clearTimeout(timer);
-      if (!pushed) return;
+      if (!pushed || remote === null) return;
       const git = repository(root, gitDir, options);
       const network = await quietSsh(git, options);
       await forget(git, network);

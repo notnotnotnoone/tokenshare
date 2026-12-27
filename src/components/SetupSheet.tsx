@@ -117,7 +117,7 @@ export function SetupSheet({
       {s.setup && !found.length && <p className="mt-2">Install Claude Code or OpenCode to share a plan. You can still use a friend's without them.</p>}
 
       <h3>Borrowing</h3>
-      <p>Your project goes to your friend's computer through its git remote, including changes you haven't committed.</p>
+      <p>Your project goes straight to your friend's computer, with its git history and changes you haven't committed. Files git ignores stay here.</p>
       <div className="rows">
         <div>
           <span className="grow">

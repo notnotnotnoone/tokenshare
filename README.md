@@ -48,6 +48,12 @@ From 0.4.1, the installed app looks for a new release when it opens and every si
 
 0.4.0 and older can't update themselves: install the latest version by hand once, over the old version.
 
+## Upgrading to 0.7.0
+
+- **Projects no longer need a shared repo.** Once both people have 0.7.0, a project goes straight from one computer to the other, and what changed comes back the same way. It still has to be a git project with at least one commit.
+- **Your friend's computer gets the project's git history too:** the branch you are on, the branches and tags of its remote as you last fetched them, and your main branch if there is no remote. Files git ignores stay with you.
+- **0.4.3 to 0.6.0 keep working with 0.7.0,** through the shared repo as before.
+
 ## Upgrading to 0.6.0
 
 - **Both people have to update** for the new parts. 0.4.3 and 0.5.0 still work with 0.6.0, but a friend on them can't share chats or answer when asked for more.
@@ -86,7 +92,7 @@ Your `identity.key` is kept. It keeps this computer's network identity stable, t
 ## What each person needs
 
 - **T3 Code**, to use a friend's tool and to see your own quota.
-- **Git**, plus a shared remote. To borrow a friend's tool on a project, the project needs an `origin` remote that both of you can push to, such as a shared GitHub repo.
+- **Git.** To borrow a friend's tool on a project, the project has to be a git repository with at least one commit. It doesn't need to be online anywhere. If one of you has TokenShare 0.6.0 or older, it does need an `origin` remote that both of you can push to, such as a shared GitHub repo.
 - **Something to share:** [OpenCode](https://opencode.ai), or Claude Code with **Node.js 22 or newer** (including npm). TokenShare downloads the Claude Code add-on itself; see below.
 
 TokenShare runs on Windows x64 and Apple Silicon macOS only. There are no Linux or Intel Mac builds.
@@ -141,7 +147,7 @@ While the app is open, commands that change things ask it to do the work, so the
 1. **Invite.** Press **Invite a friend** and send them the `SQ-...` invite. They paste it into **Enter a code** (or press Ctrl+V / Cmd+V anywhere on the board). You do this once per friend, and nobody can use anything yet.
 2. **Share.** Press **Share** next to their name and pick the tools, how much and how long: say 20% of every 5-hour limit for 7 days, 10% of your weekly limit for 2 hours, or $15. They press **Accept**, and TokenShare adds each tool to their T3 Code (something like *"Sam's Claude Code"*) together with what's left on it. T3 Code picks up the change without a restart.
 3. **Work.** They open a project in T3 Code and pick your provider. Each turn runs on your computer, in its own copy of their project under `~/.tokenshare/worktrees/`, with its own tool process, so several friends can use your quota at once. A thread reopened later gets the same folder, because tools look threads up by folder.
-4. **Sync back.** Before and after each turn, changes travel through the project's git remote. Uncommitted edits are included. Git works in the copy too: it has their branch, history and name. Commits, branches and tags made during a turn are added to their repository when it ends, and pushes are then made from their computer with their own sign-in, so yours is never used. A branch that changed on their side in the meantime isn't moved; the new commits go on `tokenshare/<branch>` instead. Without new commits, their branch and staging area aren't touched. This needs 0.4.3 or newer on both computers; opening pull requests with `gh` doesn't work, because nobody is signed in to it. Temporary `refs/tokenshare/<session>` refs on the remote are removed when the session ends. If a returning edit conflicts with something they changed, their files are left as they are, the friend's version is kept as a `.patch` file in the project's `.git` folder, and files as they were before the turn are kept under `refs/tokenshare-backup`.
+4. **Sync back.** Before and after each turn, changes go straight between the two computers. The first time, all of the project is sent; after that, only what is new. Uncommitted edits are included, and files git ignores aren't. Git works in the copy too: it has their branch, history and name. Commits, branches and tags made during a turn are added to their repository when it ends, and pushes are then made from their computer with their own sign-in, so yours is never used. A branch that changed on their side in the meantime isn't moved; the new commits go on `tokenshare/<branch>` instead. Without new commits, their branch and staging area aren't touched. This needs 0.4.3 or newer on both computers; opening pull requests with `gh` doesn't work, because nobody is signed in to it. With a version before 0.7.0 on either side, changes travel through the project's git remote instead, in temporary `refs/tokenshare/<session>` refs that are removed when the session ends. If a returning edit conflicts with something they changed, their files are left as they are, the friend's version is kept as a `.patch` file in the project's `.git` folder, and files as they were before the turn are kept under `refs/tokenshare-backup`.
 
 Your T3 Code chats and history stay yours. A borrower can open only threads they started, and requests to list your other sessions, start their own MCP servers, or change your setup are refused.
 
@@ -216,7 +222,7 @@ Sharing here is generous, and it trusts people. Read this before you send a code
 - **That is a guard, not a sandbox.** It reads commands before they run, but can't see what a script does once it is running, and that script can open any file your account can. The borrower answers the tool's permission prompts. Only share with people you trust.
 - **Other tools are held less tightly.** OpenCode is set to refuse files and shell commands that name folders outside the project, but its rules are simpler and it still loads your own OpenCode config. A custom tool is only signed out of git, GitHub and npm.
 - **Your accepted codes stay valid across restarts.** TokenShare saves a network identity in `~/.tokenshare/identity.key`, so codes you already sent keep working after you restart the app. Revoking a friend, or the **Sharing on** switch, ends access. Upgrading from v0.3.0 still requires new codes because the protocol changed.
-- **Borrowing sends your project through your git remote.** That includes uncommitted changes, to whoever controls that remote (in practice, your friend). Don't borrow on a project with secrets you don't want on that remote.
+- **Borrowing sends your project to your friend's computer.** That includes its git history, the branches and tags of its remote, and uncommitted changes, but not files git ignores. Their TokenShare keeps a copy in `~/.tokenshare/repos` until it hasn't been used for 30 days, so the next time only what changed is sent. Don't borrow on a project with secrets in it. With a version before 0.7.0 on either side, it goes through the project's git remote.
 - **Connections are peer-to-peer and encrypted.** TokenShare uses [Iroh](https://www.iroh.computer) (QUIC with hole punching and relay fallback). Iroh's public relay servers only help two machines find each other and forward encrypted packets when a direct connection isn't possible.
 - **The local helper port is locked down.** The local daemon listens only on `127.0.0.1` and requires the secret in `~/.tokenshare/local.key`; web pages can't use it. The window is sandboxed and talks to the backend only through a narrow preload bridge.
 

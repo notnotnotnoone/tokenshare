@@ -19,9 +19,12 @@ import { recipientOf } from "../domain/direct";
 import { denyMessage, isLive, recordTurn } from "../domain/grant";
 import { insertRecord, newUsageRecord } from "../domain/scoreboard";
 import {
+  chunksOf,
   copiesDir,
   isSessionId,
   lenderCopies,
+  objectsOf,
+  PackInbox,
   shadowRefName,
   SyncError,
   type GitChange,
@@ -234,6 +237,10 @@ class LenderSession {
   readonly #initialQuota: BorrowedQuota;
   readonly #planShare: boolean;
   readonly #copiesApi: LenderCopies;
+  /** The project being sent straight here: which one, and what has arrived of it. */
+  #incoming: { id: number; project: string; sha256: boolean; inbox: PackInbox } | null = null;
+  #packs: Promise<void> = Promise.resolve();
+  #packsHeld = 0;
   readonly #copies = new Map<string, PathMap>();
   readonly #ownedNames = new Set<string>();
   readonly #opening: Opening[] = [];
@@ -308,6 +315,7 @@ class LenderSession {
       log: this.#log,
       env: context.env,
       allowLocalRemotes: context.allowLocalRemotes,
+      peer: this.#peerId,
     });
   }
 
@@ -418,7 +426,7 @@ class LenderSession {
       `Started session ${this.#hello.sessionId} for '${this.#borrowerName}' on '${this.#provider.displayName}'` +
         details({ grant: this.#grantId, peer: this.#peerId.slice(0, 10), pid: this.#child.pid, relayed: this.#channel.isRelayed() }),
     );
-    await this.#send({ type: "ready", sessionId: this.#hello.sessionId, quota: this.#initialQuota });
+    await this.#send({ type: "ready", sessionId: this.#hello.sessionId, quota: this.#initialQuota, direct: true });
     this.#pump = this.#pumpChild();
     this.#revokeCheck = setInterval(() => this.#stopIfRevoked(), REVOKE_CHECK_MS);
     this.#revokeCheck.unref?.();
@@ -520,6 +528,8 @@ class LenderSession {
       await within(this.#pump, 3_000, "The tool didn't finish reading").catch(() => {});
     }
     await this.#work.catch(() => {});
+    await this.#packs;
+    await this.#incoming?.inbox.drop();
     // A turn cut off by a crash or a closed connection still pays for what it streamed.
     for (const pending of [...this.#pending.values()]) {
       if (pending.prompt) await this.#finishPrompt(pending.prompt, null, false);
@@ -625,6 +635,20 @@ class LenderSession {
       if (frame.type === "close") {
         this.#endBecause("the friend's T3 Code closed the session", "chatClosed");
         break;
+      }
+      // Beside the queue: a project can take a while, and other threads go on.
+      if (frame.type === "projectAsk" || frame.type === "pack") {
+        const size = 256 + (frame.type === "pack" ? frame.data.length : 0);
+        if ((this.#packsHeld += size) > MAX_HELD) {
+          this.#endBecause("the friend's computer sent too much at once");
+          this.#log.warn("A friend's computer sent more of a project than this one can hold");
+          break;
+        }
+        this.#packs = this.#packs
+          .then(() => (this.#closing ? undefined : this.#takeProject(frame)))
+          .catch((error) => this.#log.warn(this.#note("Couldn't answer about a friend's project"), error))
+          .finally(() => (this.#packsHeld -= size));
+        continue;
       }
       const size = 256 + (frame.type === "acpJsonRpc" ? frame.line.length : 0);
       if ((this.#held += size) > MAX_HELD) {
@@ -845,6 +869,48 @@ class LenderSession {
     }
   }
 
+  /** Says what is here of a project, and takes in the rest. */
+  async #takeProject(frame: Extract<BorrowerFrame, { type: "projectAsk" | "pack" }>): Promise<void> {
+    if (frame.type === "projectAsk") {
+      await this.#incoming?.inbox.drop();
+      const inbox = new PackInbox((total) => this.#copiesApi.packFolder(total));
+      this.#incoming = { id: frame.id, project: frame.project, sha256: frame.sha256, inbox };
+      return this.#send({ type: "projectHave", id: frame.id, oids: await this.#copiesApi.known(frame.project) });
+    }
+    const incoming = this.#incoming;
+    // What is left of one that already went wrong.
+    if (incoming?.id !== frame.id) return;
+    const since = Date.now();
+    try {
+      const { got, file } = await incoming.inbox.add(frame.total, Buffer.from(frame.data, "base64"));
+      if (!file) return await this.#send({ type: "packAck", id: frame.id, got });
+      this.#incoming = null;
+      await this.#copiesApi.receive(incoming.project, incoming.sha256, file);
+      this.#log.info(this.#note("Took in a friend's project", { bytes: frame.total, ms: Date.now() - since }));
+      await this.#send({ type: "packDone", id: frame.id, error: null });
+    } catch (error) {
+      this.#incoming = null;
+      await incoming.inbox.drop();
+      this.#log.warn(this.#note("Couldn't take in a friend's project"), error);
+      const why = error instanceof SyncError ? error.message : "the project couldn't be saved on your friend's computer";
+      await this.#send({ type: "packDone", id: frame.id, error: why.slice(0, 1000) });
+    }
+  }
+
+  /** Sends the commits a turn made straight back, ahead of the answer that names them. */
+  async #sendBack(name: string, oids: string[]): Promise<void> {
+    const pack = await this.#copiesApi.packBack(name, oids);
+    if (!pack) return;
+    try {
+      for await (const chunk of chunksOf(pack.path)) {
+        if (this.#closing) return;
+        await this.#send({ type: "pack", total: pack.size, data: chunk.toString("base64") });
+      }
+    } finally {
+      await pack.remove();
+    }
+  }
+
   async #syncBefore(frame: Extract<BorrowerFrame, { type: "syncBeforePrompt" }>): Promise<LenderFrame> {
     const expected = shadowRefName(this.#hello.sessionId);
     if (frame.shadowRef !== expected) {
@@ -857,7 +923,7 @@ class LenderSession {
       return { type: "syncAck", ok: false, newCommitOid: null, error: errorText(error) };
     }
     const opening = !this.#copies.has(name);
-    this.#projects.set(name, projectName(frame.gitRemoteUrl));
+    this.#projects.set(name, projectName(frame.gitRemoteUrl) ?? (shortName(frame.direct?.name ?? "") || null));
     this.#gitWorks = !!frame.git;
     try {
       await this.#takeCopy(name);
@@ -867,6 +933,7 @@ class LenderSession {
         remoteUrl: frame.gitRemoteUrl,
         shadowRef: expected,
         commit: frame.commitOid,
+        direct: frame.direct,
         // Commits need a name on them, even from someone who never told git theirs.
         git: frame.git && { ...frame.git, name: frame.git.name || this.#borrowerName || "TokenShare", email: frame.git.email || "friend@tokenshare.local" },
       });
@@ -917,7 +984,9 @@ class LenderSession {
       let git: GitChange | null = null;
       try {
         git = await this.#copiesApi.history(name);
+        await this.#sendBack(name, [...(oid ? [oid] : []), ...(git ? objectsOf(git) : [])]);
       } catch (error) {
+        if (oid) await this.#sendBack(name, [oid]);
         // The files are already on their way, and matter more.
         return { type: "syncAck", ok: true, newCommitOid: oid, error: `your friend's Claude's commits and pushes couldn't be sent back (${errorText(error)})` };
       }

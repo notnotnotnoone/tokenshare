@@ -1,5 +1,5 @@
 // The command T3 Code runs for a borrowed plan. It carries ACP JSON-RPC between T3 Code and the
-// local TokenShare daemon, and keeps the project in step through the shared git remote.
+// local TokenShare daemon, and keeps the project in step with the copy on the friend's computer.
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,12 +21,16 @@ import { LineBuffer } from "../net/lines";
 import { redact } from "../redact";
 import { defaultDataDir } from "../store";
 import { errorText, isPlainId, serial } from "../util";
+import { megabytes } from "../git/pack";
+import { DirectLink } from "./link";
 import { ReadPictures } from "./pictures";
 import { lenderFrame, MAX_ACP_LINE, type BorrowerFrame, type LenderFrame } from "../wire";
 
 const FAILED = -32029;
 /** T3 Code gives up on a whole session after 90 seconds. The first prompt waits for a slow upload. */
 export const OPENING_WAIT_MS = 20_000;
+/** A project still on its way after this gets a line in the chat. */
+const SLOW_UPLOAD_MS = 8_000;
 const CONNECT_WAIT_MS = 15_000;
 const OPEN_ANSWER_WAIT_MS = 80_000;
 
@@ -383,6 +387,8 @@ interface Connection {
   queue: EventQueue;
   sessionId: string;
   shadowRef: string;
+  /** Takes projects straight to the friend's computer. Null if their version can't. */
+  link: DirectLink | null;
 }
 
 interface RunResult {
@@ -428,6 +434,7 @@ async function connectShim(args: ShimArgs, dataDir: string, diagnose: string): P
   if (!key) throw new Error(`${NOT_RUNNING}${diagnose}`);
   const url = wsUrl(args.daemonUrl, args.grant);
   const queue = new EventQueue();
+  let link: DirectLink | null = null;
   let status: number | null = null;
   let opened = false;
   let settled = false;
@@ -481,6 +488,7 @@ async function connectShim(args: ShimArgs, dataDir: string, diagnose: string): P
       queue.push({ kind: "fatal", why: UNEXPECTED });
       return;
     }
+    if (link?.handle(frame.data)) return;
     queue.push({ kind: "lender", frame: frame.data, size: text.length });
     if (queue.held > 4 * MAX_ACP_LINE) {
       ws.terminate();
@@ -548,7 +556,12 @@ async function connectShim(args: ShimArgs, dataDir: string, diagnose: string): P
       }
       throw new Error(UNEXPECTED);
     }
-    return { ws, queue, sessionId: frame.sessionId, shadowRef };
+    if (frame.direct) {
+      link = new DirectLink(
+        (message) => new Promise<void>((resolve, reject) => ws.send(JSON.stringify(message), (error) => (error ? reject(new SyncError(CLOSED)) : resolve()))),
+      );
+    }
+    return { ws, queue, sessionId: frame.sessionId, shadowRef, link };
   }
   try {
     ws.close(1000);
@@ -631,6 +644,7 @@ class Shim {
   readonly #sessionId: string;
   readonly #shadowRef: string;
   readonly #gitSync: boolean;
+  readonly #link: DirectLink | null;
   readonly #ws: WebSocket;
   readonly #pictures: ReadPictures;
 
@@ -650,6 +664,7 @@ class Shim {
     this.#diagnose = diagnose;
     this.#sessionId = connection.sessionId;
     this.#shadowRef = connection.shadowRef;
+    this.#link = connection.link;
     this.#gitSync = !options.args.noGitSync;
     this.#gitOptions = { ...options.syncOptions, log: options.syncOptions?.log ?? log };
   }
@@ -733,7 +748,7 @@ class Shim {
     const key = process.platform === "win32" ? project.root.toLowerCase() : project.root;
     let sync = this.#syncs.get(key);
     if (!sync) {
-      sync = borrowerSync(project, this.#sessionId, this.#gitOptions);
+      sync = borrowerSync(project, this.#sessionId, this.#gitOptions, this.#link);
       this.#syncs.set(key, sync);
     }
     return sync;
@@ -744,13 +759,14 @@ class Shim {
     this.#currentSync = null;
     if (resetNoticeShown) this.#noticeShown = false;
     try {
-      const found = await findProject(folder, this.#gitOptions);
+      const found = await findProject(folder, this.#gitOptions, this.#link !== null);
       this.#project = found;
       this.#currentSync = this.#syncFor(found);
       this.#notice = null;
     } catch (error) {
       const message = redact(errorText(error) || NO_GIT);
-      this.#notice = message || NO_GIT;
+      const old = !this.#link && /git remote/.test(message) ? ", which your friend's version of TokenShare still needs" : "";
+      this.#notice = (message || NO_GIT) + old;
     }
   }
 
@@ -772,6 +788,7 @@ class Shim {
       commitOid: commit,
       gitRemoteUrl: sync.remoteUrl,
       git: sync.gitFor(commit),
+      direct: sync.directFor(commit),
       acpSessionId: request.thread,
     });
     this.#syncWait = {
@@ -790,6 +807,7 @@ class Shim {
       commitOid: commit,
       gitRemoteUrl: sync.remoteUrl,
       git: sync.gitFor(commit),
+      direct: sync.directFor(commit),
       acpSessionId: request.thread,
     });
     this.#syncWait = { kind: "beforeOpen", request };
@@ -959,6 +977,7 @@ class Shim {
         if (reusable.state === "pending") {
           this.#reusable = null;
           this.#presync = { token: reusable.token, request: info, threadKey, sync: reusable.sync };
+          this.#tellIfSlow(reusable.token);
           return;
         }
         this.#reusable = null;
@@ -969,6 +988,7 @@ class Shim {
       }
       const token = this.#newToken("prompt");
       this.#presync = { token, request: info, threadKey, sync: current };
+      this.#tellIfSlow(token);
       this.#launch(token, current.upload());
       return;
     }
@@ -1013,7 +1033,17 @@ class Shim {
     }
   }
 
+  #tellIfSlow(token: TaskToken): void {
+    setTimeout(() => this.#queue.push({ kind: "timer", token, name: "slowUpload" }), SLOW_UPLOAD_MS).unref?.();
+  }
+
   async #onTimer(event: Extract<ShimEvent, { kind: "timer" }>): Promise<void> {
+    if (event.name === "slowUpload") {
+      const progress = this.#link?.progress;
+      if (this.#presync?.token !== event.token || !progress) return;
+      const left = `${megabytes(progress.sent)} of ${megabytes(progress.total)} sent`;
+      return this.#showNotice(this.#presync.request.thread, `Still sending your project to your friend's computer (${left}). Next time only what changed is sent`);
+    }
     if (event.name !== "openingTimeout" || this.#opening?.timerToken !== event.token) return;
     const opening = this.#opening;
     this.#opening = null;
@@ -1294,6 +1324,7 @@ class Shim {
     } catch {
       // Already gone.
     }
+    await this.#link?.close().catch((error) => this.#log.warn("Couldn't remove a project pack", error));
     const closing = Promise.all(
       [...this.#syncs.values()].map((sync) =>
         sync.close(graceMs).catch((error) => this.#log.warn("Couldn't remove the project snapshot", error)),
