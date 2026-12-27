@@ -226,7 +226,7 @@ const state: DashboardSnapshot = {
 const fresh = ["empty", "signedout", "bare"].includes(scenario);
 const ready = (): ToolCheck => ({ status: "ready", checkedAt: new Date().toISOString() });
 const setup: Setup = {
-  version: "0.8.0",
+  version: "1.0.0",
   tools: state.localProviders.map((p) => ({ id: p.id, found: scenario !== "bare", needsDownload: fresh && p.id === "claude-code", check: fresh ? null : ready() })),
   t3Installed: scenario !== "bare",
   keepRunning: !fresh,

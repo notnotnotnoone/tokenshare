@@ -1,15 +1,15 @@
-# Status: TypeScript + Electron rewrite (0.8.0)
+# Status: TypeScript + Electron rewrite (1.0.0)
 
-`master` is what's released. v0.8.0 is the latest release on GitHub.
+`master` is what's released. v1.0.0 is the latest release on GitHub.
 
 In 0.4.2 squads became the people you share with, instead of a pool (`docs/squads-redesign.md`), and
 everyone in a squad sees how much the others have left. Tested on Windows with sample data and two
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
 
-## Since 0.8.0 (not released)
+## In 1.0.0
 
-Fixes only, from a bug hunt through the whole app.
+Fixes only, from a bug hunt through the whole app. Released before 0.8.0 had its few days between two real computers.
 
 - **Privacy:** a share can't pass itself off as another person's entry in T3 Code, which could have sent that person's
   chats to someone else. An offer's "Share my chats" box follows the last choice instead of switching sharing back on.
@@ -112,9 +112,8 @@ reader or the packaged app.
 
 ## Next
 
-1. Use 0.8.0 between two real computers for a few days, ideally one Windows and one Mac. 1.0.0 is the same app with
-   only fixes.
-2. Check that an installed 0.6.0 or 0.7.0 updates itself. 0.4.0 and older install it by hand.
+1. Use 1.0.0 between two real computers for a few days, ideally one Windows and one Mac.
+2. Check that an installed 0.6.0, 0.7.0 or 0.8.0 updates itself. 0.4.0 and older install it by hand.
 3. The low-priority review findings left over are in the local audit notes.
 
 ## Layout

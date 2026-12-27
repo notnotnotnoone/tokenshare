@@ -48,6 +48,11 @@ From 0.4.1, the installed app looks for a new release when it opens and every si
 
 0.4.0 and older can't update themselves: install the latest version by hand once, over the old version.
 
+## Upgrading to 1.0.0
+
+- **Everyone should update.** It is 0.8.0 with only fixes, and one of them keeps your chats from going to the wrong person in a squad.
+- How the two computers talk hasn't changed, so nobody needs a new code.
+
 ## Upgrading to 0.8.0
 
 - **T3 Code gets one "Squad" entry per tool,** next to everyone's own. Pick it and each new chat goes to whoever is online with the most left for you.
@@ -118,7 +123,7 @@ Only tools that pass the test can be shared. You can rerun tests, add or remove 
 Any agent that can use a terminal can install TokenShare and T3 Code, set them up and find out why something stopped working. If you have nothing installed yet, paste this:
 
 ```text
-Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read https://github.com/notnotnotnoone/tokenshare/blob/v0.8.0/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
+Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read https://github.com/notnotnotnoone/tokenshare/blob/v1.0.0/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
 
 Ask me before you install anything. When everything is ready, tell me to open TokenShare and enter my friend's code there. Never ask me to paste the code here.
 ```
@@ -313,12 +318,12 @@ To try things without touching your real data, set `TOKENSHARE_HOME` to a tempor
 
 ## Status
 
-TokenShare is **0.8.0** and early. What has been checked and what hasn't:
+TokenShare is **1.0.0** and still early. What has been checked and what hasn't:
 
 - **In-app updating hasn't yet installed a real published release.** It is covered by tests and by the packaged Windows app finding a stand-in release.
 
 - **Windows x64 and Apple Silicon macOS are the only targets.** The TypeScript + Electron rewrite is covered by unit tests and by automated two-computer end-to-end tests over real Iroh and git. The GitHub Actions workflow builds and tests both platforms.
-- **v0.8.0 hasn't yet been tried by hand between two separate computers.** Treat it as early until it has been tried that way; v0.3.0's real-world testing does not carry over to the new protocol.
+- **v1.0.0 hasn't yet been tried by hand between two separate computers.** Treat it as early until it has been tried that way; v0.3.0's real-world testing does not carry over to the new protocol.
 - **macOS is built by CI but not yet tried by hand on a Mac.** The `.dmg` is ad-hoc signed, not notarized.
 - **No sandbox, no Apple Developer ID or Windows code signing, and no Linux or Intel Mac build.**
 
