@@ -1,13 +1,13 @@
-# Status: TypeScript + Electron rewrite (0.7.0)
+# Status: TypeScript + Electron rewrite (0.8.0)
 
-`master` is what's released. v0.7.0 is the latest release on GitHub.
+`master` is what's released. v0.8.0 is the latest release on GitHub.
 
 In 0.4.2 squads became the people you share with, instead of a pool (`docs/squads-redesign.md`), and
 everyone in a squad sees how much the others have left. Tested on Windows with sample data and two
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
 
-## In 0.8.0 (not released)
+## In 0.8.0
 
 Release 4 of `docs/plans/1.0.md`, the last feature before 1.0.0. Only the borrower has to update.
 
@@ -94,11 +94,10 @@ reader or the packaged app.
 
 ## Next
 
-1. Release 0.8.0, once the user says so. It needs a branch build first, for the Mac.
-2. Use it between two real computers for a few days, ideally one Windows and one Mac. 1.0.0 is the same app with
+1. Use 0.8.0 between two real computers for a few days, ideally one Windows and one Mac. 1.0.0 is the same app with
    only fixes.
-3. Check that an installed 0.6.0 or 0.7.0 updates itself. 0.4.0 and older install it by hand.
-4. The low-priority review findings left over are in the local audit notes.
+2. Check that an installed 0.6.0 or 0.7.0 updates itself. 0.4.0 and older install it by hand.
+3. The low-priority review findings left over are in the local audit notes.
 
 ## Layout
 
