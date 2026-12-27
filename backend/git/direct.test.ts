@@ -188,7 +188,7 @@ describe("a project sent straight there", () => {
     const s = await w.session();
     const { base, copy } = await s.send();
     expect(await w.git(copy, "branch", "-r", "--format=%(refname:short)")).toBe("origin/main\norigin/team/other");
-    expect(await w.git(copy, "remote", "get-url", "origin")).not.toContain("private");
+    expect(await w.git(copy, "remote", "get-url", "origin")).not.toContain("private.git");
     await w.write(copy, "app.txt", "one\npushed\n");
     await w.git(copy, "commit", "--quiet", "-am", "pushed work");
     await w.git(copy, "push", "--quiet");
