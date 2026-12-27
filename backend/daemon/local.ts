@@ -5,19 +5,13 @@ import type { Host } from "../host";
 import type { Network } from "../net/channel";
 import { PEER_TIMEOUT_MS, pingQuota } from "../peer/client";
 import type { Store } from "../store";
-import {
-  inspectT3,
-  repairT3 as repairT3Config,
-  upsertT3AcpProvider,
-  upsertT3UsageSource,
-  type T3Entry,
-} from "../t3/config";
+import { repairT3 as repairT3Config, type T3Entry } from "../t3/config";
 import { checkTool } from "../tools/check";
 import { installClaudeHelper } from "../tools/helper";
 import type { ToolOptions } from "../tools/types";
 import { redact } from "../redact";
 import type { BorrowedQuota, GrantTicket, PersistedState, ToolCheck } from "../types";
-import { errorText, sanitizeT3Id } from "../util";
+import { errorText } from "../util";
 
 /** Everything this computer borrows that belongs in T3 Code. */
 export function t3Entries(state: PersistedState, now: number): T3Entry[] {
@@ -121,34 +115,13 @@ export interface RepairOptions {
 
 /** Adds or corrects TokenShare's entries in T3 Code. All of them when `grant` is absent. */
 export async function repairT3(store: Store, options: RepairOptions): Promise<string[]> {
-  const { state } = store;
-  const entries = t3Entries(state, options.now);
-  if (!options.grant) {
-    const changed = await repairT3Config(options.settingsPath, entries, options.shimPath, options.port);
-    await store.update((saved) => noteInT3(saved, entries));
-    return changed;
+  const { grant, settingsPath, shimPath, port, now } = options;
+  let entries = t3Entries(store.state, now);
+  if (grant) {
+    entries = entries.filter((entry) => entry.grantId === grant);
+    if (!entries.length) throw new Error(`There's no borrowed tool ${grant}, or its code has ended.`);
   }
-  const one = entries.find((entry) => entry.grantId === options.grant);
-  if (!one) throw new Error(`There's no borrowed tool ${options.grant}, or its code has ended.`);
-  const before = await inspectT3(options.settingsPath, [one], options.shimPath, options.port);
-  const providerNeeded = before.missing.length > 0 || before.outdated.length > 0;
-  const usageNeeded = !before.usageConnected || before.usageSwitchedOff;
-  if (providerNeeded) {
-    await upsertT3AcpProvider(
-      options.settingsPath,
-      one.providerId,
-      one.displayName,
-      options.shimPath,
-      one.grantId,
-      options.port,
-    );
-  }
-  if (usageNeeded) {
-    await upsertT3UsageSource(options.settingsPath, `http://127.0.0.1:${options.port}/quotas`);
-  }
-  await store.update((saved) => noteInT3(saved, [one]));
-  const changed: string[] = [];
-  if (providerNeeded) changed.push(sanitizeT3Id(one.providerId));
-  if (usageNeeded) changed.push("usageLimitSources");
+  const changed = await repairT3Config(settingsPath, entries, shimPath, port, { keepOthers: !!grant });
+  await store.update((saved) => noteInT3(saved, entries));
   return changed;
 }

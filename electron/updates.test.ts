@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { silentLog } from "../backend/log";
 import { createUpdates, type UpdateDeps, type Updater } from "./updates";
 
-function fakeUpdater(over: { version?: string | null; checkError?: Error; downloadError?: Error; installError?: boolean; events?: string[] } = {}) {
+function fakeUpdater(over: { version?: string | null; checkError?: Error; downloadError?: Error; installError?: "now" | "later"; events?: string[] } = {}) {
   const events = over.events ?? [];
   let onError: ((error: Error) => void) | null = null;
   const updater: Updater = {
@@ -21,13 +21,12 @@ function fakeUpdater(over: { version?: string | null; checkError?: Error; downlo
     },
     quitAndInstall(isSilent, isForceRunAfter) {
       events.push(`install ${isSilent} ${isForceRunAfter}`);
-      if (over.installError) onError?.(new Error("no installer"));
+      const fail = () => onError?.(new Error("no installer"));
+      if (over.installError === "now") fail();
+      if (over.installError === "later") process.nextTick(fail);
     },
     once(_event, listener) {
       onError = listener;
-    },
-    removeListener() {
-      onError = null;
     },
   };
   return { updater, events };
@@ -111,7 +110,14 @@ describe("updates on Windows", () => {
 
   it("reopens TokenShare if the installer can't be started", async () => {
     const events: string[] = [];
-    await make("win32", { updater: fakeUpdater({ events, installError: true }).updater }, events)!.install();
+    await make("win32", { updater: fakeUpdater({ events, installError: "now" }).updater }, events)!.install();
+    expect(events).toEqual(["check", "download", "stop", "install true true", "relaunch"]);
+  });
+
+  it("reopens TokenShare if Windows only refuses the installer a moment later", async () => {
+    const events: string[] = [];
+    await make("win32", { updater: fakeUpdater({ events, installError: "later" }).updater }, events)!.install();
+    await new Promise((resolve) => setImmediate(resolve));
     expect(events).toEqual(["check", "download", "stop", "install true true", "relaunch"]);
   });
 });

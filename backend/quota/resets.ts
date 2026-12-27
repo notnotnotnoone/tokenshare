@@ -21,6 +21,15 @@ export function clampUsed(value: number): number {
   return Math.min(100, Math.max(0, value));
 }
 
+/**
+ * What the next rise of a limit that hasn't started over counts from. Its sources round differently, so
+ * a small dip is noise, and coming back from it isn't new use. After a bigger drop, such as a bigger
+ * plan, it counts from the new figure.
+ */
+export function countFrom(top: number, used: number): number {
+  return top > used && top - used <= RESET_DROP_PERCENT ? top : used;
+}
+
 /** Whether a limit started over between two readings. */
 export function startedOver(
   was: ResetState | null | undefined,

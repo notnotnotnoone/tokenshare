@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TurnQuery } from "../../src/types";
-import { CLOSED, DAY_MS, HistoryData, HOUR_MS, STEP_MS, YOU, type PlanReading } from "./data";
+import { CLOSED, DAY_MS, HistoryData, HOUR_MS, NO_SINK, STEP_MS, YOU, type PlanReading } from "./data";
 
 const MINUTE = 60_000;
 const T0 = Date.UTC(2026, 5, 10, 12);
@@ -71,6 +71,40 @@ describe("who used the plan", () => {
     data.startTurn(turn("a", T0 + MINUTE));
     data.takeReading(read(T0 + 3 * MINUTE, 5, 10));
     expect(points(data, T0 + 4 * MINUTE)).toEqual({ sam: expect.closeTo(5) });
+  });
+
+  it("doesn't blame a turn that began after the reading was taken", () => {
+    const data = new HistoryData();
+    data.takeReading(read(T0, 0, 10));
+    data.startTurn(turn("a", T0 + MINUTE));
+    data.progress("a", { usd: 10, tokens: 1 }, T0 + 2 * MINUTE);
+    data.startTurn(turn("b", T0 + 3 * MINUTE, "mia"));
+    data.takeReading(read(T0 + 2.5 * MINUTE, 10, 10));
+    expect(points(data, T0 + 4 * MINUTE)).toMatchObject({ sam: expect.closeTo(10) });
+  });
+
+  it("doesn't count a small dip and its way back as use", () => {
+    let saved = 0;
+    const data = new HistoryData({ ...NO_SINK, row: (row) => void (saved += row.session) });
+    [0, 20, 12, 20, 23].forEach((used, i) => data.takeReading(read(T0 + i * MINUTE, used, 10)));
+    expect(points(data, T0 + 5 * MINUTE)).toEqual({ [YOU]: expect.closeTo(23) });
+    expect(saved).toBeCloseTo(23);
+  });
+
+  it("splits a new week's first points without the week before", () => {
+    const data = new HistoryData();
+    const week = (at: number, session: number, weekly: number | null): PlanReading => ({ ...read(at, session, 0), weekly: weekly === null ? null : { used: weekly, resetsAt: T0 + 7 * DAY_MS } });
+    const before = T0 - 2 * HOUR_MS;
+    data.takeReading(week(before, 0, null));
+    data.startTurn(turn("a", before + MINUTE));
+    data.progress("a", { usd: 5, tokens: 1 }, before + 2 * MINUTE);
+    data.endTurn("a", { usd: 5, tokens: 1 }, "done", null, 1, before + 2 * MINUTE);
+    data.takeReading(week(before + 3 * MINUTE, 30, null));
+    data.takeReading(week(T0 + MINUTE, 30, null));
+    data.startTurn(turn("b", T0 + 2 * MINUTE, "mia"));
+    data.progress("b", { usd: 1, tokens: 1 }, T0 + 3 * MINUTE);
+    data.takeReading(week(T0 + 4 * MINUTE, 36, 2));
+    expect(points(data, T0 + 5 * MINUTE, "weekly")).toEqual({ mia: expect.closeTo(2) });
   });
 
   it("puts what happened while nobody was watching under closed", () => {

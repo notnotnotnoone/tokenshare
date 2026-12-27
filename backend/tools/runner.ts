@@ -40,21 +40,21 @@ export class TailBuffer {
 
 /** Kills a child and its grandchildren. Windows needs the tree kill for .cmd wrappers. */
 export function killTree(child: ChildProcess): void {
-  if (process.platform === "win32" && child.pid) {
+  const alone = () => {
     try {
-      const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      killer.on("error", () => {});
+      child.kill();
     } catch {
-      // Fall back to child.kill below.
+      // Already gone.
     }
-  }
+  };
+  if (process.platform !== "win32" || !child.pid) return alone();
   try {
-    child.kill();
+    // Only this at first: once the wrapper itself is gone, taskkill can't find what it started.
+    const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    killer.once("error", alone);
+    killer.once("close", alone);
   } catch {
-    // Already gone.
+    alone();
   }
 }
 

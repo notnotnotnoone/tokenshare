@@ -236,11 +236,27 @@ describe("gossip filters", () => {
       makeRecord({ recordId: "new-2", lenderPeerId: "sender" }),
       makeRecord({ recordId: "new-3", lenderPeerId: "sender" }),
     ];
-    expect(acceptRecords(ledger, incoming, "sender", NOW)).toBe(1);
+    // Room is made by whoever has the most, so a friend is still heard once it is full.
+    expect(acceptRecords(ledger, incoming, "sender", NOW)).toBe(3);
     expect(Object.keys(ledger.records)).toHaveLength(MAX_LEDGER_RECORDS);
-    expect(ledger.records["new-1"]).toBeDefined();
-    expect(ledger.records["new-2"]).toBeUndefined();
+    expect(ledger.records["new-3"]).toBeDefined();
     expect(insertRecord(ledger, makeRecord({ recordId: "new-4" }))).toBe(true);
     expect(Object.keys(ledger.records)).toHaveLength(MAX_LEDGER_RECORDS);
+  });
+
+  it("doesn't let one friend push the others out", () => {
+    const ledger = emptyLedger();
+    const at = (minute: number) => new Date(NOW - 86_400_000 + minute * 1000).toISOString();
+    for (let i = 0; i < 10; i++) insertRecord(ledger, makeRecord({ recordId: `quiet-${i}`, lenderPeerId: "quiet", timestamp: at(-1000 + i) }));
+    for (let round = 0; round < 3; round++) {
+      const flood = Array.from({ length: 5000 }, (_, i) => makeRecord({ recordId: `loud-${round}-${i}`, lenderPeerId: "loud", timestamp: at(round * 5000 + i) }));
+      acceptRecords(ledger, flood, "loud", NOW);
+    }
+    expect(Object.keys(ledger.records)).toHaveLength(MAX_LEDGER_RECORDS);
+    expect(Object.keys(ledger.records).filter((id) => id.startsWith("quiet"))).toHaveLength(10);
+    expect(ledger.records["loud-0-0"]).toBeUndefined();
+    // What was dropped doesn't come back when they send it again.
+    const old = makeRecord({ recordId: "loud-0-0", lenderPeerId: "loud", timestamp: at(0) });
+    expect(acceptRecords(ledger, [old], "loud", NOW)).toBe(0);
   });
 });

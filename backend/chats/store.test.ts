@@ -21,7 +21,7 @@ async function setup() {
   const lines: string[] = [];
   const say = (message: string, error?: unknown) => void lines.push(`${message} ${error ?? ""}`);
   const log: Log = { info: say, warn: say, error: say };
-  const open = () => Chats.open(dir, { background: false, now: () => clock.now, log });
+  const open = (more = {}) => Chats.open(dir, { background: false, now: () => clock.now, log, ...more });
   return { dir, clock, lines, open };
 }
 
@@ -150,6 +150,39 @@ describe("friends' chats", () => {
     clock.now += KEEP_DAYS * DAY;
     await chats.tidy();
     expect(await fs.readdir(join(dir, "chats"))).toEqual([]);
+  });
+
+  it("keeps a chat's file from growing without end while one step changes over and over", async () => {
+    const { dir, open } = await setup();
+    const max = 20_000;
+    const chats = await open({ maxChatBytes: max });
+    await chats.hear("friend", { share: true, at: 1 });
+    const turn = (await chats.begin(start("Go")))!;
+    const size = async () => {
+      const [id] = await fs.readdir(join(dir, "chats"));
+      return (await fs.stat(join(dir, "chats", id, "chat.jsonl"))).size;
+    };
+    turn.observe(update({ sessionUpdate: "tool_call", toolCallId: "a", kind: "execute", title: "build", status: "in_progress" }));
+    const output = (text: string) => update({ sessionUpdate: "tool_call_update", toolCallId: "a", _meta: { terminal_output: { data: text } } });
+    for (let i = 0; i < 30; i++) {
+      turn.observe(output(`${i} ${"x".repeat(3000)}`));
+      await chats.save();
+      expect(await size()).toBeLessThanOrEqual(max);
+    }
+    const { id } = chats.list()[0];
+    const shown = async (from: Chats) => JSON.stringify((await from.read(id, null, 0)).items);
+    expect(await shown(chats)).toContain("29 xxx");
+
+    // Nothing left to tidy away: now it stops growing, but still says how it ended.
+    for (let i = 0; i < 30; i++) {
+      turn.observe(said("y".repeat(2000)));
+      await chats.save();
+      expect(await size()).toBeLessThanOrEqual(max);
+    }
+    turn.end("done", null, 0.5);
+    await chats.close();
+    const again = await open();
+    expect((await again.read(id, null, 0)).items.at(-1)).toMatchObject({ kind: "ended", end: "done" });
   });
 
   it("leaves out what is damaged, and says nothing of a chat in the log", async () => {

@@ -7,6 +7,24 @@ everyone in a squad sees how much the others have left. Tested on Windows with s
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
 
+## Since 0.8.0 (not released)
+
+Fixes only, from a bug hunt through the whole app.
+
+- **Privacy:** a share can't pass itself off as another person's entry in T3 Code, which could have sent that person's
+  chats to someone else. An offer's "Share my chats" box follows the last choice instead of switching sharing back on.
+- **Lending:** quitting ends friends' sessions first, so their last turn is charged and its changes are sent. Windows
+  network paths are refused without being looked at. A usage figure that dips a little and comes back isn't charged twice.
+- **Squad:** stopping the first message stops it, instead of moving on to the next person. The newest files always go
+  with the first message.
+- **Syncing:** waits for another program's git lock, checks that Git LFS files are whole, brings over changes that only
+  touch the executable bit, and keeps a result it couldn't apply at `refs/tokenshare-kept/`.
+- **Setup:** `repair-t3 --grant` leaves the other borrowed tools alone. Doctor and setup deal with old entries. Repair
+  keeps a usage source the user switched off. If Windows refuses to start an update, TokenShare opens again.
+- **History:** a turn that began after a reading isn't blamed for it, and a new week's points aren't split by last week's use.
+- **Room:** one chat can't grow past 100 MB by changing the same step, and a full ledger still takes friends' records.
+- A tool that takes too long to answer is stopped along with whatever it started.
+
 ## In 0.8.0
 
 Release 4 of `docs/plans/1.0.md`, the last feature before 1.0.0. Only the borrower has to update.

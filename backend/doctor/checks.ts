@@ -186,10 +186,9 @@ export async function examine(exam: Exam): Promise<Report> {
     checks.push(await gitCheck(exam, platform, toolOptions));
     if (goalWants(exam.goal, "borrow")) {
       checks.push(await t3Check(paths, platform));
-      let entries = t3Entries(state, now);
-      if (exam.grant) entries = entries.filter((entry) => entry.grantId === exam.grant);
+      const entries = t3Entries(state, now);
       if (await isT3SetUp(paths.t3Settings ?? "")) {
-        const settingsCheck = await t3SettingsCheck(paths, entries, port, platform);
+        const settingsCheck = await t3SettingsCheck(paths, entries, port, exam.grant ?? null);
         if (settingsCheck) checks.push(settingsCheck);
       }
       if (exam.grant || exam.deep) {
@@ -430,10 +429,12 @@ async function t3Check(paths: Paths, platform: NodeJS.Platform): Promise<Check> 
 
 async function t3SettingsCheck(
   paths: Paths,
-  entries: readonly T3Entry[],
+  all: readonly T3Entry[],
   port: number,
-  _platform: NodeJS.Platform,
+  /** Only look at this one. */
+  grant: string | null,
 ): Promise<Check | null> {
+  const entries = grant ? all.filter((entry) => entry.grantId === grant) : all;
   const settings = paths.t3Settings;
   if (!settings) return null;
   const title = "Borrowed tools in T3 Code";
@@ -449,7 +450,8 @@ async function t3SettingsCheck(
       "Copy the file somewhere safe, then correct its JSON. Keep every setting the user has.",
     );
   }
-  if (entries.length === 0) return null;
+  const leftover = grant ? [] : found.leftover;
+  if (entries.length === 0 && leftover.length === 0) return null;
   const expected = entries.map((entry) => ({
     provider: entry.providerId,
     name: entry.displayName,
@@ -462,6 +464,7 @@ async function t3SettingsCheck(
     missing: found.missing,
     wrongCommand: found.outdated,
     switchedOff: found.switchedOff,
+    leftover,
     usageConnected: found.usageConnected,
     usageSwitchedOff: found.usageSwitchedOff,
     connectorExists,
@@ -469,7 +472,7 @@ async function t3SettingsCheck(
   const result = (status: Status, detail: string) =>
     withEvidence(check("t3-settings", title, "borrow", status, detail), evidence);
   const repair = () => `${quoted(paths.cli)} repair-t3`;
-  if (!connectorExists) {
+  if (!connectorExists && entries.length > 0) {
     return askFirst(
       withFix(
         result("fail", "TokenShare's connector is missing, so T3 Code can't start borrowed tools."),
@@ -481,6 +484,13 @@ async function t3SettingsCheck(
     return withFix(
       result("fail", "T3 Code is missing a borrowed tool, or starts it the wrong way."),
       "Let TokenShare correct its own entries. It keeps a backup next to the file.",
+      repair(),
+    );
+  }
+  if (leftover.length > 0) {
+    return withFix(
+      result("warn", "T3 Code still lists a tool that isn't borrowed any more, so chats with it can't start."),
+      "Let TokenShare take out its own old entries. It keeps a backup next to the file.",
       repair(),
     );
   }
@@ -890,7 +900,15 @@ export function backgroundCheck(
       );
     }
     return withEvidence(
-      check("background", title, "share", "ok", "Stays on when you close the window"),
+      check(
+        "background",
+        title,
+        "share",
+        "ok",
+        start === null
+          ? "Stays on when you close the window. TokenShare's settings say whether it starts with the computer."
+          : "Stays on when you close the window",
+      ),
       evidence,
     );
   }

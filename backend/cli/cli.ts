@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { askApp } from "../daemon/client";
-import { noteInT3, setBackground, t3Entries } from "../daemon/local";
+import { repairT3, setBackground, t3Entries } from "../daemon/local";
 import {
   addCheck,
   answersOnPort,
@@ -21,7 +21,7 @@ import {
 } from "../doctor";
 import { redact } from "../redact";
 import { defaultDataDir, holdFolder, isHeld, Store } from "../store";
-import { defaultT3SettingsPath, repairT3 } from "../t3/config";
+import { defaultT3SettingsPath, inspectT3 } from "../t3/config";
 import { checkTool } from "../tools/check";
 import { installClaudeHelper } from "../tools/helper";
 import { findTool } from "../tools/locate";
@@ -131,20 +131,10 @@ async function findHost(ctx: Context): Promise<Host> {
 }
 
 async function repairT3Alone(store: Store, ctx: Context, grant: string | null): Promise<string[]> {
-  const settings = defaultT3SettingsPath(ctx.env);
-  const connector = connectorPath(ctx);
-  if (!existsSync(connector)) throw new Error("TokenShare's connector is missing. Reinstall TokenShare.");
-  const now = ctx.now();
-  let entries = t3Entries(store.state, now);
-  if (grant) {
-    entries = entries.filter((entry) => entry.grantId === grant);
-    if (entries.length === 0) throw new Error(`There's no borrowed tool ${grant}, or its code has ended.`);
-  }
+  const shimPath = connectorPath(ctx);
+  if (!existsSync(shimPath)) throw new Error("TokenShare's connector is missing. Reinstall TokenShare.");
   const port = ctx.port ?? store.state.daemonPort;
-  const changed = await repairT3(settings, entries, connector, port);
-  noteInT3(store.state, entries);
-  await store.save();
-  return changed;
+  return repairT3(store, { settingsPath: defaultT3SettingsPath(ctx.env), shimPath, port, now: ctx.now(), grant });
 }
 
 async function performAlone(
@@ -341,12 +331,13 @@ async function runSetup(command: Extract<Command, { kind: "setup" }>, ctx: Conte
       const saved = await savedState(ctx.dataDir);
       if (saved.ok) {
         const entries = t3Entries(saved.state, ctx.now());
-        if (entries.length > 0) {
-          try {
-            await askHost(host, "repairT3", {}, ctx);
-          } catch (error) {
-            problems.push(errorDetail(error));
-          }
+        const port = ctx.port ?? saved.state.daemonPort;
+        try {
+          const needed =
+            entries.length > 0 || (await inspectT3(defaultT3SettingsPath(ctx.env), [], connectorPath(ctx), port)).leftover.length > 0;
+          if (needed) await askHost(host, "repairT3", {}, ctx);
+        } catch (error) {
+          problems.push(errorDetail(error));
         }
       }
     }

@@ -368,6 +368,30 @@ describe("tokenshare command", () => {
     expect(existsSync(pc.t3())).toBe(false);
   });
 
+  it("repairs one borrowed tool without taking out the others", async () => {
+    const pc = await Computer.new();
+    const state = pc.readState();
+    const first = state.borrowedGrants[0];
+    state.borrowedGrants.push({ ...first, ticket: { ...first.ticket, grantId: "g-2", providerInstanceId: "ts-lena", displayName: "Lena's Tool" } });
+    writeFileSync(join(pc.dataDir, "state.json"), JSON.stringify(state, null, 2));
+    const listed = () => Object.keys((JSON.parse(readFileSync(pc.t3(), "utf8")) as { providerInstances: object }).providerInstances);
+    expect((await pc.run(["repair-t3"])).code).toBe(0);
+    expect(listed()).toEqual(["ts-jo", "ts-lena"]);
+    expect((await pc.run(["repair-t3", "--grant", "g-1"])).code).toBe(0);
+    expect(listed()).toEqual(["ts-jo", "ts-lena"]);
+  });
+
+  it("points out entries nobody lends any more, and setup takes them out", async () => {
+    const pc = await Computer.new();
+    expect((await pc.run(["repair-t3"])).code).toBe(0);
+    const state = pc.readState();
+    state.borrowedGrants = [];
+    writeFileSync(join(pc.dataDir, "state.json"), JSON.stringify(state, null, 2));
+    expect(status(json((await pc.run(["doctor", "--json"])).out), "t3-settings")).toBe("warn");
+    await pc.run(["setup", "--goal", "borrow", "--json"]);
+    expect((JSON.parse(readFileSync(pc.t3(), "utf8")) as { providerInstances: object }).providerInstances).toEqual({});
+  });
+
   it("F-28 accepts --data-dir and --port/--daemon-url", async () => {
     const pc = await Computer.new();
     const port = await freePort();

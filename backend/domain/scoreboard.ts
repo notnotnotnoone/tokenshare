@@ -89,35 +89,51 @@ function insertUnchecked(ledger: ScoreboardLedger, record: UsageRecord): boolean
   return true;
 }
 
+/**
+ * Takes out what is over the limit: each time the oldest record of whoever lent the most of them, so
+ * nobody can push the others out by sending a lot. Returns what went.
+ */
+function makeRoom(ledger: ScoreboardLedger): Set<string> {
+  const gone = new Set<string>();
+  const all = Object.values(ledger.records);
+  if (all.length <= MAX_LEDGER_RECORDS) return gone;
+  const byLender = new Map<string, { id: string; at: number }[]>();
+  for (const { recordId: id, lenderPeerId, timestamp } of all) {
+    const theirs = byLender.get(lenderPeerId) ?? [];
+    theirs.push({ id, at: Date.parse(timestamp) });
+    byLender.set(lenderPeerId, theirs);
+  }
+  // Oldest last, so it can be popped.
+  for (const theirs of byLender.values()) theirs.sort((a, b) => b.at - a.at || compareText(a.id, b.id));
+  while (all.length - gone.size > MAX_LEDGER_RECORDS) {
+    const { id } = [...byLender.values()].reduce((most, one) => (one.length > most.length ? one : most)).pop()!;
+    delete ledger.records[id];
+    gone.add(id);
+  }
+  return gone;
+}
+
 export function insertRecord(ledger: ScoreboardLedger, record: UsageRecord): boolean {
   const parsed = usageRecord.safeParse(record);
   if (!parsed.success) return false;
   if (!insertUnchecked(ledger, parsed.data)) return false;
-  // Our own turns keep being recorded: the oldest makes room.
-  const ids = Object.keys(ledger.records);
-  if (ids.length > MAX_LEDGER_RECORDS) {
-    const at = (id: string) => Date.parse(ledger.records[id].timestamp);
-    delete ledger.records[ids.reduce((oldest, id) => (at(id) < at(oldest) ? id : oldest))];
-  }
+  makeRoom(ledger);
   return true;
 }
 
 /** Adds every new valid record from `incoming`, returning how many were added. */
 export function mergeRecords(ledger: ScoreboardLedger, incoming: readonly unknown[]): number {
   if (!Array.isArray(incoming)) return 0;
-  let count = Object.keys(ledger.records).length;
-  let added = 0;
+  const added: string[] = [];
   const limit = Math.min(incoming.length, MAX_GOSSIP_RECORDS);
-  for (let i = 0; i < limit && count < MAX_LEDGER_RECORDS; i++) {
+  for (let i = 0; i < limit; i++) {
     const parsed = usageRecord.safeParse(incoming[i]);
     if (!parsed.success) continue;
     if (!isSafeKey(parsed.data.recordId)) continue;
-    if (insertUnchecked(ledger, parsed.data)) {
-      added++;
-      count++;
-    }
+    if (insertUnchecked(ledger, parsed.data)) added.push(parsed.data.recordId);
   }
-  return added;
+  const gone = makeRoom(ledger);
+  return added.filter((id) => !gone.has(id)).length;
 }
 
 /** All records in record-id order, like the Rust BTreeMap. */
@@ -162,10 +178,9 @@ export function acceptRecords(
 ): number {
   if (!senderPeerId || !Array.isArray(records)) return 0;
   const nowMs = Number.isFinite(now) ? now : Date.now();
-  let count = Object.keys(ledger.records).length;
-  let added = 0;
+  const added: string[] = [];
   const limit = Math.min(records.length, MAX_GOSSIP_RECORDS);
-  for (let i = 0; i < limit && count < MAX_LEDGER_RECORDS; i++) {
+  for (let i = 0; i < limit; i++) {
     const parsed = usageRecord.safeParse(records[i]);
     if (!parsed.success) continue;
     const record = parsed.data;
@@ -174,12 +189,10 @@ export function acceptRecords(
     const timestamp = Date.parse(record.timestamp);
     if (!Number.isFinite(timestamp) || timestamp > nowMs + MAX_FUTURE_SKEW_MS) continue;
     if (!isSafeKey(record.recordId)) continue;
-    if (insertUnchecked(ledger, record)) {
-      added++;
-      count++;
-    }
+    if (insertUnchecked(ledger, record)) added.push(record.recordId);
   }
-  return added;
+  const gone = makeRoom(ledger);
+  return added.filter((id) => !gone.has(id)).length;
 }
 
 /** Donor vs. freeloader totals, sorted by highest net contribution first. */

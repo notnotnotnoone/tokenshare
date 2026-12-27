@@ -8,6 +8,7 @@ import {
   startedOver,
   windowOf,
 } from "./readings";
+import { clampUsed, countFrom } from "./resets";
 import type { PlanWindow } from "../types";
 
 /** A dollar of reported turn cost can plausibly account for at most this many plan points. */
@@ -113,9 +114,21 @@ export function chargePlan(
   return usage.planUsedPct !== previousPct || (usage.planResetsAt ?? null) !== previousReset;
 }
 
+/** `reading` with what the next rise counts from. A limit without a reset time can really go down. */
+function toCountFrom(reading: QuotaReading, before: QuotaReading | undefined, readAt: number): QuotaReading {
+  const windows = reading.windows.map((window) => {
+    const was = before?.windows.find((one) => one.id === window.id);
+    if (!was?.resetsAt || !window.resetsAt || startedOver(was, window, readAt)) return window;
+    return { ...window, usedPercent: countFrom(clampUsed(was.usedPercent), clampUsed(window.usedPercent)) };
+  });
+  return { ...reading, windows };
+}
+
 export class Turns {
   /** The lender's last reading, by local provider id. */
   readonly readings: Map<string, QuotaReading>;
+  /** What a reading's successor is compared with. */
+  readonly #countFrom = new WeakMap<QuotaReading, QuotaReading>();
   #turns: Turn[] = [];
   #nextId = 0;
   readonly #maxPercentPerUsd: number;
@@ -235,11 +248,12 @@ export class Turns {
   ): boolean {
     const readAt = parseMs(reading.checkedAt);
     if (readAt === null || !Array.isArray(reading.windows)) return false;
-    const before = this.readings.get(providerId);
-    if (before) {
-      const beforeAt = parseMs(before.checkedAt);
-      if (beforeAt !== null && beforeAt >= readAt) return false;
+    const last = this.readings.get(providerId);
+    if (last) {
+      const lastAt = parseMs(last.checkedAt);
+      if (lastAt !== null && lastAt >= readAt) return false;
     }
+    const before = last && (this.#countFrom.get(last) ?? last);
     this.#prune(now);
     const base = this.#eligible(providerId, readAt, null);
     let observedRise = false;
@@ -275,6 +289,7 @@ export class Turns {
       if (chargePlan(grant, before, reading, part)) changed = true;
     }
     this.readings.set(providerId, reading);
+    this.#countFrom.set(reading, toCountFrom(reading, before, readAt));
     if (observedRise) {
       // Finished turns from before this reading were absorbed; don't bill them again.
       this.#turns = this.#turns.filter(

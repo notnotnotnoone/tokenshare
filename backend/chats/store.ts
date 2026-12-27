@@ -87,6 +87,8 @@ interface Chat {
   unsaved: Set<ChatItem>;
   aboutChanged: boolean;
   usedAt: number;
+  /** Too much of it is worth keeping to go on. */
+  full: boolean;
   /** Deleted. Whatever still holds on to it must not bring it back. */
   gone: boolean;
 }
@@ -99,6 +101,7 @@ const newChat = (about: Chat["about"], open: Chat["open"]): Chat => ({
   unsaved: new Set(),
   aboutChanged: open !== null,
   usedAt: 0,
+  full: false,
   gone: false,
 });
 
@@ -121,6 +124,8 @@ export interface ChatsOptions {
   now?: () => number;
   /** Tests turn off the timers and call `save` and `tidy` themselves. */
   background?: boolean;
+  /** For tests. */
+  maxChatBytes?: number;
 }
 
 function titleOf(chat: Chat): string {
@@ -135,6 +140,7 @@ export class Chats {
   readonly #dir: string;
   readonly #log: Log;
   readonly #now: () => number;
+  readonly #maxChat: number;
   readonly #chats = new Map<string, Chat>();
   /** What each friend last said about sharing, since this started. */
   readonly #choices = new Map<Who, { share: boolean; at: number }>();
@@ -146,6 +152,7 @@ export class Chats {
     this.#dir = join(dataDir, "chats");
     this.#log = options.log ?? silentLog;
     this.#now = options.now ?? Date.now;
+    this.#maxChat = options.maxChatBytes ?? MAX_CHAT;
   }
 
   /** Never fails: a chat that can't be read is left out, and sharing goes on. */
@@ -243,7 +250,7 @@ export class Chats {
 
   #book(chat: Chat): TurnBook {
     const stopped = () => chat.gone || !this.allows(chat.about.who);
-    const full = () => chat.about.bytes > MAX_CHAT;
+    const full = () => chat.full || chat.about.bytes > this.#maxChat;
     return {
       now: this.#now,
       add: (fresh, last) => {
@@ -254,7 +261,8 @@ export class Chats {
         return item;
       },
       changed: (item) => {
-        if (!stopped()) this.#changed(chat, item);
+        // A step that keeps growing counts too. How a turn ended always fits.
+        if (!stopped() && !(chat.full && item.kind !== "ended")) this.#changed(chat, item);
       },
       keep: (picture) => (stopped() || full() ? null : this.#keepPicture(chat, picture)),
       progress: (doing, usd) => {
@@ -354,8 +362,16 @@ export class Chats {
       if (items.length) {
         // Starts on a new line, in case the one before was cut off.
         const lines = `\n${items.map((item) => JSON.stringify(item)).join("\n")}\n`;
-        await fs.appendFile(join(this.#folder(chat), "chat.jsonl"), lines, { mode: 0o600 });
-        chat.about.bytes += Buffer.byteLength(lines);
+        const size = Buffer.byteLength(lines);
+        if (!chat.full && chat.open && chat.about.bytes + size > this.#maxChat) {
+          // Most of it can be older versions of the same few items, which don't need keeping.
+          await this.#rewrite(chat, chat.open.items);
+          // Rewriting a big one over and over would keep the disk busy, so then it stops here.
+          chat.full = chat.about.bytes > this.#maxChat / 2;
+        } else {
+          await fs.appendFile(join(this.#folder(chat), "chat.jsonl"), lines, { mode: 0o600 });
+          chat.about.bytes += size;
+        }
       }
       if (chat.gone) return;
       await writeAtomic(join(this.#folder(chat), "about.json"), JSON.stringify(chat.about));
@@ -396,19 +412,30 @@ export class Chats {
     // Whoever is looking has to take in all of it again.
     chat.open.epoch = randomHex(4);
     Object.assign(chat.about, { startedAt: kept[0].at, title: titleOf(chat), turns: kept.filter((item) => item.kind === "ended").length });
-    const known = new Set(kept.flatMap((item) => ("pictures" in item ? item.pictures : [])).map((one) => one.id + extensionOf(one.type as PictureType)));
+    const { items } = chat.open;
     await this.#queue(async () => {
       if (chat.gone) return;
-      const lines = `${[...(chat.open?.items.values() ?? kept)].map((item) => JSON.stringify(item)).join("\n")}\n`;
-      await writeAtomic(join(this.#folder(chat), "chat.jsonl"), lines);
-      const folder = join(this.#folder(chat), "pictures");
-      chat.about.bytes = Buffer.byteLength(lines);
-      for (const name of await fs.readdir(folder).catch(() => [] as string[])) {
-        if (known.has(name)) chat.about.bytes += (await fs.stat(join(folder, name))).size;
-        else await fs.rm(join(folder, name), { force: true });
-      }
+      await this.#rewrite(chat, items);
+      chat.full = false;
       await writeAtomic(join(this.#folder(chat), "about.json"), JSON.stringify(chat.about));
     }).catch(() => this.#log.warn("Couldn't take the old part out of a friend's chat"));
+  }
+
+  /** Writes a chat's file again with only what `items` has now, and drops pictures none of them show. */
+  async #rewrite(chat: Chat, items: ReadonlyMap<string, ChatItem>): Promise<void> {
+    const before = chat.about.bytes;
+    const all = [...items.values()];
+    const lines = `${all.map((item) => JSON.stringify(item)).join("\n")}\n`;
+    const known = new Set(all.flatMap((item) => ("pictures" in item ? item.pictures : [])).map((one) => one.id + extensionOf(one.type as PictureType)));
+    await writeAtomic(join(this.#folder(chat), "chat.jsonl"), lines);
+    const folder = join(this.#folder(chat), "pictures");
+    let bytes = Buffer.byteLength(lines);
+    for (const name of await fs.readdir(folder).catch(() => [] as string[])) {
+      if (known.has(name)) bytes += (await fs.stat(join(folder, name))).size;
+      else await fs.rm(join(folder, name), { force: true });
+    }
+    // Pictures that came in meanwhile stay counted.
+    chat.about.bytes = Math.max(0, chat.about.bytes + bytes - before);
   }
 
   /* Looking at them */

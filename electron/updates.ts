@@ -19,7 +19,6 @@ export interface Updater {
   downloadUpdate(): Promise<unknown>;
   quitAndInstall(isSilent: boolean, isForceRunAfter: boolean): void;
   once(event: "error", listener: (error: Error) => void): unknown;
-  removeListener(event: "error", listener: (error: Error) => void): unknown;
 }
 
 export interface UpdateDeps {
@@ -73,19 +72,20 @@ function installer({ log, updater: load, stopApp, relaunch }: UpdateDeps): Updat
     }
     if (!version) throw new Error("You already have the newest version.");
     await stopApp();
-    let failed = false;
-    const onError = () => {
-      failed = true;
+    let reopening = false;
+    const reopen = (error: unknown) => {
+      if (reopening) return;
+      reopening = true;
+      log.warn("Couldn't start the installer", error);
+      relaunch();
     };
-    updater.once("error", onError);
+    // Stays on: an installer that Windows refuses to start only says so after `quitAndInstall` is back.
+    updater.once("error", reopen);
     try {
       updater.quitAndInstall(true, true);
     } catch (error) {
-      log.warn("Couldn't start the installer", error);
-      failed = true;
+      reopen(error);
     }
-    updater.removeListener("error", onError);
-    if (failed) relaunch();
   }
 
   let running: Promise<void> | null = null;

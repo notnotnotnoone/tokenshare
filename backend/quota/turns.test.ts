@@ -194,6 +194,25 @@ describe("Turns", () => {
     expect(bob.usage.planUsedPct).toBe(5);
   });
 
+  it("doesn't charge a small dip's way back, but does charge after a bigger drop", () => {
+    const turns = new Turns();
+    const bo = makeGrant("bo", 90);
+    const resets = at(240);
+    const step = (minute: number, percent: number) => turns.takeReading("claude", reading(at(minute), percent, resets), [bo], at(minute));
+    step(0, 0);
+    turns.startTurn(bo, at(1));
+    step(2, 20);
+    step(3, 12);
+    step(4, 20);
+    expect(used([bo])).toEqual([20]);
+    step(5, 25);
+    expect(used([bo])).toEqual([25]);
+    // As when the lender moves to a bigger plan.
+    step(6, 5);
+    step(7, 9);
+    expect(used([bo])).toEqual([29]);
+  });
+
   it("follows small reset-time drift without wiping plan usage (HIGH-03)", () => {
     const turns = new Turns();
     const bob = makeGrant("bob", 30);

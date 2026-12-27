@@ -526,6 +526,8 @@ describe("audit findings", () => {
     const on = backgroundCheck(state, paths, true, "linux");
     expect(on.status).toBe("ok");
     expect(on.detail).toContain("Stays on");
+    const unknown = backgroundCheck(state, paths, null, "linux");
+    expect(unknown.detail).toContain("TokenShare's settings say whether");
   });
 
   it("quotes paths for the shell and reads saved state without writing", async () => {

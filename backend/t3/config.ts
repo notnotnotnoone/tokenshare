@@ -28,6 +28,8 @@ export interface T3Match {
   missing: string[];
   outdated: string[];
   switchedOff: string[];
+  /** Entries of ours for something that isn't borrowed any more. */
+  leftover: string[];
   usageConnected: boolean;
   usageSwitchedOff: boolean;
 }
@@ -110,6 +112,14 @@ function quotasUrl(port: number): string {
 
 function usageSource(url: string) {
   return { kind: "http", label: "TokenShare", url, enabled: true };
+}
+
+/** Points TokenShare's own usage source at `url`. One that is there keeps its name and its switch. */
+function putUsageSource(initial: Doc, url: string): Doc {
+  const doc = ensureMap(initial, "usageLimitSources");
+  const existing = (doc.value.usageLimitSources as JsonObject).tokenshare;
+  if (isObject(existing) && existing.kind === "http") return setPath(doc, ["usageLimitSources", "tokenshare", "url"], url);
+  return setPath(doc, ["usageLimitSources", "tokenshare"], usageSource(url));
 }
 
 function connectorConfig(shimCommandPath: string, grantId: string, port: number): ConnectorConfig {
@@ -303,6 +313,12 @@ async function editT3<T>(settingsPath: string, change: (doc: Doc) => { doc: Doc;
   });
 }
 
+/** Entries that start our connector for something not in `wanted`. */
+function leftovers(instances: unknown, wanted: ReadonlySet<string>): string[] {
+  if (!isObject(instances)) return [];
+  return Object.keys(instances).filter((id) => isOurs(id) && !wanted.has(id) && runsOurConnector(instances[id]));
+}
+
 /** Compares T3 Code's settings with what TokenShare needs there. Changes nothing. */
 export async function inspectT3(
   settingsPath: string,
@@ -322,6 +338,7 @@ export async function inspectT3(
     missing: [],
     outdated: [],
     switchedOff: [],
+    leftover: leftovers(root.providerInstances, new Set(entries.map((entry) => sanitizeT3Id(entry.providerId)))),
     usageConnected: sources.some((source) => source.enabled !== false),
     usageSwitchedOff: sources.some((source) => source.enabled === false),
   };
@@ -345,8 +362,15 @@ export async function repairT3(
   entries: readonly T3Entry[],
   shimCommandPath: string,
   port: number,
-  /** Correct what is there, without adding or removing anything. */
-  { existingOnly = false }: { existingOnly?: boolean } = {},
+  {
+    existingOnly = false,
+    keepOthers = false,
+  }: {
+    /** Correct what is there, without adding or removing anything. */
+    existingOnly?: boolean;
+    /** `entries` isn't all of them, so the rest aren't leftovers. */
+    keepOthers?: boolean;
+  } = {},
 ): Promise<string[]> {
   const ids = entries.map((entry) => {
     const id = sanitizeT3Id(entry.providerId);
@@ -401,13 +425,10 @@ export async function repairT3(
     }
 
     // Revoked or expired grants drop out of `entries`; remove only TokenShare's leftover providers.
-    const instances = doc.value.providerInstances;
-    if (!existingOnly && isObject(instances)) {
-      for (const key of Object.keys(instances)) {
-        if (isOurs(key) && !wanted.has(key) && runsOurConnector(instances[key])) {
-          doc = setPath(doc, ["providerInstances", key], undefined);
-          changed.push(key);
-        }
+    if (!existingOnly && !keepOthers) {
+      for (const key of leftovers(doc.value.providerInstances, wanted)) {
+        doc = setPath(doc, ["providerInstances", key], undefined);
+        changed.push(key);
       }
     }
 
@@ -415,13 +436,12 @@ export async function repairT3(
     const sources = doc.value.usageLimitSources;
     if (existingOnly) {
       if (isObject(sources) && hasOwn(sources, "tokenshare") && !hasUsageSource(doc.value, url)) {
-        doc = setPath(doc, ["usageLimitSources", "tokenshare"], usageSource(url));
+        doc = putUsageSource(doc, url);
         changed.push(USAGE_SOURCE_SENTINEL);
       }
     } else if (entries.length > 0) {
       if (!hasUsageSource(doc.value, url)) {
-        doc = ensureMap(doc, "usageLimitSources");
-        doc = setPath(doc, ["usageLimitSources", "tokenshare"], usageSource(url));
+        doc = putUsageSource(doc, url);
         changed.push(USAGE_SOURCE_SENTINEL);
       }
     } else if (isObject(sources) && hasOwn(sources, "tokenshare")) {
@@ -436,9 +456,7 @@ export async function repairT3(
 export async function upsertT3UsageSource(settingsPath: string, url: string): Promise<void> {
   await editT3(settingsPath, (initial) => {
     if (hasUsageSource(initial.value, url)) return { doc: initial, value: undefined };
-    let doc = ensureMap(initial, "usageLimitSources");
-    doc = setPath(doc, ["usageLimitSources", "tokenshare"], usageSource(url));
-    return { doc, value: undefined };
+    return { doc: putUsageSource(initial, url), value: undefined };
   });
 }
 

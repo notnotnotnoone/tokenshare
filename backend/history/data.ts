@@ -16,7 +16,7 @@ import type {
   UsageRows,
   Who,
 } from "../../src/types";
-import { startedOver } from "../quota/resets";
+import { countFrom, startedOver } from "../quota/resets";
 
 const MINUTE = 60_000;
 export const STEP_MS = 10_000;
@@ -89,6 +89,8 @@ export const NO_SINK: Sink = { row() {}, reading() {}, turn() {}, blocked() {} }
 
 interface Provider {
   readings: PlanReading[];
+  /** What the next rise of each limit counts from. */
+  from: Record<PlanWindow, LimitReading | null>;
   /** When each limit was last seen to move. */
   moved: Record<PlanWindow, number>;
   /** The first use of the weekly limit and the first cost, and the last cost. */
@@ -177,7 +179,14 @@ export class HistoryData {
     const provider = this.#provider(reading.provider);
     const last = provider.readings.at(-1);
     if (last && reading.at <= last.at) return;
-    for (const kind of KINDS) if (moved(last?.[kind] ?? null, reading[kind], reading.at)) provider.moved[kind] = reading.at;
+    for (const kind of KINDS) {
+      const [was, is] = [provider.from[kind], reading[kind]];
+      // A limit without a reset time can really go down.
+      const same = was && is && was.resetsAt !== null && is.resetsAt !== null && !resetBetween(was, is, reading.at);
+      const next = same ? { ...is, used: countFrom(was.used, is.used) } : is && { ...is };
+      if (moved(was, next, reading.at)) provider.moved[kind] = reading.at;
+      provider.from[kind] = next;
+    }
     provider.readings.push(reading);
   }
 
@@ -194,7 +203,7 @@ export class HistoryData {
 
   #provider(id: string): Provider {
     let provider = this.#providers.get(id);
-    if (!provider) this.#providers.set(id, (provider = { readings: [], moved: { session: 0, weekly: 0 }, first: { weekly: Infinity, usd: Infinity }, lastCost: 0 }));
+    if (!provider) this.#providers.set(id, (provider = { readings: [], from: { session: null, weekly: null }, moved: { session: 0, weekly: 0 }, first: { weekly: Infinity, usd: Infinity }, lastCost: 0 }));
     return provider;
   }
 
@@ -280,14 +289,14 @@ export class HistoryData {
 
   /** Takes a new reading, and works out who used what was used since the last one. */
   takeReading(reading: PlanReading): void {
-    const { readings, moved: movedAt } = this.#provider(reading.provider);
+    const { readings, from: countedFrom, moved: movedAt } = this.#provider(reading.provider);
     const last = readings.at(-1);
     if (last && reading.at <= last.at) return;
     const blind = !last || reading.at - last.at > BLIND_MS;
     for (const kind of KINDS) {
       const is = reading[kind];
       if (!is) continue;
-      const was = last?.[kind] ?? null;
+      const was = countedFrom[kind];
       const over = resetBetween(was, is, reading.at);
       const rise = !was || over ? is.used : is.used - was.used;
       if (!(rise > 0)) continue;
@@ -299,7 +308,9 @@ export class HistoryData {
       if (!blind) {
         // What a friend used before the last reading may only show up in this one.
         const pending = Math.max(movedAt[kind], over ? from : last.at - PENDING_MS);
-        places = (kind === "weekly" && this.#sameAsSession(reading, over ? from : movedAt.weekly)) || this.#byCost(reading, pending, rise);
+        // The 5-hour limit's use from before this week says nothing about this week's.
+        const thisWeek = over ? from : Math.max(movedAt.weekly, began ?? 0, reading.at - WINDOW_MS.weekly);
+        places = (kind === "weekly" && this.#sameAsSession(reading, thisWeek)) || this.#byCost(reading, pending, rise);
       }
       this.#place(reading, kind, rise, places, from, blind ? CLOSED : YOU);
     }
@@ -341,7 +352,7 @@ export class HistoryData {
         costs.push({ at, ms: Math.min(row.at + row.ms, end) - at, who: row.who, weight: row.usd * inside });
       }
     }
-    const silent = this.running().filter((turn) => turn.providerId === reading.provider && !turn.usd);
+    const silent = this.running().filter((turn) => turn.providerId === reading.provider && !turn.usd && turn.at <= reading.at);
     if (!costs.length && !silent.length) return [];
     const cost = sum(costs.map((one) => one.weight));
     // A tool that hasn't said anything yet is taken to use as much as the average friend.

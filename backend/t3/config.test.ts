@@ -128,6 +128,31 @@ describe("T3 Code provider repair", () => {
     expect(readFileSync(settingsPath, "utf8")).toBe("{ not json");
   });
 
+  it("leaves the other borrowed tools alone when only one is repaired", async () => {
+    const entry = (id: string) => ({ providerId: `ts-${id}`, displayName: id, grantId: `g-${id}` });
+    await repairT3(settingsPath, [entry("jo"), entry("lena")], SHIM, 4242);
+    expect(await repairT3(settingsPath, [entry("jo")], SHIM, 5000, { keepOthers: true })).toEqual(["ts-jo", "usageLimitSources"]);
+    expect(Object.keys(readJson().providerInstances)).toEqual(["ts-jo", "ts-lena"]);
+    const found = await inspectT3(settingsPath, [entry("jo")], SHIM, 5000);
+    expect(found.leftover).toEqual(["ts-lena"]);
+  });
+
+  it("keeps the usage source's name and switch when the port changes", async () => {
+    const jo = { providerId: "ts-jo", displayName: "Jo", grantId: "g-jo" };
+    const url = "http://127.0.0.1:5000/quotas";
+    const off = JSON.stringify({ usageLimitSources: { tokenshare: { kind: "http", label: "Mine", url: "http://127.0.0.1:4242/quotas", enabled: false } } });
+    const change = [
+      () => repairT3(settingsPath, [jo], SHIM, 5000),
+      () => repairT3(settingsPath, [jo], SHIM, 5000, { existingOnly: true }),
+      () => upsertT3UsageSource(settingsPath, url),
+    ];
+    for (const one of change) {
+      writeFileSync(settingsPath, off);
+      await one();
+      expect(readJson().usageLimitSources.tokenshare).toEqual({ kind: "http", label: "Mine", url, enabled: false });
+    }
+  });
+
   it("reports adding only the usage source", async () => {
     const entries = [entry("ts-ok")];
     await upsertT3AcpProvider(settingsPath, "ts-ok", "OK", SHIM, "ts-ok-grant", 4242);
