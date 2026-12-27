@@ -190,6 +190,41 @@
     white-space: nowrap;
   }
 
+  /* Nobody's row, so nobody's color. */
+  .avatar.plain {
+    background: var(--up);
+    box-shadow: none;
+    color: var(--fg);
+  }
+
+  .line-up {
+    display: grid;
+    gap: 2px;
+  }
+
+  .line-up li {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    min-height: 36px;
+  }
+
+  .line-up .out .avatar {
+    background: var(--up);
+    box-shadow: none;
+    color: var(--mu);
+  }
+
+  .who-tag {
+    margin-left: 3px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--a);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
   .now-tag {
     margin-left: 7px;
     padding: 1px 6px;

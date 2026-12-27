@@ -1,4 +1,4 @@
-// Two isolated TokenShare copies, a local bare remote and a borrower's clone for one e2e test.
+// Two isolated TokenShare copies (or three, with a second lender), a local bare remote and a borrower's clone for one e2e test.
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,8 @@ import { waitFor } from "./wait";
 export interface WorldOptions {
   aName?: string;
   bName?: string;
+  /** Adds a second lender with this name. */
+  cName?: string;
   bT3Settings?: Record<string, unknown>;
 }
 
@@ -35,15 +37,18 @@ export class World {
   readonly root: string;
   readonly a: Copy;
   readonly b: Copy;
+  /** The second lender, when there is one. */
+  readonly c: Copy | null;
   readonly project: E2eProject;
   readonly driverDir: string;
   #connectors = new Set<AcpClient>();
 
-  private constructor(root: string, driverDir: string, a: Copy, b: Copy, project: E2eProject) {
+  private constructor(root: string, driverDir: string, a: Copy, b: Copy, c: Copy | null, project: E2eProject) {
     this.root = root;
     this.driverDir = driverDir;
     this.a = a;
     this.b = b;
+    this.c = c;
     this.project = project;
   }
 
@@ -54,7 +59,7 @@ export class World {
     });
     const { file, dir } = await driverBundle();
     const root = await fs.mkdtemp(join(tmpdir(), "tokenshare-e2e-"));
-    const [aPort, bPort] = await freePorts(2);
+    const [aPort, bPort, cPort] = await freePorts(3);
     const a = await Copy.create({
       root,
       name: "lender",
@@ -73,14 +78,19 @@ export class World {
       repoRoot,
       t3Settings: options.bT3Settings ?? DEFAULT_B_T3_SETTINGS,
     });
+    const c = options.cName
+      ? await Copy.create({ root, name: "lender-2", port: cPort, displayName: options.cName, driverPath: file, repoRoot, t3Settings: { theme: "light" } })
+      : null;
     try {
       await a.start();
       await b.start();
+      await c?.start();
       const project = await E2eProject.create(root);
-      return new World(root, dir, a, b, project);
+      return new World(root, dir, a, b, c, project);
     } catch (error) {
       await a.kill().catch(() => {});
       await b.kill().catch(() => {});
+      await c?.kill().catch(() => {});
       await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 }).catch(() => {});
       throw error;
     }
@@ -114,6 +124,7 @@ export class World {
     await this.project.close().catch(() => {});
     await this.a.stop().catch(() => this.a.kill().catch(() => {}));
     await this.b.stop().catch(() => this.b.kill().catch(() => {}));
+    await this.c?.stop().catch(() => this.c?.kill().catch(() => {}));
     await fs.rm(this.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 }).catch(() => {});
   }
 }

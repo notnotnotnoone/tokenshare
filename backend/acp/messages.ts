@@ -68,6 +68,14 @@ export function allowedFromLender(message: unknown): boolean {
   return LENDER_REQUESTS.has(name) && objectOf((message as JsonObject).params)?.mode !== "url";
 }
 
+const WORK = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "plan"]);
+
+/** Whether a message from the tool means it is working on what it was sent. */
+export function showsWork(message: unknown): boolean {
+  if (Object.hasOwn(message as JsonObject, "id")) return true;
+  return WORK.has(String(objectOf(objectOf(objectOf(message)?.params)?.update)?.sessionUpdate));
+}
+
 /** Stops the tool's hello from offering features a shared plan doesn't have. */
 export function hideUnsharedFeatures(message: unknown): void {
   const result = objectOf(objectOf(message)?.result);

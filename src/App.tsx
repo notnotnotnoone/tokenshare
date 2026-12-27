@@ -10,6 +10,7 @@ import { LedgerTile } from "./components/LedgerTile";
 import { LiveTile } from "./components/LiveTile";
 import { everyoneKey, PeopleTile } from "./components/PeopleTile";
 import { PersonSheet } from "./components/PersonSheet";
+import { SquadSheet } from "./components/SquadSheet";
 import { QuotaTile } from "./components/QuotaTile";
 import { RedeemSheet } from "./components/RedeemSheet";
 import { SettingsSheet } from "./components/SettingsSheet";
@@ -40,6 +41,7 @@ type Open =
   | { sheet: "invite"; squadId: string | null }
   | { sheet: "leave"; squadId: string }
   | { sheet: "person"; key: string }
+  | { sheet: "squad" }
   | { sheet: "borrowed"; id: string }
   | { sheet: "usage"; providerId: string | null }
   | { sheet: "activity"; filter: ActivityFilter; yours?: boolean }
@@ -385,6 +387,7 @@ export default function App() {
               onPick={setSquadId}
               onShare={(from, to) => openSheet({ sheet: "share", to: { squadId: from.id, peerId: to?.peerId ?? null, name: to?.name ?? "Everyone" } })}
               onOpen={(key) => openSheet({ sheet: "person", key })}
+              onOpenSquad={() => openSheet({ sheet: "squad" })}
               onAnswer={answer}
               onInvite={(to) => openSheet({ sheet: "invite", squadId: to?.id ?? null })}
               onOneTime={() => openSheet({ sheet: "share", to: null })}
@@ -478,6 +481,7 @@ export default function App() {
             onClose={close}
           />
         )}
+        {open?.sheet === "squad" && data.squadChoices.length > 0 && <SquadSheet choices={data.squadChoices} now={now} onClose={close} />}
         {person && (
           <PersonSheet
             person={person}

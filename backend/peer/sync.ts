@@ -56,13 +56,14 @@ async function swapLedger(
 const hasEnded = ({ policy }: GrantTicket, now: number) =>
   policy.expiresAt !== null && Date.parse(policy.expiresAt) <= now;
 
-async function refreshQuota(context: PeerContext, ticket: GrantTicket): Promise<boolean> {
+/** Asks one friend what is left of a share. True if that changed anything. */
+export async function refreshQuota(context: PeerContext, ticket: GrantTicket, timeoutMs?: number): Promise<boolean> {
   const find = () => context.store.state.borrowedGrants.find((b) => b.ticket.grantId === ticket.grantId);
   const before = JSON.stringify(find()?.quota);
   let change: Partial<BorrowedQuota> = {};
   let unknown = false;
   try {
-    change = await pingQuota(context.network, ticket);
+    change = await pingQuota(context.network, ticket, timeoutMs);
   } catch (error) {
     if (!(error instanceof PeerError)) change = { online: false, paused: false };
     else if (error.code === "unknownGrant") {

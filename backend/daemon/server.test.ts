@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
+import { choiceId } from "../domain/choice";
 import { silentLog } from "../log";
 import { receiveAs } from "../net/channel";
 import { memoryHub } from "../net/memory";
@@ -707,6 +708,7 @@ describe("client and local helpers", () => {
       { providerId: "ts-live", displayName: "Ana's Claude", grantId: "grant-live" },
       { providerId: "ts-from-Ana", displayName: "Ana's Claude Code", grantId: "ts-from-Ana" },
       { providerId: "ts-from-Bo", displayName: "Bo's Claude Code", grantId: "ts-from-Bo" },
+      { providerId: choiceId("Claude Code"), displayName: "Squad's Claude Code", grantId: choiceId("Claude Code") },
     ]);
   });
 

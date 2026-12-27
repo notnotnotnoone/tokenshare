@@ -90,7 +90,7 @@ describe("sharing with someone in a squad", () => {
     await answerOffer(bo, offer.id, true);
     expect(answers(ana)).toEqual([["accepted"]]);
     expect(bo.store.state.offers).toEqual([]);
-    expect(await t3Names(bo)).toEqual(["Ana's Claude Code"]);
+    expect(await t3Names(bo)).toEqual(["Ana's Claude Code", "Squad's Claude Code"]);
     expect(dashboardParts(bo).borrowedGrants[0]).toMatchObject({ t3Configured: true, quota: { online: true } });
   });
 
@@ -116,7 +116,7 @@ describe("sharing with someone in a squad", () => {
     expect(answers(ana)).toEqual([["accepted"], ["accepted"]]);
     expect(bo.store.state.offers).toEqual([]);
     expect(bo.store.state.borrowedGrants).toHaveLength(2);
-    expect(await t3Names(bo)).toEqual(["Ana's Claude Code"]);
+    expect(await t3Names(bo)).toEqual(["Ana's Claude Code", "Squad's Claude Code"]);
 
     const [big, small] = bo.store.state.borrowedGrants;
     const entry = big.ticket.providerInstanceId;
@@ -242,7 +242,7 @@ describe("sharing with someone in a squad", () => {
       await shareWith(from, share(squadId, bo.network.id));
       await answerOffer(bo, bo.store.state.offers[0].id, true);
     }
-    expect((await t3Names(bo)).sort()).toEqual(["Sam (2)'s Claude Code", "Sam's Claude Code"]);
+    expect((await t3Names(bo)).sort()).toEqual(["Sam (2)'s Claude Code", "Sam's Claude Code", "Squad's Claude Code"]);
   });
 
   it("takes squad pools from 0.4.1 out of T3 Code, and leaves T3 Code alone when asked to", async () => {

@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Users } from "lucide-react";
+import { Shuffle, Users } from "lucide-react";
 import { chatsMean } from "../lib/chats";
 import { friendColor, joinNames, percentText, windowName, type Borrowed, type Friend } from "../lib/model";
-import { forEveryone, offerText, outsiders, peopleIn, squadKind, squadTitle, waitingText, type Person } from "../lib/people";
-import type { DashboardSnapshot, Offer, PlanLeft, Squad } from "../types";
+import { forEveryone, nextUp, offerText, outsiders, peopleIn, squadKind, squadTitle, waitingText, type Person } from "../lib/people";
+import type { DashboardSnapshot, Offer, PlanLeft, Squad, SquadChoice } from "../types";
 import { Avatar, Menu } from "./ui";
 
 const TICKS = 12;
@@ -13,6 +13,7 @@ export interface PeopleActions {
   /** Someone's peer id, or null for everyone in the squad. */
   onShare: (squad: Squad, to: { peerId: string; name: string } | null) => void;
   onOpen: (key: string) => void;
+  onOpenSquad: () => void;
   onAnswer: (offer: Offer, accept: boolean, shareChats: boolean | null) => Promise<void>;
   onInvite: (squad: Squad | null) => void;
   onOneTime: () => void;
@@ -30,6 +31,7 @@ export function PeopleTile({
   onPick,
   onShare,
   onOpen,
+  onOpenSquad,
   onAnswer,
   onInvite,
   onOneTime,
@@ -121,6 +123,7 @@ export function PeopleTile({
           </div>
         ) : (
           <ul>
+            {data.squadChoices.length > 0 && <SquadRow choices={data.squadChoices} onOpen={onOpenSquad} />}
             {people.map((person) => (
               <PersonRow
                 key={person.key}
@@ -197,6 +200,50 @@ function OfferCard({ offer, days, onAnswer }: { offer: Offer; days: number; onAn
         </span>
       </label>
     </div>
+  );
+}
+
+/** T3 Code's "Squad" entries, and who the next chat from each goes to. */
+function SquadRow({ choices, onOpen }: { choices: SquadChoice[]; onOpen: () => void }) {
+  return (
+    <li>
+      <span className="avatar plain" aria-hidden="true">
+        <Shuffle size={14} />
+      </span>
+      <div className="who-name">
+        <button type="button" className="cover" onClick={onOpen}>
+          Squad
+        </button>
+        <span className="muted">Whoever has the most left</span>
+      </div>
+      <div className="lanes">
+        {choices.map((choice) => {
+          const next = nextUp(choice);
+          return (
+            <div key={choice.id} className="lane">
+              <span className="muted">Next</span>
+              <span className="truncate" title={choice.tool}>
+                {choice.tool}
+              </span>
+              <span className="lane-note muted">
+                {!choice.inT3 ? (
+                  "Not in T3 Code"
+                ) : next ? (
+                  <>
+                    goes to{" "}
+                    <b className="who-tag" style={friendColor(next.name)}>
+                      {next.name}
+                    </b>
+                  </>
+                ) : (
+                  "Nobody can take one"
+                )}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </li>
   );
 }
 

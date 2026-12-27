@@ -1,4 +1,5 @@
 // Parts of what the `tokenshare` command asks for that don't need the network or the tools.
+import { choices, isChoice } from "../domain/choice";
 import { directEntries, entryNames, hasEnded } from "../domain/direct";
 import type { Host } from "../host";
 import type { Network } from "../net/channel";
@@ -29,12 +30,14 @@ export function t3Entries(state: PersistedState, now: number): T3Entry[] {
     }));
   const names = entryNames(state, directEntries(state, now));
   const people = [...names].map(([id, displayName]) => ({ providerId: id, displayName, grantId: id }));
-  return [...friends, ...people];
+  const squad = [...choices(state, now).values()].map(({ id, name }) => ({ providerId: id, displayName: name, grantId: id }));
+  return [...friends, ...people, ...squad];
 }
 
 /** Remembers which entries T3 Code has now, after they were put there. */
 export function noteInT3(state: PersistedState, entries: readonly T3Entry[]): void {
   const here = new Map(entries.map((entry) => [entry.providerId, entry]));
+  for (const { providerId, displayName } of entries) if (isChoice(providerId)) state.t3Direct[providerId] = displayName;
   for (const borrowed of state.borrowedGrants) {
     const entry = here.get(borrowed.ticket.providerInstanceId);
     if (!entry) continue;

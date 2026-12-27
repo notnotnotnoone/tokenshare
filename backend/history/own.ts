@@ -114,6 +114,18 @@ export class OwnTurns {
     }).catch((error) => this.#log.warn("Couldn't save one of your own turns", error));
   }
 
+  /** Whether one of your turns is running on this share. */
+  running(grantId: string): boolean {
+    for (const turn of this.#turns.values()) if (turn.grantId === grantId && turn.end === "running") return true;
+    return false;
+  }
+
+  /** Whether a turn on this share began at or after `at`. */
+  ranSince(grantId: string, at: number): boolean {
+    for (const turn of this.#turns.values()) if (turn.grantId === grantId && turn.kind === "turn" && turn.at >= at) return true;
+    return false;
+  }
+
   /** Someone retrying a tool that is off would otherwise fill the list. */
   couldNotOpen(turn: OwnTurn): void {
     const last = this.#sorted().find((one) => one.grantId === turn.grantId);

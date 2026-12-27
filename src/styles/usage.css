@@ -323,7 +323,7 @@
     min-width: 0;
     overflow: hidden;
     height: 62px;
-    padding: 8px 12px;
+    padding: 6px 12px 16px;
     border-radius: 14px;
     background: var(--track);
     line-height: 1.2;
@@ -346,27 +346,22 @@
     line-height: 1;
   }
 
-  /* The tile fills up with the share of everything used. The words are there twice, so they can be read on both parts. */
+  /* The share of everything used, under the words so its end never runs through them. */
   .usage-person i {
     position: absolute;
-    inset: 0;
-    display: grid;
-    align-content: center;
-    padding: inherit;
+    --side: 12px;
+    bottom: 8px;
+    left: var(--side);
+    /* Any share at all is at least a dot. */
+    width: max((100% - 2 * var(--side)) * var(--v), min(4px, var(--v) * 1000px));
+    height: 4px;
+    border-radius: 2px;
     background: var(--c);
-    clip-path: inset(0 calc(100% - var(--v)) 0 0);
-    color: var(--ink);
-    font-style: normal;
-    transition: clip-path 0.25s var(--ease);
+    transition: width 0.25s var(--ease);
   }
 
   .usage-person.closed i {
     background: color-mix(in srgb, var(--mu) 45%, var(--track));
-    color: var(--fg);
-  }
-
-  .usage-person.others i {
-    color: var(--bg);
   }
 
   .usage-person.off {
@@ -459,13 +454,18 @@
   }
 
   .usage-person {
-    height: 52px;
-    padding: 6px 10px;
+    height: 54px;
+    padding: 4px 10px 13px;
     border-radius: 12px;
   }
 
   .usage-person b {
     font-size: 17px;
+  }
+
+  .usage-person i {
+    --side: 10px;
+    bottom: 6px;
   }
 
   .usage-foot {

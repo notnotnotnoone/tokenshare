@@ -7,6 +7,26 @@ everyone in a squad sees how much the others have left. Tested on Windows with s
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
 
+## In 0.8.0 (not released)
+
+Release 4 of `docs/plans/1.0.md`, the last feature before 1.0.0. Only the borrower has to update.
+
+- One "Squad" entry in T3 Code for each tool people in your squads share with you, like "Squad's Claude Code".
+  Each new chat goes to whoever is online with the most left for you.
+- The chat stays with that person, also when it is opened again later. It says who has it.
+- If the first message is refused or can't get there, the next person gets it. Once someone may have started
+  on it, it is never sent to anyone else.
+- When nobody can take it, it stops and says why for each person. It never uses your own plan.
+- The board shows who gets the next chat and who got the last one.
+- The usage chart's bottom row shows each share as a bar under the words, so its end no longer cuts through a name.
+
+"Most left" is a rough comparison: `backend/domain/choice.ts` has the rates. Not done: moving a running chat to
+someone else.
+
+Checked on Windows: all tests, three copies over the real connection (picking, moving on, a restart, everyone
+off), and sample data in light and dark at both window sizes. Not tried: two real computers, a Mac, a real T3 Code,
+real Claude Code and OpenCode behind the entry, or a friend on an older version.
+
 ## In 0.7.0
 
 Release 3 of `docs/plans/1.0.md`. Projects go straight between the two computers, so they need no shared
@@ -74,14 +94,16 @@ reader or the packaged app.
 
 ## Next
 
-1. Try 0.7.0 between two real computers, ideally one Windows and one Mac.
-2. Check that an installed 0.6.0 updates itself to 0.7.0. 0.4.0 and older install it by hand.
-3. The low-priority review findings left over are in the local audit notes.
+1. Release 0.8.0, once the user says so. It needs a branch build first, for the Mac.
+2. Use it between two real computers for a few days, ideally one Windows and one Mac. 1.0.0 is the same app with
+   only fixes.
+3. Check that an installed 0.6.0 or 0.7.0 updates itself. 0.4.0 and older install it by hand.
+4. The low-priority review findings left over are in the local audit notes.
 
 ## Layout
 
 `backend/` (no Electron imports), `electron/` (shell), `src/` (React UI), `scripts/build.mjs`,
-`test/e2e` (two isolated copies of the real backend).
+`test/e2e` (two or three isolated copies of the real backend).
 
 ## Decisions
 

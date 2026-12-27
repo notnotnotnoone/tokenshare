@@ -48,6 +48,11 @@ From 0.4.1, the installed app looks for a new release when it opens and every si
 
 0.4.0 and older can't update themselves: install the latest version by hand once, over the old version.
 
+## Upgrading to 0.8.0
+
+- **T3 Code gets one "Squad" entry per tool,** next to everyone's own. Pick it and each new chat goes to whoever is online with the most left for you.
+- **Only the person borrowing has to update.** Nothing changed in how the two computers talk, so friends on 0.4.3 to 0.7.0 should work as they are.
+
 ## Upgrading to 0.7.0
 
 - **Projects no longer need a shared repo.** Once both people have 0.7.0, a project goes straight from one computer to the other, and what changed comes back the same way. It still has to be a git project with at least one commit.
@@ -161,6 +166,18 @@ A squad is the people you share with. Two of you are a duo, and it becomes a squ
 - **The first share has to be accepted,** once per person and tool. More from the same person on the same tool goes straight in. A length of time starts when they accept.
 - **It waits if they're offline.** The board shows what hasn't arrived or been accepted yet, and you can cancel it.
 - **One entry per person and tool in T3 Code,** which always runs on that person's plan and goes away when the share ends.
+
+### Let the squad decide
+
+If you don't mind whose plan a chat runs on, pick **Squad's Claude Code** (or whichever tool it is) in T3 Code. There is one for each tool people in your squads share with you.
+
+- **Each new chat goes to whoever is online with the most left for you.** Shares can be a percentage or dollars, so this is a rough comparison. Someone already working on another chat of yours comes after the rest.
+- **It stays with that person.** The first answer says who has the chat, and opening it again later goes back to them. If they are offline or stopped sharing, it says so instead of handing the chat to someone else.
+- **If the first message can't get through,** the next person gets it. Once someone may have started on it, it isn't sent to anyone else.
+- **When nobody can take it, it stops** and tells you why for each person. Your own plan is never used.
+- **Your choice about sharing chats still counts** for each person. The chat says so when they can read it.
+
+The board's **Squad** row shows who gets the next chat. Click it for the whole order.
 
 There is no owner and no server: members keep each other up to date directly, and each member's record is signed with their computer's key, so nobody else can speak for them. Anyone with the invite can join and nobody can be removed, so if someone shouldn't be there, leave and start a new one.
 

@@ -1,6 +1,6 @@
 // Who you share with: the people in a squad, what goes each way, and anyone you only swap codes with.
 import type { CSSProperties } from "react";
-import type { DashboardSnapshot, Grant, Offer, PlanLeft, Squad } from "../types";
+import type { DashboardSnapshot, Grant, Offer, PlanLeft, Squad, SquadChoice } from "../types";
 import { durationText, friendColor, joinNames, shareText, WINDOW_SECS, type Borrowed, type Friend } from "./model";
 
 export interface Person {
@@ -78,6 +78,11 @@ export function outsiders(data: DashboardSnapshot, friends: Friend[], borrowed: 
   for (const f of friends) if (!f.to && !f.revoked) find(f.name).gets.push(f);
   return [...people.values()];
 }
+
+export const canTake = ({ standing }: SquadChoice["people"][number]) => standing === "ready" || standing === "busy";
+
+/** Who gets the next chat from a "Squad" entry, or null when nobody can take one. */
+export const nextUp = ({ people }: SquadChoice) => people.find(canTake) ?? null;
 
 /** Why a share hasn't started, or null once someone can use it. */
 export function waitingText(friend: Pick<Friend, "to">): string | null {

@@ -1,5 +1,6 @@
 // Everything the board shows, read from the running backend in one snapshot.
 import type { DashboardSnapshot, ProviderQuota } from "../../src/types";
+import { squadChoices } from "../app/choice";
 import { dashboardParts } from "../app/dashboard";
 import { isLive } from "../domain/grant";
 import { KEEP_DAYS } from "../chats/store";
@@ -69,6 +70,7 @@ export function dashboardSnapshot(runtime: Runtime): DashboardSnapshot {
     usingGrants: store.using(),
     leaderboard: parts.leaderboard,
     squads: parts.squads,
+    squadChoices: squadChoices(runtime),
     offers: parts.offers,
     extras: structuredClone(state.extras),
     runningTurns: runtime.live.list(runtime.chats).map((turn) => ({ ...turn, warnings: runtime.watch.of(turn.id) })),

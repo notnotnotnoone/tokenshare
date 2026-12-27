@@ -286,6 +286,8 @@ export interface DashboardSnapshot {
   usingGrants: string[];
   leaderboard: MemberScore[];
   squads: Squad[];
+  /** The "Squad" entries in T3 Code, one per tool people share with you. */
+  squadChoices: SquadChoice[];
   offers: Offer[];
   /** Chosen skills and connectors, by a peer id, `code:<name>` or `everyone:<squad id>`. */
   extras: Record<string, string[]>;
@@ -303,6 +305,19 @@ export interface DashboardSnapshot {
   askedForMore: AskedForMore[];
   /** Whether desktop notifications are on. */
   notify: boolean;
+}
+
+/** One "Squad" entry: each new chat goes to the first of `people` who can take it. */
+export interface SquadChoice {
+  id: string;
+  tool: string;
+  /** What T3 Code calls it. */
+  name: string;
+  inT3: boolean;
+  /** Whoever would get the next chat first. "busy" is already on something of yours, "empty" has nothing left for you. */
+  people: Array<{ peerId: string; name: string; standing: "ready" | "busy" | "offline" | "paused" | "empty"; resetsAt: string | null }>;
+  /** Who got the last one. */
+  last: { peerId: string; name: string; at: string } | null;
 }
 
 /** A friend who asked for a bigger share. `now` and `most` are in `unit`; for "floor" less of it is more for them. */

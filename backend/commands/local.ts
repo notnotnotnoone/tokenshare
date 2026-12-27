@@ -1,9 +1,11 @@
-// What the `tokenshare` command asks the running app to do through `POST /local`, and
+// What the `tokenshare` command and the connector ask the running app to do through `POST /local`, and
 // checking that a friend's computer answers for a borrowed tool.
 import { existsSync } from "node:fs";
 import { repairT3 as repairLocally, t3Entries } from "../daemon/local";
 import { pickDirectShare } from "../app/direct";
+import { findSquadChat, noteSquadChat, pickSquad } from "../app/choice";
 import { setT3Allowed } from "../app/squads";
+import { choices } from "../domain/choice";
 import { pingQuota, PEER_TIMEOUT_MS } from "../peer/client";
 import { syncAll } from "../peer/sync";
 import { defaultT3SettingsPath, repairT3 as repairT3Config } from "../t3/config";
@@ -57,6 +59,14 @@ export async function askFriend(runtime: Runtime, id: string): Promise<FriendAns
   const { store, network } = runtime;
   const connectedHere = network.addr().relayUrl !== null;
   const code = store.state.borrowedGrants.find((borrowed) => borrowed.ticket.grantId === id);
+  const choice = choices(store.state, runtime.now()).get(id);
+  if (choice) {
+    // Whoever would get the next chat says whether the entry works.
+    const { pick, others } = await pickSquad(runtime, id, [], false);
+    const best = choice.shares.find((share) => share.ticket.grantId === pick?.grantId);
+    if (best) return { quota: best.quota, error: null, connectedHere };
+    return { quota: null, error: `Nobody in your squad can take a chat right now. ${others.map(({ name, why }) => `${name} ${why}.`).join(" ")}`, connectedHere };
+  }
   const found = code ?? (await pickDirectShare(runtime, id, new Set(), false)) ?? {
     error: "This plan was removed from TokenShare. Ask your friend for a new code.",
   };
@@ -103,6 +113,14 @@ export async function runLocalCommand(
       const { id } = localArgsFor("askFriend", args);
       return askFriend(runtime, id);
     }
+    case "squadPick": {
+      const { entry, skip } = localArgsFor("squadPick", args);
+      return pickSquad(runtime, entry, skip);
+    }
+    case "squadNote":
+      return noteSquadChat(runtime, localArgsFor("squadNote", args));
+    case "squadFind":
+      return findSquadChat(runtime, localArgsFor("squadFind", args).thread);
     default:
       throw new Error("TokenShare didn't understand that request.");
   }

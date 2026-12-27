@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import { z } from "zod";
-import { buildT3QuotasPayload } from "../domain/quotas";
+import { buildT3QuotasPayload, choiceAccounts } from "../domain/quotas";
 import { silentLog, type Log } from "../log";
 import type { Network } from "../net/channel";
 import { redact } from "../redact";
@@ -132,7 +132,10 @@ export async function startDaemon(context: DaemonContext): Promise<Daemon> {
     }
     if (route === "GET /quotas") {
       const grants = context.store.state.borrowedGrants.map((borrowed) => borrowed.quota);
-      return reply(response, 200, buildT3QuotasPayload(grants, context.now?.() ?? Date.now()));
+      const now = context.now?.() ?? Date.now();
+      const payload = buildT3QuotasPayload(grants, now);
+      payload.accounts.push(...choiceAccounts(context.store.state, now));
+      return reply(response, 200, payload);
     }
     if (route === "POST /local") return local(request, response);
     reply(response, 404, { error: "Not found" });

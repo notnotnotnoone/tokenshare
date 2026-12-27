@@ -1,6 +1,7 @@
 // T3 Code's HTTP quota source payload (`version: 1`), built from borrowed grants.
 import { sanitizeT3Id } from "../util";
-import type { BorrowedQuota } from "../types";
+import type { BorrowedQuota, PersistedState } from "../types";
+import { canTake, choices, personOf, rank } from "./choice";
 
 export type T3WindowKind = "session" | "weekly" | "monthly" | "other";
 
@@ -128,4 +129,20 @@ export function buildT3QuotasPayload(
   }
 
   return { version: 1, accounts: [...accounts.values()] };
+}
+
+/** One account per "Squad" entry, with a line for each share a new chat could go to. */
+export function choiceAccounts(state: PersistedState, now: number): T3QuotaAccount[] {
+  return [...choices(state, now).values()].map(({ id, name, shares }) => {
+    const working = rank(shares, { now, plans: () => null, busy: () => false }).filter(canTake);
+    const windows = working.map(({ share }) => {
+      const { quota } = share;
+      const plan = quota.planShare;
+      const of = plan ? `your ${formatPercent(plan.percent)}% of their ${plan.window === "weekly" ? "weekly" : "5-hour"} limit` : "what they share with you";
+      const kind = plan?.window === "weekly" ? "weekly" : "session";
+      return { ...grantWindow(kind, `${personOf(state, share)}: ${of}`, round1(quota.usedPercent), futureIso(quota.resetsAt, now)), id: `grant-${sanitizeT3Id(quota.grantId)}` };
+    });
+    if (!windows.length) windows.push(grantWindow("session", "Nobody can take a chat right now", 100, undefined));
+    return { id, label: name, providerInstanceId: id, windows };
+  });
 }

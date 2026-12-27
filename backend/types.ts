@@ -300,6 +300,24 @@ export const persistedState = z.object({
   askedForMore: z
     .record(z.string(), z.object({ id: plainId, peerId: plainId, name: text(80), at: isoTime, answer: z.enum(["asked", "given", "declined"]) }))
     .default(() => ({})),
+  /** Who has each chat opened from a "Squad" entry, by the id T3 Code knows it by. */
+  squadChats: z
+    .record(
+      z.string(),
+      z.object({
+        /** The person's own entry, which the chat goes on through. */
+        entry: z.string().max(64),
+        peerId: plainId,
+        name: text(200),
+        tool: text(80),
+        /** What the tool on their computer calls it. */
+        inner: z.string().max(300),
+        /** Whether anything was sent. Before that it can still go to someone else. */
+        started: z.boolean(),
+        at: isoTime,
+      }),
+    )
+    .default(() => ({})),
   /** Desktop notifications. */
   notify: z.boolean().default(true),
 });

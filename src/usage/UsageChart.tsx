@@ -120,17 +120,14 @@ export function UsageChart({
               key={person.key}
               type="button"
               className={`usage-person ${tone(person.key)} ${person.off ? "off" : ""}`}
-              style={{ "--c": person.color, "--v": `${person.share}%` } as CSSProperties}
+              style={{ "--c": person.color, "--v": person.share / 100 } as CSSProperties}
               aria-pressed={!person.off}
               title={person.off ? `Show only ${person.name}` : `Show only ${person.name}. Press again to show everyone.`}
               onClick={() => act?.only(person.key)}
             >
               <span>{person.name}</span>
               <b>{person.share}%</b>
-              <i aria-hidden="true">
-                <span>{person.name}</span>
-                <b>{person.share}%</b>
-              </i>
+              <i aria-hidden="true" />
             </button>
           ))}
         </div>

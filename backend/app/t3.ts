@@ -1,5 +1,6 @@
 // Keeping TokenShare's entries in T3 Code's settings.json in step with what friends share.
 import { existsSync } from "node:fs";
+import { choices } from "../domain/choice";
 import { directEntries, entryNames, hasEnded } from "../domain/direct";
 import { poolId } from "../domain/squad";
 import {
@@ -66,7 +67,7 @@ const queues = new WeakMap<Store, ReturnType<typeof serial>>();
 
 /**
  * Gives each person's shared tool one entry in T3 Code while any of their shares of it works, and
- * takes it out after that. Also takes out squad pools from before 0.4.2. `gone` are squads that
+ * takes it out after that. Each tool also gets one "Squad" entry for all of them. Also takes out squad pools from before 0.4.2. `gone` are squads that
  * were just left, whose pools this computer would otherwise forget about.
  */
 export function connectDirectT3(context: AppContext, gone: readonly Squad[] = []): Promise<void> {
@@ -81,6 +82,7 @@ async function connectNow(context: AppContext, gone: readonly Squad[]): Promise<
   const now = clock(context);
   const entries = directEntries(state, now);
   const names = entryNames(state, entries);
+  const squad = choices(state, now);
   const before = JSON.stringify([state.borrowedGrants, state.t3Direct, state.squads]);
   for (const [id, shares] of entries) {
     for (const { ticket, quota } of shares) ticket.displayName = quota.displayName = names.get(id)!;
@@ -88,8 +90,11 @@ async function connectNow(context: AppContext, gone: readonly Squad[]): Promise<
   const allowed = (shares: BorrowedGrant[]) =>
     shares.some(({ direct }) => !state.squads.find((squad) => squad.id === direct!.squadId)?.t3OptOut);
   const pools = [...state.squads, ...gone].flatMap((squad) => squad.t3Tools.map((tool) => ({ squad, tool })));
-  const extra = Object.keys(state.t3Direct).filter((id) => !entries.has(id));
-  const wanted = [...entries].filter(([id, shares]) => allowed(shares) && state.t3Direct[id] !== names.get(id));
+  const extra = Object.keys(state.t3Direct).filter((id) => !entries.has(id) && !squad.has(id));
+  const wanted = [...entries]
+    .flatMap(([id, shares]) => (allowed(shares) ? [{ id, name: names.get(id)! }] : []))
+    .concat([...squad.values()])
+    .filter(({ id, name }) => state.t3Direct[id] !== name);
   const target = t3Target(context);
   if (target && (pools.length > 0 || extra.length > 0 || wanted.length > 0)) {
     const ready = await isT3SetUp(target.settingsPath).catch(() => false);
@@ -114,8 +119,7 @@ async function connectNow(context: AppContext, gone: readonly Squad[]): Promise<
       if (wanted.length > 0 && !shimExists(target.shimPath)) {
         failed("TokenShare's connector is missing, so tools can't be added to T3 Code", new Error(String(target.shimPath)));
       } else {
-        for (const [id] of wanted) {
-          const name = names.get(id)!;
+        for (const { id, name } of wanted) {
           try {
             await upsertT3AcpProvider(target.settingsPath, id, name, target.shimPath!, id, daemonPort(context));
             state.t3Direct[id] = name;

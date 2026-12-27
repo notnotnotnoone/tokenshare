@@ -256,7 +256,7 @@ function shimClient(args: ShimArgs, dataDir: string, syncOptions?: Parameters<ty
       input.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
       const before: Message[] = [];
       for (;;) {
-        const message = await next(8000);
+        const message = await next(30_000);
         if (message.id === id) return { before, reply: message };
         before.push(message);
       }

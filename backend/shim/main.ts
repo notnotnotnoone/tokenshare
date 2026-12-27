@@ -1,11 +1,11 @@
 // The command T3 Code runs for a borrowed plan. It carries ACP JSON-RPC between T3 Code and the
 // local TokenShare daemon, and keeps the project in step with the copy on the friend's computer.
-import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, type RawData } from "ws";
 import * as acp from "../acp/messages";
 import { KEY_HEADER, readLocalKey } from "../daemon/key";
+import { isChoice } from "../domain/choice";
 import {
   borrowerSync,
   describeApplied,
@@ -17,16 +17,19 @@ import {
   type SyncOptions,
 } from "../git/sync";
 import { createLog, details, type Log } from "../log";
-import { LineBuffer } from "../net/lines";
 import { redact } from "../redact";
 import { defaultDataDir } from "../store";
-import { errorText, isPlainId, serial } from "../util";
+import { errorText } from "../util";
 import { megabytes } from "../git/pack";
 import { DirectLink } from "./link";
 import { ReadPictures } from "./pictures";
+import {
+  attachStdin, chatMessage, EventQueue, explain, FAILED, howToDiagnose, isChat, NOT_RUNNING, objectOf, Output, OutputClosed, parseJson,
+  type JsonObject, type ShimEvent, type TaskToken,
+} from "./stdio";
+import { runSquad } from "./squad";
 import { lenderFrame, MAX_ACP_LINE, type BorrowerFrame, type LenderFrame } from "../wire";
 
-const FAILED = -32029;
 /** T3 Code gives up on a whole session after 90 seconds. The first prompt waits for a slow upload. */
 export const OPENING_WAIT_MS = 20_000;
 /** A project still on its way after this gets a line in the chat. */
@@ -37,10 +40,7 @@ const OPEN_ANSWER_WAIT_MS = 80_000;
 const CLOSED = "The connection to your friend's computer closed.";
 const UNEXPECTED = "Your friend's TokenShare gave an unexpected answer. Update both apps.";
 const TOO_LARGE = "Your friend's computer sent a message that was too large.";
-const NOT_RUNNING = "TokenShare isn't running on this computer. Open it, then try again.";
 const NO_GIT = "this project isn't in git";
-
-type JsonObject = Record<string, unknown>;
 
 class SessionFatal extends Error {
   constructor(
@@ -48,20 +48,6 @@ class SessionFatal extends Error {
     readonly unopened: Array<{ rawId: unknown; method: string }> = [],
   ) {
     super(message);
-  }
-}
-
-class OutputClosed extends Error {}
-
-function objectOf(value: unknown): JsonObject | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as JsonObject) : null;
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
   }
 }
 
@@ -76,44 +62,6 @@ function idKeyOf(value: unknown): string | null {
 
 function threadKeyOf(thread: string | null): string {
   return thread ?? "";
-}
-
-function isChat(initialize: unknown): boolean {
-  const params = objectOf(objectOf(initialize)?.params);
-  return objectOf(params?.clientInfo)?.name === "t3-code";
-}
-
-function standInReply(id: unknown, method: string): JsonObject {
-  let result: unknown;
-  switch (method) {
-    case "initialize":
-      result = { protocolVersion: 1, agentCapabilities: { loadSession: false } };
-      break;
-    case "session/new":
-      result = { sessionId: `tokenshare-${process.pid}` };
-      break;
-    case "session/load":
-    case "session/resume":
-    case "session/set_model":
-    case "session/set_mode":
-    case "session/set_config_option":
-      result = {};
-      break;
-    default:
-      return acp.errorReply(id, -32601, "Not available right now.");
-  }
-  return { jsonrpc: "2.0", id, result };
-}
-
-function chatMessage(thread: string, text: string): JsonObject {
-  return {
-    jsonrpc: "2.0",
-    method: "session/update",
-    params: {
-      sessionId: thread,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
-    },
-  };
 }
 
 export interface ShimArgs {
@@ -144,25 +92,6 @@ export function parseArgs(argv: readonly string[]): ShimArgs {
   }
   if (!grant) throw new Error("This connector needs --grant <id>.");
   return { grant, daemonUrl, noGitSync };
-}
-
-function howToDiagnose(grant: string, dataDir: string): string {
-  const names = process.platform === "win32" ? ["tokenshare.cmd", "tokenshare.exe"] : ["tokenshare"];
-  let command: string | null = null;
-  for (const folder of [join(dataDir, "bin"), dirname(process.execPath)]) {
-    for (const name of names) {
-      const found = join(folder, name);
-      if (existsSync(found)) {
-        command = found;
-        break;
-      }
-    }
-    if (command) break;
-  }
-  if (!command) return "";
-  const shown = isPlainId(grant) ? grant : JSON.stringify(grant);
-  const quoted = process.platform === "win32" ? `"${command}"` : `'${command.replace(/'/g, "'\\''")}'`;
-  return `\n\nTo diagnose: ${quoted} doctor --grant ${shown}`;
 }
 
 function wsUrl(daemonUrl: string, grant: string): string {
@@ -204,121 +133,6 @@ function connectorLog(stream: NodeJS.WritableStream, dataDir: string): Log {
   };
 }
 
-class Output {
-  #queue = serial();
-  #failed: Error | null = null;
-
-  constructor(private stream: NodeJS.WritableStream) {
-    stream.on("error", (error) => {
-      this.#failed ??= error;
-    });
-  }
-
-  write(text: string): Promise<void> {
-    return this.#queue(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          if (this.#failed) return reject(new OutputClosed(errorText(this.#failed)));
-          try {
-            this.stream.write(text, (error?: Error | null) => {
-              if (error) reject(new OutputClosed(errorText(error)));
-              else resolve();
-            });
-          } catch (error) {
-            reject(new OutputClosed(errorText(error)));
-          }
-        }),
-    );
-  }
-
-  line(text: string): Promise<void> {
-    return this.write(`${text}\n`);
-  }
-}
-
-type ShimEvent =
-  | { kind: "line"; line: string }
-  | { kind: "end" }
-  | { kind: "lender"; frame: LenderFrame; size: number }
-  | { kind: "fatal"; why: string }
-  | { kind: "task"; token: TaskToken; ok: true; value: unknown }
-  | { kind: "task"; token: TaskToken; ok: false; error: unknown }
-  | { kind: "timer"; token: TaskToken; name: string };
-
-class EventQueue {
-  #items: ShimEvent[] = [];
-  #waiters: ((event: ShimEvent) => void)[] = [];
-  #held = 0;
-
-  /** Bytes from the friend's computer that are waiting to be handled. */
-  get held(): number {
-    return this.#held;
-  }
-
-  push(event: ShimEvent): void {
-    const waiting = this.#waiters.shift();
-    if (waiting) return waiting(event);
-    if (event.kind === "lender") this.#held += event.size;
-    this.#items.push(event);
-  }
-
-  next(): Promise<ShimEvent> {
-    const event = this.#items.shift();
-    if (!event) return new Promise((resolve) => this.#waiters.push(resolve));
-    if (event.kind === "lender") this.#held -= event.size;
-    return Promise.resolve(event);
-  }
-}
-
-interface InputHandle {
-  close(): void;
-}
-
-function attachStdin(input: NodeJS.ReadableStream, queue: EventQueue): InputHandle {
-  const lines = new LineBuffer(MAX_ACP_LINE);
-  let closed = false;
-  const detach = () => {
-    input.off("data", onData);
-    input.off("end", onEnd);
-    input.off("close", onEnd);
-    input.off("error", onEnd);
-  };
-  const onData = (chunk: Buffer | string) => {
-    if (closed) return;
-    try {
-      lines.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-    } catch {
-      for (let line = lines.next(); line !== undefined; line = lines.next()) queue.push({ kind: "line", line });
-      closed = true;
-      detach();
-      queue.push({ kind: "fatal", why: "A message was too large to send." });
-      return;
-    }
-    for (let line = lines.next(); line !== undefined; line = lines.next()) queue.push({ kind: "line", line });
-  };
-  const onEnd = () => {
-    if (closed) return;
-    closed = true;
-    detach();
-    queue.push({ kind: "end" });
-  };
-  if ((input as { readableEnded?: boolean }).readableEnded) queue.push({ kind: "end" });
-  else {
-    input.on("data", onData);
-    input.on("end", onEnd);
-    input.on("close", onEnd);
-    input.on("error", onEnd);
-  }
-  return {
-    close() {
-      if (!closed) {
-        closed = true;
-        detach();
-      }
-    },
-  };
-}
-
 interface RequestInfo {
   line: string;
   message: JsonObject;
@@ -335,11 +149,6 @@ interface PendingRequest {
   method: string;
   thread: string | null;
   startedAt: number;
-}
-
-interface TaskToken {
-  id: number;
-  kind: string;
 }
 
 interface OpeningWait {
@@ -573,52 +382,6 @@ async function connectShim(args: ShimArgs, dataDir: string, diagnose: string): P
   throw new Error(UNEXPECTED);
 }
 
-interface ExplainOptions {
-  why: string;
-  unopened: Array<{ rawId: unknown; method: string }>;
-  chat: boolean;
-  queue: EventQueue;
-  out: Output;
-  log: Log;
-}
-
-/**
- * Tells T3 Code why there is no session, and returns once it knows. In a chat it only shows
- * "Failed to open provider session" when opening fails, so the thread opens and the first message
- * is answered with the reason. Everywhere else the first request fails.
- */
-async function explain({ why, unopened, chat, queue, out, log }: ExplainOptions): Promise<void> {
-  const reason = redact(why);
-  log.warn(reason);
-  for (const { rawId, method } of unopened) {
-    await out.line(JSON.stringify(standInReply(rawId, method)));
-  }
-  let inChat = chat || unopened.length > 0;
-  for (;;) {
-    const event = await queue.next();
-    if (event.kind === "end") return;
-    if (event.kind !== "line" || event.line.trim() === "") continue;
-    const message = objectOf(parseJson(event.line));
-    if (!message) continue;
-    const method = acp.method(message);
-    if (!Object.hasOwn(message, "id") || method === undefined) continue;
-    if (method === "initialize" && isChat(message)) inChat = true;
-    if (!inChat) {
-      await out.line(JSON.stringify(acp.errorReply(message.id, FAILED, reason)));
-      return;
-    }
-    if (method !== "session/prompt") {
-      await out.line(JSON.stringify(standInReply(message.id, method)));
-      continue;
-    }
-    const thread = acp.sessionId(message) ?? "";
-    const text = `**TokenShare couldn't open this:** ${reason}\n\nOnce that's sorted, send your message again.\n`;
-    await out.line(JSON.stringify(chatMessage(thread, text)));
-    await out.line(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { stopReason: "end_turn" } }));
-    return;
-  }
-}
-
 class Shim {
   #pending = new Map<string, PendingRequest>();
   #inChat = false;
@@ -644,6 +407,11 @@ class Shim {
   readonly #sessionId: string;
   readonly #shadowRef: string;
   readonly #gitSync: boolean;
+  readonly #plain: boolean;
+  /** Messages that went on to the friend's computer, so the tool may have started on them. */
+  readonly #passed = new Set<string>();
+  /** Whether the tool has said anything since the last message went there. */
+  #spoke = false;
   readonly #link: DirectLink | null;
   readonly #ws: WebSocket;
   readonly #pictures: ReadPictures;
@@ -652,7 +420,7 @@ class Shim {
     connection: Connection,
     out: Output,
     log: Log,
-    options: { args: ShimArgs; syncOptions?: SyncOptions },
+    options: { args: ShimArgs; syncOptions?: SyncOptions; plain?: boolean },
     diagnose: string,
     dataDir: string,
   ) {
@@ -665,6 +433,7 @@ class Shim {
     this.#sessionId = connection.sessionId;
     this.#shadowRef = connection.shadowRef;
     this.#link = connection.link;
+    this.#plain = options.plain === true;
     this.#gitSync = !options.args.noGitSync;
     this.#gitOptions = { ...options.syncOptions, log: options.syncOptions?.log ?? log };
   }
@@ -770,7 +539,16 @@ class Shim {
     }
   }
 
+  /** Fails a request. For the Squad front it also says whether the friend's computer may have started on it. */
+  #failure(rawId: unknown, why: string, idKey: string | null): JsonObject {
+    const reply = acp.errorReply(rawId, FAILED, why);
+    if (this.#plain) (reply.error as JsonObject).data = { started: idKey !== null && this.#passed.has(idKey) };
+    return reply;
+  }
+
   async #forwardInfo(info: RequestInfo): Promise<void> {
+    if (info.idKey && this.#ws.readyState === WebSocket.OPEN) this.#passed.add(info.idKey);
+    if (info.method === "session/prompt") this.#spoke = false;
     const subfolder =
       acp.opensSession(info.method) && this.#project?.subfolder ? this.#project.subfolder : null;
     await this.#sendFrame({ type: "acpJsonRpc", line: info.line, subfolder });
@@ -819,7 +597,7 @@ class Shim {
     if (blocking) {
       if (info.hasId) {
         if (info.idKey) this.#pending.delete(info.idKey);
-        await this.#writeJson(acp.errorReply(info.rawId, FAILED, why));
+        await this.#writeJson(this.#failure(info.rawId, why, info.idKey));
       } else {
         await this.#showNotice(info.thread, why);
       }
@@ -900,7 +678,7 @@ class Shim {
       }
     }
     const line = JSON.stringify(message);
-    this.#inChat ||= method === "initialize" && isChat(message);
+    this.#inChat ||= !this.#plain && method === "initialize" && isChat(message);
     const idle = ![...this.#pending.values()].some((request) => request.method === "session/prompt");
     const info = this.#infoOf(line, message);
     info.method = method;
@@ -1085,6 +863,7 @@ class Shim {
       Object.fromEntries(["jsonrpc", "id", ...names].filter((n) => Object.hasOwn(message, n)).map((n) => [n, message[n]]));
     if (Object.hasOwn(message, "method")) {
       if (acp.allowedFromLender(message)) {
+        this.#spoke ||= acp.showsWork(message);
         await this.#pictures.bring(message, this.#project?.root ?? this.#lastFolder);
         await this.#writeJson(only("method", "params"));
         return null;
@@ -1117,6 +896,11 @@ class Shim {
     const answer = await this.#fromLender(line);
     if (!answer) return;
     const { reply: message, key, pending } = answer;
+    if (this.#plain && pending.method === "session/prompt") {
+      const error = objectOf(message.error);
+      // Their TokenShare only answers with this code when it hasn't passed the message on.
+      if (error) message.error = { ...error, data: { started: this.#spoke || error.code !== FAILED } };
+    }
     this.#logAnswer(pending, message);
     if (message.error !== undefined && message.error !== null) {
       const why = this.#errorText(message.error);
@@ -1204,7 +988,7 @@ class Shim {
         const why = redact(ack.error || "your friend's computer couldn't fetch this project");
         if (wait.request.hasId) {
           if (wait.request.idKey) this.#pending.delete(wait.request.idKey);
-          await this.#writeJson(acp.errorReply(wait.request.rawId, FAILED, why));
+          await this.#writeJson(this.#failure(wait.request.rawId, why, wait.request.idKey));
         } else {
           await this.#showNotice(wait.request.thread, why);
         }
@@ -1268,7 +1052,7 @@ class Shim {
       if (this.#inChat && !this.#opened && UNOPENED_METHOD(request.method)) {
         unopened.push({ rawId: request.rawId, method: request.method });
       } else {
-        await this.#writeJson(acp.errorReply(request.rawId, FAILED, reason)).catch(() => {});
+        await this.#writeJson(this.#failure(request.rawId, reason, key)).catch(() => {});
       }
     }
     this.#pending.clear();
@@ -1360,6 +1144,8 @@ export interface ShimRunOptions {
   env?: NodeJS.ProcessEnv;
   syncOptions?: SyncOptions;
   log?: Log;
+  /** For the Squad front: requests fail outright, instead of a stand-in session explaining why. */
+  plain?: boolean;
 }
 
 /** Runs one connector session, returning the process exit code. All stdout lines are JSON-RPC. */
@@ -1368,10 +1154,12 @@ export async function runShim(options: ShimRunOptions): Promise<number> {
   const errorStream = io.error ?? process.stderr;
   const dataDir = options.dataDir ?? defaultDataDir(options.env ?? process.env);
   const log = options.log ?? connectorLog(errorStream, dataDir);
+  if (isChoice(args.grant)) return runSquad({ ...options, dataDir, log }, runShim);
+  const plain = options.plain === true;
   const out = new Output(io.output);
   const since = Date.now();
   log.info("Connector started" + details({ grant: args.grant, gitSync: !args.noGitSync }));
-  const diagnose = howToDiagnose(args.grant, dataDir);
+  const diagnose = plain ? "" : howToDiagnose(args.grant, dataDir);
 
   let connection: Connection;
   try {
@@ -1382,7 +1170,7 @@ export async function runShim(options: ShimRunOptions): Promise<number> {
     const queue = new EventQueue();
     const input = attachStdin(io.input, queue);
     try {
-      await explain({ why, unopened: [], chat: false, queue, out, log });
+      await explain({ why, unopened: [], chat: false, plain, queue, out, log });
     } catch (explainError) {
       if (!(explainError instanceof OutputClosed)) log.warn("Couldn't explain why the plan didn't open", explainError);
     } finally {
@@ -1393,7 +1181,7 @@ export async function runShim(options: ShimRunOptions): Promise<number> {
 
   log.info("Connected to the friend's computer" + details({ session: connection.sessionId, ms: Date.now() - since }));
   const input = attachStdin(io.input, connection.queue);
-  const shim = new Shim(connection, out, log, { args, syncOptions: options.syncOptions }, diagnose, dataDir);
+  const shim = new Shim(connection, out, log, { args, syncOptions: options.syncOptions, plain }, diagnose, dataDir);
   let result: RunResult;
   try {
     result = await shim.run();

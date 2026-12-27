@@ -196,6 +196,10 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
             : `Can't reach ${name}'s computer. ${name} needs to have it on, with TokenShare running.`;
         refusal = { type: "error", message };
         const reached = to !== null;
+        if (!reached && !gone) {
+          // Nothing else of theirs will answer either, so the next pick doesn't try it.
+          for (const one of context.store.state.borrowedGrants) if (one.ticket.lenderNodeId === ticket.lenderNodeId) Object.assign(one.quota, { online: false, paused: false });
+        }
         missed = () => own?.failed(ticket, tried, reached, message);
       }
       if (direct) break;

@@ -56,7 +56,7 @@ All source is TypeScript (ES modules, strict) except the React JSX UI and small 
 
 * `backend/` — backend with **no Electron imports**, usable in Node and Electron:
   * `types.ts`, `wire.ts`, `util.ts`, `log.ts`, `redact.ts`, `store.ts`, `host.ts`, `launcher.ts`, `backend.ts` — shared zod schemas, wire messages, storage/migration, redaction, launcher scripts and lifecycle wiring.
-  * `domain/` — pure policy and data logic: `grant.ts`, `ticket.ts` (`TS-`/`SQ-` code encoding), `quotas.ts` (T3 quota payload), `squad.ts` (signed member records), `direct.ts` (shares sent to people: who may use them, when they start, T3 Code entries), `scoreboard.ts` (usage records, caps, leaderboard).
+  * `domain/` — pure policy and data logic: `grant.ts`, `ticket.ts` (`TS-`/`SQ-` code encoding), `quotas.ts` (T3 quota payload), `squad.ts` (signed member records), `direct.ts` (shares sent to people: who may use them, when they start, T3 Code entries), `choice.ts` (the "Squad" entries and who their next chat goes to), `scoreboard.ts` (usage records, caps, leaderboard).
   * `quota/` — `readings.ts` (T3 snapshot and Claude CLI parsing, freshness), `resets.ts` (reset detection), `reader.ts` (reads T3 cache, probes `claude get_usage`, refresh backoff), `turns.ts` (charges plan-share usage from readings).
   * `history/` — `data.ts` (turns, who used what when, limit split, pace; no Node imports, so sample data runs on it too), `store.ts` (keeps it on disk), `own.ts` (your own turns on friends' tools).
   * `chats/` — `clean.ts` (makes a friend's text safe to keep and show), `turn.ts` (writes down a turn from its ACP messages), `store.ts` (friends' chats on disk, and whether they agreed).
@@ -67,16 +67,16 @@ All source is TypeScript (ES modules, strict) except the React JSX UI and small 
   * `guard/` — `check.ts` (is a tool call, command or `@` file inside the project?), `main.ts` (bundled to `dist-app/guard.cjs`, run by Claude Code before each tool call).
   * `peer/` — `node.ts`, `serve.ts`, `client.ts`, `direct.ts` (offers and answers), `plans.ts` (what members have left), `shares.ts`, `ledger.ts`, `sync.ts`, `guard.ts`, `context.ts` — Iroh control/ACP serving, ping/gossip/squad sync, signed own member records.
   * `net/` — `channel.ts` (`Network`, `Channel`), `iroh.ts`, `memory.ts` (tests), `lines.ts`.
-  * `daemon/` — `server.ts` (HTTP/WebSocket daemon), `key.ts` (local key and `onlyThisUser`), `client.ts` (CLI side), `relay.ts`, `local.ts` (T3 entries, local test/background helpers).
+  * `daemon/` — `server.ts` (HTTP/WebSocket daemon), `key.ts` (local key and `onlyThisUser`), `client.ts` (CLI side), `ask.ts` (asking the running app something, without loading the network), `relay.ts`, `local.ts` (T3 entries, local test/background helpers).
   * `t3/` — `config.ts` (JSONC-safe settings patcher, backup, lock, inspect/repair).
   * `doctor/` — `checks.ts` (all checks), `prompt.ts` (agent brief), `shared.ts`, `types.ts`, `version.ts`.
   * `cli/` — `parser.ts`, `cli.ts`, `guide.ts`, `main.ts` (bundled to `dist-app/cli.cjs` for `tokenshare`).
-  * `shim/` — `main.ts` (bundled to `dist-app/shim.cjs` for `tokenshare-connector`).
+  * `shim/` — `main.ts` (bundled to `dist-app/shim.cjs` for `tokenshare-connector`), `squad.ts` (what runs for a "Squad" entry), `stdio.ts` (what both share).
   * `app/`, `commands/` — window actions and command routing.
 * `electron/` — Electron shell: `main.ts` (one window, tray, single-instance lock, close-to-tray, start-with-computer, CSP/navigation hardening, IPC trusted-sender checks, startup/shutdown), `preload.ts` (narrow `window.tokenshare.invoke` bridge).
 * `scripts/build.mjs` — esbuild bundles `electron/main.ts` → `dist-app/main.cjs`, `electron/preload.ts` → `dist-app/preload.cjs`, `backend/shim/main.ts` → `dist-app/shim.cjs`, `backend/cli/main.ts` → `dist-app/cli.cjs` (CJS, Node 22 target; `@number0/iroh` and `electron` external).
 * `src/` — React + TypeScript + Vite + Tailwind UI. One board shows the people you share with (what goes each way, and offers waiting for an answer), your own quota, who is live, what you lent, upcoming resets and the squad ledger. Share, Invite, Enter a code, Setup, Settings, person, borrowed-tool, Usage, Activity and Where did my limit go sheets open over it. The usage chart is in `src/usage/` (its 3D view is plain WebGL2, with a flat fallback) the lists that look back are in `src/activity/` and friends' chats are in `src/chats/`. The visual system is in `DESIGN.md`. In `vite` dev mode without the desktop bridge the UI runs against labelled sample data.
-* `test/` — vitest e2e tests (`test/e2e/`) and support harness (`test/support/`): two isolated copies in temporary folders over real Iroh, a real connector, a fake ACP agent, and a local git remote.
+* `test/` — vitest e2e tests (`test/e2e/`) and support harness (`test/support/`): two or three isolated copies in temporary folders over real Iroh, a real connector, a fake ACP agent, and a local git remote.
 * `electron-builder.yml`, `build/` — packaging config and app icons. `release/` is the installer output (`dist/` is UI output, `dist-app/` is bundle output; all three are ignored).
 
 ### 4.2 Project Sync
@@ -225,10 +225,10 @@ Remaining quota is 100 minus the most-used whole-plan window. A window past its 
   ]
 }
 ```
-Windows carry labels such as `Granted quota`, `Your 20% of their 5-hour limit`, `Grant revoked`, `Code expired`, `Sharing paused`, `Peer offline`, plus an optional `lender-floor` window when a safety floor applies.
+Windows carry labels such as `Granted quota`, `Your 20% of their 5-hour limit`, `Grant revoked`, `Code expired`, `Sharing paused`, `Peer offline`, plus an optional `lender-floor` window when a safety floor applies. Each "Squad" entry is an account of its own, with a line for everyone who can take a chat.
 
 ### 4.4 T3 Code Auto-Configuration
-Patches `~/.t3/userdata/settings.json` (or `$T3CODE_HOME/userdata/settings.json`) using `jsonc-parser` edits so comments/formatting, BOM, CRLF and unrelated settings are preserved. A short-lived lock file (`settings.json.tokenshare.lock`) serialises edits, and the first pre-TokenShare contents are backed up as `settings.json.tokenshare.bak` (atomic writes). It inserts/updates `providerInstances.<provider_instance_id>` (ids starting with `ts-` only):
+Patches `~/.t3/userdata/settings.json` (or `$T3CODE_HOME/userdata/settings.json`) using `jsonc-parser` edits so comments/formatting, BOM, CRLF and unrelated settings are preserved. A short-lived lock file (`settings.json.tokenshare.lock`) serialises edits, and the first pre-TokenShare contents are backed up as `settings.json.tokenshare.bak` (atomic writes). It inserts/updates `providerInstances.<provider_instance_id>` (ids starting with `ts-` or `squad-` only):
 ```json
 {
   "driver": "acpRegistry",
@@ -244,7 +244,7 @@ Patches `~/.t3/userdata/settings.json` (or `$T3CODE_HOME/userdata/settings.json`
 ```
 T3 Code starts commands without a shell and refuses `.cmd` files, so on Windows the entry holds what the generated `tokenshare-connector.cmd` runs: `commandPath` is the app's binary, `commandArgs` starts with the path of `dist-app/shim.cjs`, and `environment` sets `ELECTRON_RUN_AS_NODE=1` (and `TOKENSHARE_HOME` when it is set). Repair keeps other `environment` entries.
 
-`--daemon-url` is omitted when the port is the default 4242. Shares sent by people in a squad use the same shape with one id per person and tool (`ts-from-<hash>`), which is also the `--grant` value; the daemon picks the working share behind it. Two people with the same name become `Sam` and `Sam (2)`. The quota URL is added under `usageLimitSources.tokenshare` (`kind: "http"`, `label: "TokenShare"`, `enabled: true`) and removed when no borrowed entries remain. Repair keeps user-renamed display names and user-disabled switches; it removes only leftover `ts-` providers no longer backed by a live code or share. T3 Code watches the file, so no restart is needed. Settings shows the URL to paste by hand as a fallback. At app start, if T3 Code is already set up, TokenShare repairs its entries to the current connector path and port.
+`--daemon-url` is omitted when the port is the default 4242. Shares sent by people in a squad use the same shape with one id per person and tool (`ts-from-<hash>`), which is also the `--grant` value; the daemon picks the working share behind it. Two people with the same name become `Sam` and `Sam (2)`. The quota URL is added under `usageLimitSources.tokenshare` (`kind: "http"`, `label: "TokenShare"`, `enabled: true`) and removed when no borrowed entries remain. Repair keeps user-renamed display names and user-disabled switches; it removes only leftover `ts-` and `squad-` providers no longer backed by a live code or share. T3 Code watches the file, so no restart is needed. Settings shows the URL to paste by hand as a fallback. At app start, if T3 Code is already set up, TokenShare repairs its entries to the current connector path and port.
 
 ### 4.5 Gossip Scoreboard
 A Claude turn that is stopped or cut off has no full total, so it is charged from Claude Code's own messages (`emitRawSDKMessages`, never sent to the borrower): each model call's tokens at published prices, with unfinished output estimated from its length. If the thread's reported cost includes it later, it isn't charged twice.
@@ -260,11 +260,19 @@ A squad is a list of people who can send each other shares, with a shared secret
 
 `leaveSquad` writes a signed goodbye record, sends it to present members, and ends direct shares both ways with anyone who no longer shares a squad. A leaver is refused by admission checks. Anyone with the invite can join; there is no owner and no server-side removal.
 
+**The "Squad" entries (0.8.0).** One per tool name (`squad-tool-<hash>`, tickets can only bring `ts-` ids), named "Squad's <tool>", over every running direct share of it from all squads that aren't kept out of T3 Code. Nothing changed on the wire, so lenders on older versions can be picked.
+
+* *Picking* (`domain/choice.ts`, `app/choice.ts`): every candidate is pinged for up to 5 seconds first, without waiting for ones already known to be offline unless nobody else is left. Then: not already on a turn of yours (or picked in the last minute), then the most room, and when that is level the most left of the share itself. Room is in percent of a 5-hour limit: the smallest of what is left of the share and of the lender's own plan (from `plans`, under 5 minutes old, minus their floor). A week counts as 10 five-hour limits, a dollar as 5%, a million tokens as a dollar. The rates are rough on purpose.
+* *The connector* (`shim/squad.ts`) answers `initialize` itself, then runs an ordinary connector session per try against one grant id. T3 Code gets a chat id made here (`squad-…`), so a lender can't name another chat. Up to 5 people are tried in 45 seconds. Models and modes picked before the first message are set again for the next person.
+* *The first message* moves on only when it certainly never ran: it wasn't passed on, or the lender refused it with -32029 before anything else was said. A connection lost after that is reported and never retried.
+* *Staying put*: `state.squadChats` (newest 2,000) has who has each chat, noted just before the first message goes out. `session/load` only ever connects to that person's own entry. If that fails the chat opens on a stand-in that says why, because T3 Code would answer an error by starting a new chat.
+* *Nobody left*: the same stand-in lists everyone with a reason.
+
 ### 4.7 Local Daemon, Connector and Session Flow
 The local daemon (`backend/daemon/server.ts`) listens on `127.0.0.1:<daemonPort>` (default 4242; retries every 5 s if busy). Every request must come from this computer: `Origin` must be absent and `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (rejects browser pages and DNS-rebinding). Routes:
 * `GET /health` → `{ ok: true, nodeId, version }`.
 * `GET /quotas` → T3 Code quota payload for borrowed grants.
-* `POST /local` → authenticated by `x-tokenshare-key` matching `local.key`; body `{ do: <command>, ...args }` (`testTool`, `installClaudeAddon`, `repairT3`, `background`, `askFriend`), 64 KB body cap, plain-English errors.
+* `POST /local` → authenticated by `x-tokenshare-key` matching `local.key`; body `{ do: <command>, ...args }` (`testTool`, `installClaudeAddon`, `repairT3`, `background`, `askFriend`, and for the connector `squadPick`, `squadNote` and `squadFind`), 64 KB body cap, plain-English errors.
 * `WS /ws/acp/<grantId>` → authenticated by `x-tokenshare-key` and local-only host checks, grant id shape validated, capped payload (32 MB lines) and 64 concurrent sessions. Relays ACP frames and sync frames to the lender over Iroh.
 
 The connector (`dist-app/shim.cjs`, invoked through `tokenshare-connector`) accepts `--grant <id>`, `--daemon-url <url>` and `--no-git-sync`, reads `local.key`, connects to the daemon WebSocket, and bridges ACP JSON-RPC between T3 Code's stdio and the peer session. It handles project snapshot uploads before session open/prompts and applying returned changes after prompts, emits chat notices for sync problems, and turns connection/auth/grant errors into plain messages in the thread (a stand-in session explains failures in T3 Code chats). All stdout lines are JSON-RPC; diagnostics go to stderr in redacted form.

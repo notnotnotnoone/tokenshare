@@ -125,6 +125,7 @@ export function argsFor<K extends CommandName>(command: K, args: unknown): z.inf
 
 /** The `tokenshare` command's local requests, as `POST /local` names them. */
 const localId = z.string().min(1).max(64);
+const threadId = z.string().min(1).max(300);
 const localSchemas = {
   testTool: z.object({ id: localId }).strict(),
   installClaudeAddon: z.object({}).strict(),
@@ -133,6 +134,9 @@ const localSchemas = {
     .object({ keepRunning: z.boolean().optional(), startWithComputer: z.boolean().optional() })
     .strict(),
   askFriend: z.object({ id: localId }).strict(),
+  squadPick: z.object({ entry: localId, skip: z.array(localId).max(64) }).strict(),
+  squadNote: z.object({ thread: threadId, grantId: localId, inner: threadId, started: z.boolean() }).strict(),
+  squadFind: z.object({ thread: threadId }).strict(),
 } satisfies Record<string, z.ZodType>;
 
 export type LocalCommand = keyof typeof localSchemas;

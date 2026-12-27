@@ -5,6 +5,7 @@ import { promises as fs } from "node:fs";
 import net from "node:net";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { choices } from "../domain/choice";
 import { directEntries, entryNames } from "../domain/direct";
 import { defaultState, isHeld } from "../store";
 import { defaultT3SettingsPath, inspectT3, isT3SetUp, type T3Entry } from "../t3/config";
@@ -534,6 +535,7 @@ async function friendChecks(
   for (const [id, name] of entryNames(state, entries)) {
     wanted.push({ id, name, lender: entries.get(id)![0].ticket.lenderName });
   }
+  for (const { id, name } of choices(state, now).values()) wanted.push({ id, name, lender: "Your squad" });
   if (exam.grant) {
     const grant = exam.grant;
     const filtered = wanted.filter((item) => item.id === grant);
@@ -595,7 +597,7 @@ export function friendCheck(
         `My code for "${name}" is no longer valid on your computer. Could you send me a new one?`,
       );
     }
-    if (/nobody (else )?in .*(has put|is online)|nobody else has put/i.test(why)) {
+    if (/nobody (else )?in .*(has put|is online|can take)|nobody else has put/i.test(why)) {
       return result("friend", why);
     }
     const unreachable =

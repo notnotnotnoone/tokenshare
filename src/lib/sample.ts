@@ -4,7 +4,7 @@
  * offers, port, offline, update or update-mac. "busy" has everything that asks for attention: a warning, a friend asking
  * for more and the notice about chats. "quiet" has no chats at all.
  */
-import type { BorrowedGrant, Check, CodePreview, DashboardSnapshot, Ends, Goal, Grant, GrantPolicy, MemberScore, Offer, PlanLeft, PlanWindow, Recipient, Redeemed, Report, Setup, Squad, SquadMember, ToolCheck, TurnQuery, UsageQuery } from "../types";
+import type { BorrowedGrant, Check, CodePreview, DashboardSnapshot, Ends, Goal, Grant, GrantPolicy, MemberScore, Offer, PlanLeft, PlanWindow, Recipient, Redeemed, Report, Setup, Squad, SquadChoice, SquadMember, ToolCheck, TurnQuery, UsageQuery } from "../types";
 import type { CreateGrantInput, ShareLimits, ShareWithInput } from "./api";
 import { planWindow } from "./model";
 import { sampleChats } from "./sampleChats";
@@ -212,6 +212,7 @@ const state: DashboardSnapshot = {
     member("tom", "Tom", 1.2, 36.7),
   ],
   squads: [nightShift()],
+  squadChoices: [],
   offers: [],
   extras: {},
   runningTurns: [],
@@ -273,6 +274,8 @@ if (scenario === "drained") {
   quota.windows[1].usedPercent = 96;
   quota.remainingPct = 4;
   Object.assign(state.borrowedGrants[0].quota, { usedPercent: 100, lenderRemainingPct: 0 });
+  // And Maya went offline, so nobody can take a Squad chat.
+  state.borrowedGrants[1].quota.online = false;
 }
 if (fresh || ["manual", "one"].includes(scenario)) state.providerQuotas = {};
 if (scenario === "one") {
@@ -301,6 +304,30 @@ if (scenario === "many") {
     { sessionId: "s-wei", grantId: "grant-wei", borrowerName: "Wei", providerLabel: "OpenCode", startedAt: iso(-40_000) },
   );
   state.leaderboard.push(member("b", "Bartholomew Featherstone", 0, 1204.5), member("w", "Wei", 3, 3), member("p", "Priya", 0, 9.9));
+}
+
+/** Best first: ready before nothing left before offline, then by how much there is. */
+function squadChoices(): SquadChoice[] {
+  const order = ["ready", "busy", "empty", "paused", "offline"];
+  const shares = state.borrowedGrants.filter((b) => b.direct && !b.quota.revoked);
+  return [...new Set(shares.map((b) => b.direct!.tool))].map((tool) => ({
+    id: `squad-tool-${tool.toLowerCase().replace(/\W/g, "")}`,
+    tool,
+    name: `Squad's ${tool}`,
+    inT3: true,
+    people: shares
+      .filter((b) => b.direct!.tool === tool)
+      .map(({ ticket, quota }) => ({
+        peerId: ticket.lenderNodeId,
+        name: ticket.lenderName,
+        standing: quota.paused ? ("paused" as const) : !quota.online ? ("offline" as const) : quota.usedPercent >= 100 ? ("empty" as const) : state.usingGrants.includes(ticket.grantId) ? ("busy" as const) : ("ready" as const),
+        resetsAt: quota.resetsAt ?? null,
+        room: ((quota.planShare?.percent ?? 0) * (quota.planShare?.window === "weekly" ? 10 : 1) * (100 - quota.usedPercent)) / 100,
+      }))
+      .sort((a, b) => order.indexOf(a.standing) - order.indexOf(b.standing) || b.room - a.room)
+      .map(({ room: _, ...person }) => person),
+    last: { peerId: "maya", name: "Maya", at: iso(-42 * MIN) },
+  }));
 }
 
 const past = sampleHistory(state);
@@ -466,6 +493,7 @@ export async function sampleInvoke(command: string, args: Record<string, unknown
       advance();
       chats.tick();
       state.runningTurns = chats.running();
+      state.squadChoices = squadChoices();
       state.chatSharing = [...new Map(state.borrowedGrants.map(({ ticket }) => [ticket.lenderNodeId, ticket.lenderName]))].map(([lenderPeerId, lenderName]) => ({ lenderPeerId, lenderName, share: chats.choice(lenderPeerId) }));
       state.pace = Object.fromEntries(
         Object.keys(state.providerQuotas).map((id) => [id, { session: past.data.pace(id, "session", Date.now()), weekly: past.data.pace(id, "weekly", Date.now()) }]),
