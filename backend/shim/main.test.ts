@@ -608,6 +608,38 @@ describe("shim chat and project sync", () => {
     expect(await client.close()).toBe(0);
   });
 
+  it("still brings a turn's changes back after a second message was refused", async () => {
+    const w = await gitWorld();
+    const borrower = await computers.computer("Bo");
+    const lender = await computers.computer("Ana");
+    const ticket = ticketFor(lender, lend(lender));
+    borrow(borrower, ticket);
+    const frames: BorrowerFrame[] = [];
+    let prompts = 0;
+    let finish!: () => Promise<unknown>;
+    fakeLender(lender, {
+      ticket,
+      frames,
+      onAcp: async (message, _line, conn) => {
+        if (message?.method !== "session/prompt") return false;
+        if (++prompts === 1) finish = async () => conn.say({ stopReason: "end_turn" }, message.id);
+        else await conn.sayError(message.id, -32029, "Still working on your last message.");
+        return true;
+      },
+    });
+    const daemon = await openDaemon(borrower);
+    const client = shimClient(argsFor(daemon, ticket), borrower.store.dataDir, { env: w.env, allowLocalRemotes: true, log: silentLog });
+    await client.ask(1, "initialize", { protocolVersion: 1, clientInfo: { name: "t3-code" } });
+    await client.ask(2, "session/new", { cwd: w.project, mcpServers: [] });
+    client.input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "session/prompt", params: { sessionId: "thread-1", prompt: TEXT } })}\n`);
+    for (let i = 0; i < 600 && !prompts; i++) await sleep(50);
+    expect((await client.ask(4, "session/prompt", { sessionId: "thread-1", prompt: TEXT })).reply.error?.code).toBe(-32029);
+    await finish();
+    for (let i = 0; i < 200 && !frames.some((frame) => frame.type === "syncAfterPrompt"); i++) await sleep(50);
+    expect(frames.filter((frame) => frame.type === "syncAfterPrompt")).toHaveLength(1);
+    expect(await client.close()).toBe(0);
+  });
+
   it("doesn't run a message that was stopped while the project was on its way in", async () => {
     const w = await gitWorld();
     const borrower = await computers.computer("Bo");

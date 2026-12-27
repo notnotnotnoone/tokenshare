@@ -26,7 +26,7 @@ import {
 import { nowIso, sleep, withTimeout } from "../util";
 import { ALPN_ACP, lenderFrame, MAX_ACP_LINE, type LenderFrame } from "../wire";
 import { LiveTurns } from "./live";
-import { MAX_SESSIONS_PER_PEER, serveSession, type LenderContext } from "./session";
+import { closeSessions, MAX_SESSIONS_PER_PEER, serveSession, type LenderContext } from "./session";
 
 const execute = promisify(execFile);
 const NOW = 1_800_000_000_000;
@@ -627,7 +627,7 @@ describe("lender session", () => {
     await withTimeout(crashing.sessions[opened.index], 5_000, "crash session didn't stop");
   });
 
-  it("bills streamed usage when a turn is cut off by a disconnect (H-12)", async () => {
+  it.each(["a disconnect (H-12)", "quitting TokenShare"])("bills streamed usage when a turn is cut off by %s", async (by) => {
     const w = await world();
     const script = join(w.root, "stream.js");
     await fs.writeFile(
@@ -673,8 +673,12 @@ process.stdin.on("end", () => process.exit(0));
         if (parsed.method === "session/update") sawUpdate = true;
       }
     }
-    await channel.close();
-    await withTimeout(w.sessions[index], 5_000, "stream session didn't stop");
+    // Quitting saves right after this, so it has to be charged by then.
+    if (by.startsWith("quitting")) await closeSessions(w.store);
+    else {
+      await channel.close();
+      await withTimeout(w.sessions[index], 5_000, "stream session didn't stop");
+    }
     expect(grant.usage.usedCostUsd).toBeCloseTo(0.4, 9);
     expect(grant.usage.turns).toBe(1);
     const records = Object.values(w.store.state.ledger.records);

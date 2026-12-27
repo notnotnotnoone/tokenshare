@@ -22,6 +22,7 @@ import type { Backend, BackendOptions, Notice } from "./host";
 import { clearBoxes } from "./lender/box";
 import { LiveTurns } from "./lender/live";
 import { PromiseWatch } from "./lender/promises";
+import { closeSessions } from "./lender/session";
 import { CHECK_EVERY_MS, Watch } from "./lender/watch";
 import { prunePictures } from "./shim/pictures";
 import { startIroh } from "./net/iroh";
@@ -348,6 +349,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
             await daemon.close().catch((error) => log.warn("Couldn't close the local daemon", error));
             daemon = null;
           }
+          if (store) await closeSessions(store).catch((error) => log.warn("Couldn't end friends' sessions cleanly", error));
           if (network) {
             await network.close().catch((error) => log.warn("Couldn't close the network", error));
             network = null;

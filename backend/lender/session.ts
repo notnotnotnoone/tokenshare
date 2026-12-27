@@ -124,6 +124,17 @@ function releasePromptSlot(store: Store, grantId: string): void {
   else grants.delete(grantId);
 }
 
+/** Sessions that are open, and when each has stopped its tool and charged its turns. */
+const openSessions = new WeakMap<Store, Map<LenderSession, Promise<void>>>();
+
+/** Ends every session before the app closes. A turn that is cut off still has to be charged. */
+export async function closeSessions(store: Store, ms = 10_000): Promise<void> {
+  const open = openSessions.get(store);
+  if (!open?.size) return;
+  for (const session of open.keys()) session.quit();
+  await within(Promise.all(open.values()), ms, "Friends' sessions took too long to close");
+}
+
 /** Remembers the borrower's folder for a thread, so a later session/resume without `cwd` can map paths. */
 const borrowerFolders = new WeakMap<Store, Map<string, string>>();
 
@@ -591,6 +602,12 @@ class LenderSession {
     };
   }
 
+  /** TokenShare is closing on this computer. */
+  quit(): void {
+    this.#endBecause("TokenShare was closed here", "connection");
+    this.#stopLoop();
+  }
+
   #stopLoop(): void {
     this.#loopStopped = true;
     this.#wakeLoop?.();
@@ -724,7 +741,7 @@ class LenderSession {
 
   #reasonToRefuse(): string | null {
     const grant = this.#liveGrant();
-    if (!grant) return "Your friend has stopped sharing this plan with you.";
+    if (shareEnded(this.#store.state, grant, this.#peerId) || !grant) return "Your friend has stopped sharing this with you.";
     const judged = judgeNow(this.#judgeContext(), grant, this.#clock());
     if (!judged.decision.allowed) return denyMessage(judged.decision.reason);
     return null;
@@ -1568,13 +1585,22 @@ export async function serveSession(channel: Channel, context: LenderContext): Pr
     planShare: admission.grant.policy.planShare !== null,
     borrowerName,
   });
+  let open = openSessions.get(store);
+  if (!open) openSessions.set(store, (open = new Map()));
+  let charged!: () => void;
+  open.set(session, new Promise((resolve) => (charged = resolve)));
   try {
     await session.run();
   } catch (error) {
     log.warn("A friend's session failed", error);
     await sendOnce(channel, { type: "error", message: "TokenShare couldn't finish that session." }, log);
   } finally {
-    await session.closeLocal();
+    try {
+      await session.closeLocal();
+    } finally {
+      open.delete(session);
+      charged();
+    }
     const at = store.activeSessions.indexOf(active);
     if (at >= 0) store.activeSessions.splice(at, 1);
     notifySessions(context, admission.grant.id);

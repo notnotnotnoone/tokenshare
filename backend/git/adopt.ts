@@ -2,6 +2,8 @@
 // Nothing here is overwritten: a branch that moved in the meantime keeps its place, and what Claude
 // did to it goes beside it under another name.
 import { join } from "node:path";
+import { sleep } from "../util";
+import { parseChanges } from "./apply";
 import { exists, NETWORK, reason, type Git } from "./run";
 import { UNFINISHED, type GitChange, type RefChange } from "./workspace";
 
@@ -23,6 +25,27 @@ async function openElsewhere(git: Git, own: string | null): Promise<Set<string>>
   return new Set(open.filter((branch) => branch !== own));
 }
 
+/**
+ * Whether these commits hold a large file itself where the project keeps a Git LFS pointer. The copy on
+ * the friend's computer has no LFS, so what is committed there goes in whole.
+ */
+async function wholeLargeFiles(git: Git, from: string, tips: string[]): Promise<boolean> {
+  const isPointer = async (oid: string) => {
+    const size = Number(await git.line(["cat-file", "-s", oid]));
+    return size === 0 || (size < 1024 && (await git(["cat-file", "blob", oid])).toString("utf8").startsWith("version https://git-lfs"));
+  };
+  for (const tip of new Set(tips)) {
+    const changes = parseChanges(await git(["diff-tree", "-r", "-z", "--no-renames", from, tip])).filter((one) => one.newOid && one.newMode.startsWith("100"));
+    if (!changes.length) continue;
+    const said = (await git(["check-attr", "-z", "--stdin", "filter"], { input: Buffer.from(changes.map(({ path }) => `${path}\0`).join("")) })).toString("utf8").split("\0");
+    for (const [i, { oldOid, newOid }] of changes.entries()) {
+      if (said[i * 3 + 2] !== "lfs" || (await isPointer(newOid!))) continue;
+      if (!oldOid || (await isPointer(oldOid))) return true;
+    }
+  }
+  return false;
+}
+
 export async function adoptChange(
   git: Git,
   place: { gitDir: string; remote: string | null; network: Record<string, string> },
@@ -38,8 +61,12 @@ export async function adoptChange(
     branch: await git.line(["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => null),
     head: await oidOf("HEAD^{commit}"),
   };
-  const busy = (await Promise.all(UNFINISHED.map((name) => exists(join(gitDir, name))))).includes(true);
-  const untouched = filesIn && !busy && now.branch === sent.branch && now.head === sent.head;
+  // Editors hold this for a moment at a time. Moving the branch while the index can't follow would make the commits look undone.
+  for (let i = 0; i < 20 && (await exists(join(gitDir, "index.lock"))); i++) await sleep(100);
+  const busy = (await Promise.all([...UNFINISHED, "index.lock"].map((name) => exists(join(gitDir, name))))).includes(true);
+  const tips = [change.head?.oid, ...change.branches.map(({ to }) => to), ...change.pushes.map(({ to }) => to)];
+  const lfs = await wholeLargeFiles(git, sent.head, tips.filter((oid) => typeof oid === "string"));
+  const untouched = filesIn && !busy && !lfs && now.branch === sent.branch && now.head === sent.head;
   const elsewhere = await openElsewhere(git, now.branch);
   const follows = (older: string, newer: string) => git(["merge-base", "--is-ancestor", older, newer]).then(() => true, () => false);
 
@@ -47,7 +74,7 @@ export async function adoptChange(
   const settle = async (name: string, from: string | null, to: string): Promise<string | null> => {
     const have = await oidOf(`refs/heads/${name}`);
     if (have === to) return name;
-    const open = elsewhere.has(name) || (name === now.branch && !untouched);
+    const open = lfs || elsewhere.has(name) || (name === now.branch && !untouched);
     if (!open && (have === null || have === from || (await follows(have, to)))) {
       const moved = await git(["update-ref", ...LOG, `refs/heads/${name}`, to, have ?? NOBODY]).then(() => true, () => false);
       if (moved) return name;
@@ -57,7 +84,8 @@ export async function adoptChange(
       const there = await oidOf(`refs/heads/${aside}`);
       if (there !== null && there !== to) continue;
       if (there === null) await git(["update-ref", ...LOG, `refs/heads/${aside}`, to, NOBODY]);
-      notes.push(`${name} is in use or changed here too, so your friend's Claude's commits are on the branch ${aside}`);
+      if (lfs) notes.push(`this project keeps large files in Git LFS, which your friend's computer can't, so nothing was pushed and the commits are on the branch ${aside}. The files are here: commit them yourself`);
+      else notes.push(`${name} is in use or changed here too, so your friend's Claude's commits are on the branch ${aside}`);
       return aside;
     }
     return null;
@@ -88,12 +116,16 @@ export async function adoptChange(
     // The files are already right. This makes the index agree, keeping what was staged where it can.
     const landed = await oidOf("HEAD^{commit}");
     if (landed && landed !== sent.head) {
-      await git(["read-tree", "-i", "-m", sent.head, landed]).catch(() => git(["read-tree", landed]));
+      await git(["read-tree", "-i", "-m", sent.head, landed]).catch(async () => {
+        // A file that is only partly staged is in the way. Only what the commits touch changes, so the rest stays staged.
+        const input = await git(["diff-tree", "-r", "-z", "--name-only", "--no-renames", sent.head, landed]);
+        await git(["reset", "--quiet", landed, "--pathspec-from-file=-", "--pathspec-file-nul"], { input, extraEnv: { GIT_LITERAL_PATHSPECS: "1" } });
+      });
     }
   }
 
   // Without a remote there was nothing it could have pushed to.
-  if (remote === null) return notes;
+  if (remote === null || lfs) return notes;
   await push(git, remote, place.network, change.pushes, notes);
   for (const { name, to } of change.branches) {
     const here = placed.get(name);

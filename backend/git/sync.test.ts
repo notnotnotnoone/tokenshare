@@ -587,6 +587,84 @@ describe("git in the copy", () => {
     expect(await fs.readdir(join(w.data, "gits"))).toEqual([]);
   });
 
+  it("keeps everything else staged when a partly staged file was committed there", async () => {
+    const w = await world();
+    await w.commit({ "app.txt": "one\n", "other.txt": "x\n" });
+    await w.write(w.project, "app.txt", "one\nstaged\n");
+    await w.write(w.project, "new.txt", "new\n");
+    await w.git(w.project, "add", "app.txt", "new.txt");
+    await w.write(w.project, "app.txt", "one\nstaged\nnot staged\n");
+    await turn(w, await w.session(), (git) => git("commit", "--quiet", "-m", "theirs", "app.txt"));
+    expect(await w.git(w.project, "log", "-1", "--format=%s")).toBe("theirs");
+    expect(await w.git(w.project, "status", "--porcelain")).toBe("A  new.txt");
+  });
+
+  it("leaves the branch where it is while something else holds the index", async () => {
+    const w = await world();
+    await w.commit({ "app.txt": "one\n" });
+    const lock = join(w.project, ".git", "index.lock");
+    const { notes } = await turn(
+      w,
+      await w.session(),
+      async (git, copy) => {
+        await w.write(copy, "app.txt", "two\n");
+        await git("commit", "--quiet", "-am", "theirs");
+      },
+      () => fs.writeFile(lock, ""),
+    );
+    await fs.rm(lock);
+    expect(notes.join("; ")).toContain("on the branch tokenshare/main");
+    expect(await w.git(w.project, "log", "-1", "--format=%s", "main")).toBe("work");
+    expect(await w.git(w.project, "status", "--porcelain")).toBe(" M app.txt");
+  });
+
+  it("neither takes in nor pushes a large file committed whole where Git LFS has a pointer", async () => {
+    const w = await world();
+    const pointer = (n: string) => `version https://git-lfs.github.com/spec/v1\noid sha256:${n.repeat(64)}\nsize 9\n`;
+    await w.commit({ ".gitattributes": "*.bin filter=lfs -text\n", "a.bin": pointer("a"), "app.txt": "one\n" });
+    const ends = await w.session();
+    const commit = (name: string, text: string) => async (git: (...args: string[]) => Promise<string>, copy: string) => {
+      await w.write(copy, name, text);
+      await git("add", "-A");
+      await git("commit", "--quiet", "-m", `theirs ${name}`);
+      await git("push", "--quiet");
+    };
+    // A pointer, and files that aren't in LFS, are fine.
+    expect((await turn(w, ends, commit("b.bin", pointer("b")))).notes).toEqual(["pushed main to origin"]);
+    expect((await turn(w, ends, commit("app.txt", "two\n"))).notes).toEqual(["pushed main to origin"]);
+    const { notes } = await turn(w, ends, commit("a.bin", "the whole file"));
+    expect(notes).toEqual([expect.stringMatching(/Git LFS.*nothing was pushed.*tokenshare\/main/)]);
+    expect(await w.git(w.project, "log", "-1", "--format=%s", "main")).toBe("theirs app.txt");
+    expect(await w.git(w.remote, "log", "-1", "--format=%s", "main")).toBe("theirs app.txt");
+    expect(await w.read(w.project, "a.bin")).toBe("the whole file");
+  });
+
+  it("keeps what was made when none of it can be added", async () => {
+    const w = await world();
+    await w.commit({ "app.txt": "one\n" });
+    const { sync, copies } = await w.session();
+    const { base, copy } = await send(sync, copies);
+    await w.write(copy, "app.txt", "two\n");
+    const result = (await copies.commit("sess-1"))!;
+    // A branch without commits has nothing to compare with.
+    await w.git(w.project, "switch", "--quiet", "--orphan", "empty");
+    const ref = `refs/tokenshare-kept/${result.slice(0, 10)}`;
+    await expect(sync.bringBack(base, result)).rejects.toThrow(`git cherry-pick -n ${ref}`);
+    await w.git(w.project, "switch", "--quiet", "main");
+    await w.git(w.project, "cherry-pick", "-n", ref);
+    expect((await w.read(w.project, "app.txt")).replace(/\r/g, "")).toBe("two\n");
+  });
+
+  it.skipIf(process.platform === "win32")("makes a file runnable when only that changed", async () => {
+    const w = await world();
+    await w.commit({ "run.sh": "echo hi\n" });
+    const { sync, copies } = await w.session();
+    const { base, copy } = await send(sync, copies);
+    await fs.chmod(join(copy, "run.sh"), 0o755);
+    expect((await sync.bringBack(base, (await copies.commit("sess-1"))!)).changed).toEqual(["run.sh"]);
+    expect((await fs.stat(join(w.project, "run.sh"))).mode & 0o111).not.toBe(0);
+  });
+
   it("never moves a branch that changed here meanwhile, and says when a push is refused", async () => {
     const w = await world();
     await w.commit({ "app.txt": "one\n" });

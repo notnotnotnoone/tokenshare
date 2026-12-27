@@ -158,14 +158,6 @@ interface OpeningWait {
   sync: BorrowerSync;
 }
 
-interface ReusableUpload {
-  token: TaskToken;
-  sync: BorrowerSync;
-  state: "pending" | "done";
-  commit?: string;
-  error?: unknown;
-}
-
 interface PreSync {
   token: TaskToken;
   request: RequestInfo;
@@ -395,7 +387,6 @@ class Shim {
   #turnBases = new Map<string, TurnBase>();
   #opening: OpeningWait | null = null;
   #openingTimer: NodeJS.Timeout | undefined;
-  #reusable: ReusableUpload | null = null;
   #presync: PreSync | null = null;
   #syncWait: SyncWait | null = null;
   #taskSeq = 0;
@@ -756,20 +747,6 @@ class Shim {
     }
     if (this.#project && this.#currentSync) {
       const current = this.#currentSync;
-      const reusable = this.#reusable;
-      if (reusable) {
-        if (reusable.state === "pending") {
-          this.#reusable = null;
-          this.#presync = { token: reusable.token, request: info, threadKey, sync: reusable.sync };
-          this.#tellIfSlow(reusable.token);
-          return;
-        }
-        this.#reusable = null;
-        if (typeof reusable.commit === "string") {
-          await this.#sendBeforePromptFrame(info, reusable.commit, threadKey, reusable.sync);
-          return;
-        }
-      }
       const token = this.#newToken("prompt");
       this.#presync = { token, request: info, threadKey, sync: current };
       this.#tellIfSlow(token);
@@ -810,11 +787,6 @@ class Shim {
       }
       return;
     }
-    if (this.#reusable?.token === event.token) {
-      this.#reusable.state = "done";
-      if (event.ok) this.#reusable.commit = String(event.value);
-      else this.#reusable.error = event.error;
-    }
   }
 
   #tellIfSlow(token: TaskToken): void {
@@ -832,7 +804,7 @@ class Shim {
     const opening = this.#opening;
     this.#opening = null;
     this.#clearOpeningTimer();
-    this.#reusable = { token: opening.token, sync: opening.sync, state: "pending" };
+    // The upload goes on. The first message waits for it, then sends what changed since.
     this.#log.warn("the project is still uploading");
     await this.#forwardInfo(opening.request);
   }
@@ -946,7 +918,8 @@ class Shim {
         });
         return;
       }
-      this.#turnBases.delete(threadKey);
+      // While another message is still running, what it changes has yet to come back.
+      if (!others) this.#turnBases.delete(threadKey);
       this.#pending.delete(key);
       await this.#writeAcpLine(responseLine);
       return;

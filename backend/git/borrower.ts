@@ -293,7 +293,7 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
       if ((await git.line(["rev-list", "--parents", "-n", "1", result])) !== `${result} ${base}`) {
         throw new SyncError("your friend's computer sent back a different result");
       }
-      return applyTurn(git, { root, gitDir }, base, result, () => snapshotTree(git, root));
+      return apply(git, base, result);
     }
     // A ref of its own: FETCH_HEAD is shared with every other fetch in this repository.
     const incoming = `refs/tokenshare-incoming/${sessionId}-${randomHex(6)}`;
@@ -313,7 +313,18 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
     if (fetched !== result || parents !== `${result} ${base}`) {
       throw new SyncError("the git remote holds a different result from the one your friend's computer sent");
     }
-    return applyTurn(git, { root, gitDir }, base, fetched, () => snapshotTree(git, root));
+    return apply(git, base, fetched);
+  }
+
+  /** What was made is kept when it can't be added at all: their copy starts over with the next message. */
+  async function apply(git: Git, base: string, result: string): Promise<Applied> {
+    try {
+      return await applyTurn(git, { root, gitDir }, base, result, () => snapshotTree(git, root));
+    } catch (error) {
+      const ref = `refs/tokenshare-kept/${result.slice(0, 10)}`;
+      await git(["update-ref", ref, result]);
+      throw new SyncError(`the changes couldn't be added to your files (${reason(error, true)}). To add them yourself, run git cherry-pick -n ${ref}`, true, error);
+    }
   }
 
   async function adopt(base: string, change: GitChange, filesIn: boolean): Promise<string[]> {

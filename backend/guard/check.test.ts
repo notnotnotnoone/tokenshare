@@ -1,8 +1,15 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { outsidePath, refusal, withoutOutsideMentions } from "./check";
+
+const looked = vi.hoisted(() => [] as string[]);
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof import("node:fs")>();
+  const native = (path: string) => (looked.push(path), real.realpathSync.native(path));
+  return { ...real, realpathSync: Object.assign((path: string) => real.realpathSync(path), { native }) };
+});
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "ts-guard-")));
 const root = join(base, "copy");
@@ -40,6 +47,16 @@ describe("file tools", () => {
     expect(use("Grep", { pattern: "x", path: home })).not.toBeNull();
     for (const pattern of ["../**", "src/*/../../../home/*", `${home}/*`, "link/*", "{..,src}/*"]) expect(use("Glob", { pattern }), pattern).not.toBeNull();
     expect(use("Glob", { path: "src", pattern: "../../home/*" })).not.toBeNull();
+  });
+
+  it("never looks for a network folder, which would already sign in there", () => {
+    const call = { cwd: root, roots: [root, temp], home, windows: true };
+    looked.length = 0;
+    for (const path of ["\\\\host\\share\\x", "//host/share/x", "\\\\?\\UNC\\host\\share"]) {
+      for (const [tool, input] of [["Read", { file_path: path }], ["Glob", { pattern: `${path}/*` }], ["Grep", { pattern: "x", path }], ["Bash", { command: `cd "${path}"` }]] as const)
+        expect(refusal({ ...call, tool, input }), `${tool} ${path}`).not.toBeNull();
+    }
+    expect(looked.filter((path) => /host/.test(path))).toEqual([]);
   });
 
   it("refuses tools and values it doesn't know", () => {

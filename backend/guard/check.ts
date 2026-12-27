@@ -38,7 +38,11 @@ function real(path: string): string {
   }
 }
 
+const NETWORK_FOLDER = /^[\\/]{2}/;
+
 function within(path: string, roots: readonly string[], windows: boolean): boolean {
+  // Refused unseen: looking for it would already sign in to that computer with this user's name.
+  if (windows && NETWORK_FOLDER.test(path) && !roots.some((root) => NETWORK_FOLDER.test(root))) return false;
   const plain = (one: string) => {
     const slashed = real(one).replace(/\\/g, "/").replace(/\/+$/, "");
     return windows || process.platform === "darwin" ? slashed.toLowerCase() : slashed;
@@ -196,7 +200,7 @@ export function withoutOutsideMentions(text: string, root: string, options: { wi
     const path = native(named, windows);
     const full = HOME.test(path) ? join(home, path.replace(HOME, "")) : isAbsolute(path) ? path : resolve(root, path);
     // A network folder is refused unseen, as looking for it would already contact that computer.
-    if (/^[\\/]{2}/.test(path)) return true;
+    if (NETWORK_FOLDER.test(path)) return true;
     return !within(full, [root], windows) && existsSync(full);
   };
   return text.replace(/@(?=(["'`]?)([^\r\n]*))/g, (at: string, quote: string, rest: string) => {

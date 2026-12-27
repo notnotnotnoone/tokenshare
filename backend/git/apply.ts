@@ -62,7 +62,7 @@ export function safePath(path: string): boolean {
   });
 }
 
-function parseChanges(output: Buffer): Change[] {
+export function parseChanges(output: Buffer): Change[] {
   const fields = output.toString("utf8").split("\0");
   const changes: Change[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
@@ -187,7 +187,12 @@ async function applyOne(
   if (before.kind !== "file" || !before.data.equals(now.data)) return "conflict";
   // A file git ignores isn't in the snapshot, so it is never overwritten.
   const have = ours ?? (await git.line(["hash-object", "--stdin", `--path=${path}`], { input: now.data }));
-  if (have === theirs) return "same";
+  if (have === theirs) {
+    // Only whether it can be run changed, which Windows doesn't keep.
+    if (process.platform === "win32" || base === null || change.oldMode === change.newMode) return "same";
+    await fs.chmod(full, change.newMode === "100755" ? (now.mode & 0o777) | 0o111 : now.mode & 0o666);
+    return "changed";
+  }
   if (ours !== null && ours === base) {
     if (theirs === null) await removeFile(root, full, now.data);
     else await write(theirs, now.data, now.mode);
