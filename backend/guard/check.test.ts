@@ -49,7 +49,7 @@ describe("file tools", () => {
     expect(use("Glob", { path: "src", pattern: "../../home/*" })).not.toBeNull();
   });
 
-  it("never looks for a network folder, which would already sign in there", () => {
+  it.runIf(windows)("never looks for a network folder, which would already sign in there", () => {
     const call = { cwd: root, roots: [root, temp], home, windows: true };
     looked.length = 0;
     for (const path of ["\\\\host\\share\\x", "//host/share/x", "\\\\?\\UNC\\host\\share"]) {
