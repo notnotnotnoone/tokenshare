@@ -1,13 +1,13 @@
 # Status: TypeScript + Electron rewrite (1.0.1)
 
-`master` is what's released. v1.0.0 is the latest release on GitHub.
+`master` is what's released. v1.0.1 is the latest release on GitHub.
 
 In 0.4.2 squads became the people you share with, instead of a pool (`docs/squads-redesign.md`), and
 everyone in a squad sees how much the others have left. Tested on Windows with sample data and two
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
 
-## In 1.0.1 (not released yet)
+## In 1.0.1
 
 Fixes only, from the first real session between two computers.
 
