@@ -2,7 +2,7 @@
 // folders it may use as arguments. Exit code 2 refuses the call and tells Claude why; any other
 // failure would let it through, so everything that goes wrong here refuses.
 import { appendFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { kindOf, refusal } from "./check";
 
 const optionsOf = (name: string) => process.argv.slice(2).flatMap((arg) => (arg.startsWith(`--${name}=`) ? [arg.slice(name.length + 3)] : []));
@@ -33,7 +33,10 @@ process.stdin.on("end", () => {
     if (typeof call.tool_name !== "string" || typeof call.cwd !== "string") throw new Error("it was incomplete");
     // Long results are saved beside this session's own chat, and Claude reads them back from there.
     const chat = call.transcript_path;
-    if (typeof chat === "string" && chat.endsWith(".jsonl")) roots.push(join(dirname(chat), chat.slice(dirname(chat).length + 1, -6)));
+    if (typeof chat === "string" && chat.endsWith(".jsonl")) {
+      const stem = basename(chat, ".jsonl");
+      if (stem && stem !== "." && stem !== "..") roots.push(join(dirname(chat), stem));
+    }
     answer(
       refusal({
         tool: call.tool_name,

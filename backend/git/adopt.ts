@@ -13,7 +13,6 @@ export interface SentFrom {
   head: string;
 }
 
-const NOBODY = "0".repeat(40);
 const LOG = ["--create-reflog", "-m", "from your friend's Claude, by TokenShare"];
 
 const names = (list: string[]) => (list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : (list[0] ?? ""));
@@ -55,6 +54,7 @@ export async function adoptChange(
   filesIn: boolean,
 ): Promise<string[]> {
   const notes: string[] = [];
+  const nobody = "0".repeat(sent.head.length);
   const { gitDir, remote } = place;
   const oidOf = (ref: string) => git.line(["rev-parse", "--verify", "--quiet", ref]).catch(() => null);
   const now = {
@@ -76,14 +76,14 @@ export async function adoptChange(
     if (have === to) return name;
     const open = lfs || elsewhere.has(name) || (name === now.branch && !untouched);
     if (!open && (have === null || have === from || (await follows(have, to)))) {
-      const moved = await git(["update-ref", ...LOG, `refs/heads/${name}`, to, have ?? NOBODY]).then(() => true, () => false);
+      const moved = await git(["update-ref", ...LOG, `refs/heads/${name}`, to, have ?? nobody]).then(() => true, () => false);
       if (moved) return name;
     }
     for (let n = 1; n < 100; n++) {
       const aside = `tokenshare/${name}${n > 1 ? `-${n}` : ""}`;
       const there = await oidOf(`refs/heads/${aside}`);
       if (there !== null && there !== to) continue;
-      if (there === null) await git(["update-ref", ...LOG, `refs/heads/${aside}`, to, NOBODY]);
+      if (there === null) await git(["update-ref", ...LOG, `refs/heads/${aside}`, to, nobody]);
       if (lfs) notes.push(`this project keeps large files in Git LFS, which your friend's computer can't, so nothing was pushed and the commits are on the branch ${aside}. The files are here: commit them yourself`);
       else notes.push(`${name} is in use or changed here too, so your friend's Claude's commits are on the branch ${aside}`);
       return aside;
@@ -98,7 +98,7 @@ export async function adoptChange(
     else if (from && name !== now.branch && !elsewhere.has(name)) await git(["update-ref", "-d", `refs/heads/${name}`, from]).catch(() => {});
   }
   for (const { name, to } of change.tags) {
-    if (to !== null) await git(["update-ref", `refs/tags/${name}`, to, NOBODY]).catch(() => {});
+    if (to !== null) await git(["update-ref", `refs/tags/${name}`, to, nobody]).catch(() => {});
   }
 
   if (!change.head) notes.push("your friend's Claude left a merge or rebase unfinished, so only its files were added");

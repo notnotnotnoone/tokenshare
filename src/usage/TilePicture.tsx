@@ -1,6 +1,9 @@
 // The board tile's bars as glass: one still picture. It draws when something changes, then sleeps.
 import { useEffect, useRef } from "react";
+import { clientLog } from "../lib/log";
 import { onThemeChange } from "../lib/theme";
+
+const log = clientLog("usage-tile-3d");
 import { fitCamera, type Frame } from "./camera";
 import { createRenderer, SAMPLES, type Picture, type Renderer } from "./renderer";
 import { MAX_PEOPLE, MAX_SHEETS, SLIVER } from "./scene";
@@ -25,6 +28,7 @@ export function hourly({ bars }: Pick<Summary, "bars">): Pick<Summary, "bars" | 
 /** The sheets for these bars, `t` of the way (0 to 1) up out of the floor. */
 export function stillScene({ bars, most }: Pick<Summary, "bars" | "most">, half: number, t: number): Picture["scene"] {
   const texels = new Float32Array(MAX_SHEETS * 3 * 4);
+  if (!bars.length) return { texels, count: 0, pitch: 1, holes: [] };
   const pitch = (2 * half) / bars.length;
   const holes: { x0: number; x1: number }[] = [];
   let count = 0;
@@ -73,6 +77,8 @@ export function TilePicture({ shown, onFail }: { shown: Summary; onFail: () => v
     let restart = true;
     let printed = false;
     let began = 0;
+    let themeKey = "";
+    let cachedTheme: ReturnType<typeof readTheme> | null = null;
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     const fail = () => {
@@ -98,16 +104,21 @@ export function TilePicture({ shown, onFail }: { shown: Summary; onFail: () => v
         // A wider tile gets a longer row, so the picture always fills it.
         const half = Math.min(16, Math.max(3.6, (width / height) * 1.5));
         const box: Frame = { width, height, top: 2, bottom: height - 2, half };
-        const theme = readTheme(element, latest.current.slots.map((slot) => slot.color));
+        const colors = latest.current.slots.map((slot) => slot.color);
+        const nextKey = colors.join(",");
+        if (!cachedTheme || nextKey !== themeKey) {
+          themeKey = nextKey;
+          cachedTheme = readTheme(element, colors);
+        }
         renderer.draw(
-          { camera: fitCamera(box, [0, 0], POSE), scene: stillScene(hourly(latest.current), half, t), theme: { ...theme, floor: theme.wall }, half, gray: 0, width, height },
+          { camera: fitCamera(box, [0, 0], POSE), scene: stillScene(hourly(latest.current), half, t), theme: { ...cachedTheme, floor: cachedTheme.wall }, half, gray: 0, width, height },
           Math.min(2, devicePixelRatio || 1),
           restart || moving,
         );
         restart = false;
         if (moving || renderer.samples() < SAMPLES) wake();
       } catch (error) {
-        console.warn(String(error));
+        log.warn("Usage tile 3D draw failed", undefined, error);
         fail();
       }
     }
@@ -118,12 +129,15 @@ export function TilePicture({ shown, onFail }: { shown: Summary; onFail: () => v
     try {
       renderer = createRenderer(canvas, fail);
     } catch (error) {
-      console.warn(String(error));
+      log.warn("Usage tile WebGL unavailable", undefined, error);
       fail();
     }
     const resize = new ResizeObserver(() => redraw.current());
     resize.observe(element);
-    const stopTheme = onThemeChange(() => redraw.current());
+    const stopTheme = onThemeChange(() => {
+      cachedTheme = null;
+      redraw.current();
+    });
     return () => {
       gone = true;
       cancelAnimationFrame(raf);

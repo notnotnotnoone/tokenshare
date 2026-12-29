@@ -1,6 +1,21 @@
-# Status: TypeScript + Electron rewrite (1.0.1)
+# Status: TypeScript + Electron rewrite (1.0.2)
 
-`master` is what's released. v1.0.1 is the latest release on GitHub.
+`master` is what's released. v1.0.2 is built locally with reliability fixes and full client/backend logging.
+
+## In 1.0.2
+
+Fixes and logging from three reliability bug hunts across the backend, networking, sync, UI, and Electron shell.
+
+- **Logging everywhere:** Added structured, redacted, rotated client logging (`logs/client.log` via `src/lib/log.ts`, `ErrorBoundary`, Electron `console-message` forwarding, IPC timings/errors) plus backend logging across commands, daemon, quota probing/charging, own-cost scanning, history loading, and peer failure suppression counts.
+- **OpenCode isolation & usage fallback:** Isolated OpenCode borrowed sessions with their own `XDG_CONFIG_HOME` (keeping `policies` only and `XDG_DATA_HOME` for login) so personal MCP servers, plugins, and `AGENTS.md` are never inherited; fell back to dollar usage when T3 Code's OpenCode limit snapshot is stale instead of showing `"Unknown"` / `0%`; stopped scanning Claude Code's own cost on OpenCode readings; cleared old boxes in the background and stopped lingering processes holding locked box/copy folders (`EBUSY` on Windows).
+- **Usage bar & chart:** Fixed `UsageStore` redraw fingerprints (per-person totals and row spans), unit/limit switches, reload loop caps, and 24-hour `#live` cap reconciliation; fixed `UsageTile` mixed-unit sorting, `Promise.allSettled` partial failure handling, display thresholds, and stacked bar clamping; fixed `UsageChart` 2D-fallback infinite loop, `COMPLETION_STATUS_KHR === null` polling loop, member identity checks, and `setPointerCapture` / empty-scene guards; paused dashboard polling while hidden in the tray; moved `App.tsx` sheet hooks above early returns and fixed stale offer-accept toast reads.
+- **Lending, sync, shim & git reliability:** Fixed `#syncBefore` lock release on failed `#takeCopy()`, `#syncAfter` `sentAny` ordering and direct-sync error reporting, `session/prompt` replies bypassing `syncAfterPrompt` during `#syncWait`, superseded `#opening` subfolder mixups, `SquadFront` `output.destroy()` close hang and `#waiting` leaks, FIFO `#syncQueue` ordering, `DirectLink` close safety, `Meter` per-call fallback and reloaded-thread `#ahead` math, `locked(bare, ...)` git serialization, `addAll()` retry, SHA-256 null OID/`--object-format`, `stopProcessesIn()` path guards, and fewer git spawns per sync.
+- **T3 Code, quotas, history, chats, tools & Electron:** Queued `cleanupUsageSourceIfIdle()` with `connectDirectT3()` so leaving a squad cannot wipe live T3 providers; fixed `t3Direct` marking on failed usage source upsert, `leaveSquad` ordering and clock, `createGrant`/`revokeGrant`/`redeemFriend` rollbacks, `QuotaReader` future-timestamp rejection (no longer forced into `quotaReadings`), per-provider `#dirtyReadings` flushing on save/close, `IrohChannel` close/handshake timeout cleanup, idempotent relay `fail()`, concurrent chat turn tracking and atomic `#trim()`, raw streamed terminal output buffering, `FALLBACK_HELPER_VERSION` verification and lock heartbeat, POSIX detached `openSession()` and `killTree()` guards, CLI/doctor secret/BOM/error-attribution fixes, and Electron startup-vs-quit/shutdown/update-error guards.
+
+**Still open (not fixed in 1.0.2):**
+- OpenCode SQLite `database is locked` errors on the shared 1.7 GB `opencode.db` (`OPENCODE_DB` also moves login credentials).
+- Slow provider starts when the PC is CPU-saturated (isolating OpenCode config removes personal MCP startup overhead, but overall CPU-bound spawn latency remains).
+- Occasional `session/set_config_option` `"Internal error"` retries right after `session/new` on concurrent borrowed Claude Code sessions (passed straight through from Claude Agent ACP).
 
 In 0.4.2 squads became the people you share with, instead of a pool (`docs/squads-redesign.md`), and
 everyone in a squad sees how much the others have left. Tested on Windows with sample data and two

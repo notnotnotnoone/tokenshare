@@ -150,7 +150,7 @@ export function RedeemSheet({
           <label className="label" htmlFor="redeem-code">
             Paste what your friend sent you
           </label>
-          <button type="button" className="btn" onClick={() => void paste()}>
+          <button type="button" className="btn" disabled={busy} onClick={() => void paste()}>
             Paste
           </button>
         </div>
@@ -161,6 +161,7 @@ export function RedeemSheet({
           placeholder="The invite, the code, or the whole message"
           autoComplete="off"
           spellCheck={false}
+          disabled={busy}
           data-first
           aria-invalid={!!problem}
           value={text}

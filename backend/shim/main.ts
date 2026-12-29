@@ -156,6 +156,7 @@ interface OpeningWait {
   request: RequestInfo;
   timerToken: TaskToken;
   sync: BorrowerSync;
+  subfolder: string | null;
 }
 
 interface PreSync {
@@ -389,6 +390,7 @@ class Shim {
   #openingTimer: NodeJS.Timeout | undefined;
   #presync: PreSync | null = null;
   #syncWait: SyncWait | null = null;
+  #syncQueue: Array<{ frame: BorrowerFrame; wait: SyncWait }> = [];
   #taskSeq = 0;
   readonly #gitOptions: SyncOptions;
   readonly #queue: EventQueue;
@@ -537,12 +539,50 @@ class Shim {
     return reply;
   }
 
-  async #forwardInfo(info: RequestInfo): Promise<void> {
+  async #forwardInfo(info: RequestInfo, subfolderOverride?: string | null): Promise<void> {
     if (info.idKey && this.#ws.readyState === WebSocket.OPEN) this.#passed.add(info.idKey);
     if (info.method === "session/prompt") this.#spoke = false;
     const subfolder =
-      acp.opensSession(info.method) && this.#project?.subfolder ? this.#project.subfolder : null;
+      subfolderOverride !== undefined
+        ? subfolderOverride
+        : acp.opensSession(info.method) && this.#project?.subfolder
+          ? this.#project.subfolder
+          : null;
     await this.#sendFrame({ type: "acpJsonRpc", line: info.line, subfolder });
+  }
+
+  async #startSync(frame: BorrowerFrame, wait: SyncWait): Promise<void> {
+    if (this.#syncWait) {
+      this.#syncQueue.push({ frame, wait });
+      return;
+    }
+    this.#syncWait = wait;
+    try {
+      await this.#sendFrame(frame);
+    } catch (error) {
+      this.#syncWait = null;
+      throw error;
+    }
+  }
+
+  async #drainSyncQueue(): Promise<void> {
+    while (!this.#syncWait && this.#syncQueue.length > 0) {
+      const next = this.#syncQueue.shift()!;
+      if (next.wait.kind === "beforePrompt" && next.wait.cancelled) {
+        if (next.wait.request.hasId) {
+          if (next.wait.request.idKey) this.#pending.delete(next.wait.request.idKey);
+          await this.#writeJson({ jsonrpc: "2.0", id: next.wait.request.rawId, result: { stopReason: "cancelled" } });
+        }
+        continue;
+      }
+      this.#syncWait = next.wait;
+      try {
+        await this.#sendFrame(next.frame);
+      } catch (error) {
+        this.#syncWait = null;
+        throw error;
+      }
+    }
   }
 
   async #sendBeforePromptFrame(
@@ -551,35 +591,33 @@ class Shim {
     threadKey: string,
     sync: BorrowerSync,
   ): Promise<void> {
-    await this.#sendFrame({
-      type: "syncBeforePrompt",
-      shadowRef: this.#shadowRef,
-      commitOid: commit,
-      gitRemoteUrl: sync.remoteUrl,
-      git: sync.gitFor(commit),
-      direct: sync.directFor(commit),
-      acpSessionId: request.thread,
-    });
-    this.#syncWait = {
-      kind: "beforePrompt",
-      request,
-      threadKey,
-      commit,
-      sync,
-    };
+    await this.#startSync(
+      {
+        type: "syncBeforePrompt",
+        shadowRef: this.#shadowRef,
+        commitOid: commit,
+        gitRemoteUrl: sync.remoteUrl,
+        git: sync.gitFor(commit),
+        direct: sync.directFor(commit),
+        acpSessionId: request.thread,
+      },
+      { kind: "beforePrompt", request, threadKey, commit, sync },
+    );
   }
 
   async #sendBeforeOpenFrame(request: RequestInfo, commit: string, sync: BorrowerSync): Promise<void> {
-    await this.#sendFrame({
-      type: "syncBeforePrompt",
-      shadowRef: this.#shadowRef,
-      commitOid: commit,
-      gitRemoteUrl: sync.remoteUrl,
-      git: sync.gitFor(commit),
-      direct: sync.directFor(commit),
-      acpSessionId: request.thread,
-    });
-    this.#syncWait = { kind: "beforeOpen", request };
+    await this.#startSync(
+      {
+        type: "syncBeforePrompt",
+        shadowRef: this.#shadowRef,
+        commitOid: commit,
+        gitRemoteUrl: sync.remoteUrl,
+        git: sync.gitFor(commit),
+        direct: sync.directFor(commit),
+        acpSessionId: request.thread,
+      },
+      { kind: "beforeOpen", request },
+    );
   }
 
   async #failPromptSync(info: RequestInfo, error: unknown): Promise<void> {
@@ -603,6 +641,17 @@ class Shim {
     if (taking?.kind === "beforePrompt" && threadKeyOf(thread) === taking.threadKey) {
       // Answered once their computer is done with the project, so the next message can't overlap with it.
       taking.cancelled = true;
+      return true;
+    }
+    const queuedIndex = this.#syncQueue.findIndex(
+      (one) => one.wait.kind === "beforePrompt" && threadKeyOf(one.wait.request.thread) === threadKeyOf(thread),
+    );
+    if (queuedIndex >= 0) {
+      const [{ wait }] = this.#syncQueue.splice(queuedIndex, 1);
+      if (wait.kind === "beforePrompt" && wait.request.hasId) {
+        if (wait.request.idKey) this.#pending.delete(wait.request.idKey);
+        await this.#writeJson({ jsonrpc: "2.0", id: wait.request.rawId, result: { stopReason: "cancelled" } });
+      }
       return true;
     }
     const waiting = this.#presync;
@@ -718,7 +767,14 @@ class Shim {
       this.#noticeShown = false;
     }
     if (this.#project && this.#currentSync) {
+      if (this.#opening) {
+        const previous = this.#opening;
+        this.#opening = null;
+        this.#clearOpeningTimer();
+        await this.#forwardInfo(previous.request, previous.subfolder);
+      }
       const sync = this.#currentSync;
+      const subfolder = this.#project.subfolder ?? null;
       const token = this.#newToken("opening");
       const timerToken = this.#newToken("openingTimer");
       const timer = setTimeout(
@@ -726,7 +782,7 @@ class Shim {
         OPENING_WAIT_MS,
       );
       timer.unref?.();
-      this.#opening = { token, request: info, timerToken, sync };
+      this.#opening = { token, request: info, timerToken, sync, subfolder };
       this.#openingTimer = timer;
       this.#launch(token, sync.upload());
       return;
@@ -859,6 +915,11 @@ class Shim {
     if (!key || !pending) return null;
     const reply = only("result", "error");
     if (pending.method === "initialize") acp.hideUnsharedFeatures(reply);
+    if (this.#plain && pending.method === "session/prompt") {
+      const error = objectOf(reply.error);
+      // Their TokenShare only answers with this code when it hasn't passed the message on.
+      if (error) reply.error = { ...error, data: { started: this.#spoke || error.code !== FAILED } };
+    }
     return { reply, key, pending };
   }
 
@@ -866,6 +927,7 @@ class Shim {
     const answer = await this.#fromLender(line);
     if (!answer) return;
     this.#pending.delete(answer.key);
+    this.#passed.delete(answer.key);
     this.#logAnswer(answer.pending, answer.reply);
     if (acp.opensSession(answer.pending.method) && answer.reply.error === undefined) this.#opened = true;
     await this.#writeJson(answer.reply);
@@ -875,11 +937,7 @@ class Shim {
     const answer = await this.#fromLender(line);
     if (!answer) return;
     const { reply: message, key, pending } = answer;
-    if (this.#plain && pending.method === "session/prompt") {
-      const error = objectOf(message.error);
-      // Their TokenShare only answers with this code when it hasn't passed the message on.
-      if (error) message.error = { ...error, data: { started: this.#spoke || error.code !== FAILED } };
-    }
+    this.#passed.delete(key);
     this.#logAnswer(pending, message);
     if (message.error !== undefined && message.error !== null) {
       const why = this.#errorText(message.error);
@@ -903,20 +961,22 @@ class Shim {
       );
       const turn = this.#turnBases.get(threadKey);
       if (turn && !others) {
-        this.#syncWait = {
-          kind: "afterPrompt",
-          responseLine,
-          pending,
-          base: turn.base,
-          sync: turn.sync,
-          thread: pending.thread,
-          threadKey,
-        };
-        await this.#sendFrame({
-          type: "syncAfterPrompt",
-          shadowRef: this.#shadowRef,
-          acpSessionId: pending.thread,
-        });
+        await this.#startSync(
+          {
+            type: "syncAfterPrompt",
+            shadowRef: this.#shadowRef,
+            acpSessionId: pending.thread,
+          },
+          {
+            kind: "afterPrompt",
+            responseLine,
+            pending,
+            base: turn.base,
+            sync: turn.sync,
+            thread: pending.thread,
+            threadKey,
+          },
+        );
         return;
       }
       // While another message is still running, what it changes has yet to come back.
@@ -938,7 +998,15 @@ class Shim {
         return;
       }
       if (frame.type === "acpJsonRpc") {
-        await this.#onPassedLine(frame.line);
+        // Replies to session/prompt must still run #onAcpLine so syncAfterPrompt is never skipped.
+        const parsed = parseJson(frame.line);
+        const key = idKeyOf(objectOf(parsed)?.id);
+        const pending = key ? this.#pending.get(key) : undefined;
+        if (pending?.method === "session/prompt") {
+          await this.#onAcpLine(frame.line);
+        } else {
+          await this.#onPassedLine(frame.line);
+        }
         return;
       }
       return;
@@ -960,14 +1028,17 @@ class Shim {
         this.#log.warn(`sync when opening: ${redact(ack.error || "your friend's computer couldn't fetch the project")}`);
       }
       await this.#forwardInfo(wait.request);
+      await this.#drainSyncQueue();
       return;
     }
     if (wait.kind === "beforePrompt") {
       this.#syncWait = null;
       if (wait.cancelled) {
-        if (!wait.request.hasId) return;
-        if (wait.request.idKey) this.#pending.delete(wait.request.idKey);
-        await this.#writeJson({ jsonrpc: "2.0", id: wait.request.rawId, result: { stopReason: "cancelled" } });
+        if (wait.request.hasId) {
+          if (wait.request.idKey) this.#pending.delete(wait.request.idKey);
+          await this.#writeJson({ jsonrpc: "2.0", id: wait.request.rawId, result: { stopReason: "cancelled" } });
+        }
+        await this.#drainSyncQueue();
         return;
       }
       if (!ack.ok) {
@@ -978,10 +1049,12 @@ class Shim {
         } else {
           await this.#showNotice(wait.request.thread, why);
         }
+        await this.#drainSyncQueue();
         return;
       }
       this.#turnBases.set(wait.threadKey, { base: wait.commit, sync: wait.sync });
       await this.#forwardInfo(wait.request);
+      await this.#drainSyncQueue();
       return;
     }
     this.#syncWait = null;
@@ -991,6 +1064,7 @@ class Shim {
       this.#pending.delete(wait.pending.key);
       this.#turnBases.delete(wait.threadKey);
       await this.#writeAcpLine(wait.responseLine);
+      await this.#drainSyncQueue();
       return;
     }
     const result = ack.newCommitOid;
@@ -1025,6 +1099,7 @@ class Shim {
     this.#pending.delete(wait.pending.key);
     this.#turnBases.delete(wait.threadKey);
     await this.#writeAcpLine(wait.responseLine);
+    await this.#drainSyncQueue();
   }
 
   async #onFatal(why: string, extraUnopened: Array<{ rawId: unknown; method: string }> = []): Promise<RunResult> {
@@ -1032,6 +1107,8 @@ class Shim {
     const unanswered = [...this.#pending.values()].map((one) => one.method).join(",");
     this.#log.warn(this.#note("The session broke off", { why: reason, unanswered: unanswered || undefined }));
     this.#clearOpeningTimer();
+    this.#syncWait = null;
+    this.#syncQueue.length = 0;
     const unopened = [...extraUnopened];
     for (const [key, request] of [...this.#pending]) {
       this.#pending.delete(key);

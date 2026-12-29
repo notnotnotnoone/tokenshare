@@ -86,7 +86,7 @@ export function createRenderer(canvas: HTMLCanvasElement, onLost: () => void): R
   return {
     ready() {
       if (at) return true;
-      if (parallel && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) return false;
+      if (parallel && gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR) === false) return false;
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || "link failed");
       at = Object.fromEntries(UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)])) as Uniforms;
       gl.useProgram(program);
@@ -159,7 +159,7 @@ export function createRenderer(canvas: HTMLCanvasElement, onLost: () => void): R
     dispose: function release() {
       disposed = true;
       // Losing a context while its shader is still compiling freezes the page until the compile ends.
-      if (parallel && !at && !gl.isContextLost() && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) return void setTimeout(release, 200);
+      if (parallel && !at && !gl.isContextLost() && gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR) === false) return void setTimeout(release, 200);
       canvas.removeEventListener("webglcontextlost", lost);
       gl.deleteTexture(data);
       gl.deleteTexture(print);

@@ -154,6 +154,7 @@ export class HistoryData {
   /** The first day still kept in detail. Before it, readings are hourly and gaps between them mean nothing. */
   #exactDay = -Infinity;
   #rates = new Map<string, { at: number; perUsd: number; perSession: number }>();
+  #dirtyReadings = new Map<string, PlanReading>();
 
   constructor(readonly sink: Sink = NO_SINK) {}
 
@@ -321,6 +322,7 @@ export class HistoryData {
       if (row.at >= from && (row.session || row.weekly)) this.#add({ ...row, usd: 0, tokens: 0, session: -row.session, weekly: -row.weekly });
     }
     Object.assign(provider, { readings: [], from: { session: null, weekly: null }, moved: { session: 0, weekly: 0 } });
+    this.#dirtyReadings.delete(id);
     for (const one of before) this.loadReading(one);
     for (const one of week) {
       const known = { ...one, own: true };
@@ -371,10 +373,24 @@ export class HistoryData {
       KINDS.every((kind) => one[kind]?.used === reading[kind]?.used && near(one[kind]?.resetsAt, reading[kind]?.resetsAt));
     if (before && last && reading.at - before.at < REPEAT_MS && unchanged(before) && unchanged(last)) {
       last.at = reading.at;
+      this.#dirtyReadings.set(reading.provider, last);
       return;
+    }
+    const dirty = this.#dirtyReadings.get(reading.provider);
+    if (dirty) {
+      this.sink.reading({ ...dirty });
+      this.#dirtyReadings.delete(reading.provider);
     }
     this.loadReading(reading);
     this.sink.reading(reading);
+  }
+
+  /** Flushes any coalesced unchanged-reading timestamps so restarts keep accurate freshness. */
+  flushReadings(): void {
+    for (const reading of this.#dirtyReadings.values()) {
+      this.sink.reading({ ...reading });
+    }
+    this.#dirtyReadings.clear();
   }
 
   /** Puts a rise where it belongs. What no place accounts for is `rest`'s, spread evenly from `from`. */
@@ -593,7 +609,10 @@ export class HistoryData {
     const provider = this.#providers.get(providerId);
     const readings = provider?.readings ?? [];
     const latest = readings.at(-1) ?? null;
-    const limit = [wanted, ...KINDS].find((kind) => readings.some((one) => one[kind]));
+    // When a plan hasn't been checked recently and friends made calls after the last reading,
+    // fall back to dollar usage across every query range so the chart never hides real spend as 0%.
+    const staleWithCost = !!latest && now - latest.at > BLIND_MS && (provider?.lastCost ?? 0) > latest.at;
+    const limit = staleWithCost ? undefined : [wanted, ...KINDS].find((kind) => readings.some((one) => one[kind]));
     const unit = limit ? "percent" : "usd";
     const field = limit ?? "usd";
     const people = new Map<Who, number>([[YOU, 0]]);

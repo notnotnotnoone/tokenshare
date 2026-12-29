@@ -2,6 +2,7 @@
 import { removeBorrowedGrant } from "../app/borrowed";
 import { createGrant, getGrantTicket, previewCode, redeemCode, revokeGrant } from "../app/codes";
 import { listExtras } from "../lender/extras";
+import { details } from "../log";
 import { answerOffer, shareWith } from "../app/direct";
 import { choose, setChatSharing, tellChoices } from "../peer/choices";
 import { answerAsk, startAsking } from "../peer/more";
@@ -33,7 +34,41 @@ async function noteChoice({ peer, store, now }: Runtime, lender: string | undefi
   void tellChoices(peer).catch(() => {});
 }
 
+const QUIET_COMMANDS = new Set(["get_dashboard", "get_usage", "get_chats", "get_chat", "get_setup"]);
+const SLOW_COMMAND_MS = 200;
+
 export async function runCommand(
+  runtime: Runtime,
+  command: string,
+  rawArgs: Record<string, unknown> = {},
+): Promise<unknown> {
+  const started = Date.now();
+  try {
+    const result = await dispatchCommand(runtime, command, rawArgs);
+    const ms = Date.now() - started;
+    if (command === "get_usage" && result && typeof result === "object") {
+      const u = result as { providerId?: string; unit?: string; limit?: string; rows?: unknown[]; blind?: unknown[]; since?: number | null; readAt?: number | null; callAt?: number | null; estimatedFrom?: number | null; running?: unknown[] };
+      const rowCount = Array.isArray(u.rows) ? u.rows.length : 0;
+      const blindCount = Array.isArray(u.blind) ? u.blind.length : 0;
+      if (u.unit === "percent" && rowCount === 0 && u.callAt !== null && u.callAt !== undefined) {
+        runtime.log.warn("Usage returned percent with 0 rows despite recorded calls" + details({ provider: u.providerId, limit: u.limit, readAt: u.readAt, callAt: u.callAt, blind: blindCount, ms }));
+      } else if (ms >= SLOW_COMMAND_MS) {
+        runtime.log.warn("Command slow" + details({ command, provider: u.providerId, limit: u.limit, unit: u.unit, rows: rowCount, ms }));
+      }
+    } else if (ms >= SLOW_COMMAND_MS) {
+      runtime.log.warn("Command slow" + details({ command, ms }));
+    } else if (!QUIET_COMMANDS.has(command)) {
+      runtime.log.info("Command ok" + details({ command, ms }));
+    }
+    return result;
+  } catch (error) {
+    const ms = Date.now() - started;
+    runtime.log.warn("Command failed" + details({ command, ms }), error);
+    throw error;
+  }
+}
+
+async function dispatchCommand(
   runtime: Runtime,
   command: string,
   rawArgs: Record<string, unknown> = {},

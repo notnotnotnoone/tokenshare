@@ -47,11 +47,14 @@ export class DirectLink implements ProjectLink {
         this.#answer("done");
       }
     } else if (frame.type === "pack") {
-      this.#receiving = this.#inbox.add(frame.total, Buffer.from(frame.data, "base64")).then(
-        ({ file }) => file && this.#inbox.keep(file),
-        (error: unknown) => {
-          this.#problem ??= error;
-        },
+      if (this.#closed) return true;
+      this.#receiving = this.#receiving.then(() =>
+        this.#inbox.add(frame.total, Buffer.from(frame.data, "base64")).then(
+          ({ file }) => (file ? this.#inbox.keep(file) : undefined),
+          (error: unknown) => {
+            this.#problem ??= error;
+          },
+        ),
       );
     } else return false;
     return true;
@@ -71,6 +74,7 @@ export class DirectLink implements ProjectLink {
         this.#waiting = null;
         reject(new SyncError("your friend's computer stopped answering while your project was being sent. Send your message again"));
       }, ms);
+      timer.unref?.();
       const settle = <T>(done: (value: T) => void) => (value: T) => {
         clearTimeout(timer);
         done(value);

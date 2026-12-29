@@ -16,7 +16,7 @@ export const READING_MAX_AGE_MS = 15 * 60_000;
 const PLENTY_LEFT_PERCENT = 25;
 const PLENTY_MAX_AGE_MS = 60 * 60_000;
 const MAX_WINDOWS = 100;
-const MAX_CLOCK_SKEW_MS = 5 * 60_000;
+export const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
 

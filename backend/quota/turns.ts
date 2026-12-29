@@ -1,6 +1,8 @@
 // Friends' turns in progress and the readings that charge them to a plan share.
 import type { Grant, PersistedState, QuotaReading, QuotaWindow } from "../types";
+import { details, silentLog, type Log } from "../log";
 import {
+  MAX_CLOCK_SKEW_MS,
   parseMs,
   READING_MAX_AGE_MS,
   remainingNow,
@@ -44,6 +46,7 @@ export interface TurnsOptions {
   readingMaxAgeMs?: number;
   /** What you spent on a plan yourself after `from`, up to `to`. Null when that can't be told. */
   ownCost?: (providerId: string, from: number, to: number) => number | null;
+  log?: Log;
 }
 
 interface GrantPlanState {
@@ -146,6 +149,7 @@ export class Turns {
   readonly #maxTurns: number;
   readonly #readingMaxAgeMs: number;
   readonly #ownCost: NonNullable<TurnsOptions["ownCost"]>;
+  readonly #log: Log;
   /** When each limit last went up, by provider and limit. What was spent before that is behind it. */
   readonly #movedAt = new Map<string, number>();
   /** Plans on which what you spent yourself is known. */
@@ -174,6 +178,7 @@ export class Turns {
         ? options.readingMaxAgeMs
         : READING_MAX_AGE_MS;
     this.#ownCost = options.ownCost ?? (() => null);
+    this.#log = options.log ?? silentLog;
   }
 
   get size(): number {
@@ -191,10 +196,13 @@ export class Turns {
   }
 
   #prune(now: number): void {
+    const before = this.#turns.length;
     this.#turns = this.#turns.filter((t) => {
       const keepMs = this.#ownKnown.has(t.providerId) ? PENDING_TURN_KEEP_KNOWN_MS : this.#pendingKeepMs;
       return t.ended === null || (t.settled.size < KINDS.length && t.ended > now - keepMs);
     });
+    const dropped = before - this.#turns.length;
+    if (dropped > 0) this.#log.info("Pruned pending quota turns" + details({ dropped, remaining: this.#turns.length }));
     this.#trim();
   }
 
@@ -227,7 +235,7 @@ export class Turns {
     const turn = this.#turns.find((t) => t.id === id);
     if (!turn) return;
     turn.ended = now;
-    turn.cost = safeNonNegative(cost);
+    turn.cost = Math.max(turn.cost, safeNonNegative(cost));
   }
 
   /**
@@ -276,7 +284,7 @@ export class Turns {
     now = Date.now(),
   ): boolean {
     const readAt = parseMs(reading.checkedAt);
-    if (readAt === null || !Array.isArray(reading.windows)) return false;
+    if (readAt === null || readAt - now > MAX_CLOCK_SKEW_MS || !Array.isArray(reading.windows)) return false;
     const last = this.readings.get(providerId);
     if (last) {
       const lastAt = parseMs(last.checkedAt);
@@ -294,6 +302,9 @@ export class Turns {
       const state = grantPlanState(grant, before, reading, share.window);
       if (!state) continue;
       let part = 0;
+      if (state.reset) {
+        this.#log.info("Plan window reset detected" + details({ provider: providerId, grant: grant.id, window: share.window, prevReset: grant.usage.planResetsAt, nextReset: state.window.resetsAt }));
+      }
       if (state.rise > 0) {
         let charged = 0;
         for (const one of this.#parts(providerId, share.window, readAt, state.reset ? state.resetAtMs : null)) {
@@ -305,6 +316,9 @@ export class Turns {
           if (Number.isFinite(amount) && amount > 0) charged += amount;
         }
         part = Math.min(1, Math.max(0, charged / state.rise));
+        if (part > 0) {
+          this.#log.info("Charged plan rise to friend" + details({ provider: providerId, grant: grant.id, window: share.window, rise: state.rise.toFixed(2), part: part.toFixed(3), added: (state.rise * part).toFixed(2) }));
+        }
       }
       if (chargePlan(grant, before, reading, part)) changed = true;
     }

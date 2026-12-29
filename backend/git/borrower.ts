@@ -322,8 +322,9 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
       return await applyTurn(git, { root, gitDir }, base, result, () => snapshotTree(git, root));
     } catch (error) {
       const ref = `refs/tokenshare-kept/${result.slice(0, 10)}`;
-      await git(["update-ref", ref, result]);
-      throw new SyncError(`the changes couldn't be added to your files (${reason(error, true)}). To add them yourself, run git cherry-pick -n ${ref}`, true, error);
+      const saved = await git(["update-ref", ref, result]).then(() => true, () => false);
+      const hint = saved ? `. To add them yourself, run git cherry-pick -n ${ref}` : "";
+      throw new SyncError(`the changes couldn't be added to your files (${reason(error, true)})${hint}`, true, error);
     }
   }
 
@@ -364,10 +365,26 @@ export function borrowerSync(project: Project, sessionId: string, options: SyncO
   /** Takes commits that have arrived off the shared remote again. */
   async function forget(git: Git, network: Record<string, string>): Promise<void> {
     if (!waiting.size || remote === null) return;
-    await git([...NETWORK, "push", "--no-verify", "--quiet", "--", remote, ...[...waiting].map((ref) => `:${ref}`)], {
+    const refs = [...waiting];
+    const ok = await git([...NETWORK, "push", "--no-verify", "--quiet", "--", remote, ...refs.map((ref) => `:${ref}`)], {
       extraEnv: network,
       timeoutMs: 20_000,
-    }).then(() => waiting.clear(), (error) => log.warn("could not remove the turn's commits from the git remote", error));
+    }).then(() => true, (error) => {
+      log.warn("could not remove the turn's commits from the git remote", error);
+      return false;
+    });
+    if (ok) {
+      waiting.clear();
+      return;
+    }
+    if (refs.length > 1) {
+      for (const ref of refs) {
+        await git([...NETWORK, "push", "--no-verify", "--quiet", "--", remote, `:${ref}`], {
+          extraEnv: network,
+          timeoutMs: 10_000,
+        }).then(() => waiting.delete(ref), () => {});
+      }
+    }
   }
 
   const explain = (what: string) => (error: unknown): never => {

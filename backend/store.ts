@@ -125,10 +125,16 @@ export class Store {
   /** This computer's 32-byte network key, made once. Sent codes point at it, so it never changes. */
   async identity(): Promise<Buffer> {
     const path = join(this.dataDir, "identity.key");
-    try {
-      await fs.writeFile(path, randomBytes(32), { flag: "wx", mode: 0o600 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (!(await fs.stat(path).then(() => true, () => false))) {
+      const temp = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+      await fs.writeFile(temp, randomBytes(32), { mode: 0o600 });
+      try {
+        await fs.link(temp, path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      } finally {
+        await fs.rm(temp, { force: true }).catch(() => {});
+      }
     }
     const key = await fs.readFile(path);
     if (key.length !== 32) throw new Error(`${path} is damaged`);
@@ -163,8 +169,13 @@ function lockAddress(dataDir: string): string {
 const answers = (address: string) =>
   new Promise<boolean>((done) => {
     const socket = net.connect(address);
-    socket.once("connect", () => (socket.destroy(), done(true)));
-    socket.once("error", () => done(false));
+    const finish = (ok: boolean) => {
+      socket.destroy();
+      done(ok);
+    };
+    socket.setTimeout(500, () => finish(false));
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
   });
 
 /** Whether the app (or a command changing things) has this folder open. */
@@ -173,7 +184,8 @@ export const isHeld = (dataDir: string) => answers(lockAddress(dataDir));
 /** Claims the folder, so the app and the command never overwrite each other's saved state. */
 export async function holdFolder(dataDir: string): Promise<() => Promise<void>> {
   await fs.mkdir(dataDir, { recursive: true, mode: 0o700 });
-  const address = lockAddress(dataDir);
+  const canonical = await fs.realpath(dataDir).catch(() => resolve(dataDir));
+  const address = lockAddress(canonical);
   const server = net.createServer((socket) => socket.end());
   const listen = () =>
     new Promise<void>((done, failed) => {
@@ -183,10 +195,24 @@ export async function holdFolder(dataDir: string): Promise<() => Promise<void>> 
   try {
     await listen();
   } catch (error) {
-    // A Unix socket file outlives a crash. Only take it over once nobody answers.
-    if (process.platform === "win32" || (await answers(address))) throw new Error("Another TokenShare is using this folder");
+    // A Unix socket file outlives a crash. Only take it over once nobody answers on EADDRINUSE.
+    if (
+      process.platform === "win32" ||
+      (error as NodeJS.ErrnoException).code !== "EADDRINUSE" ||
+      (await answers(address))
+    ) {
+      server.close();
+      throw error instanceof Error && (error as NodeJS.ErrnoException).code !== "EADDRINUSE" && process.platform !== "win32"
+        ? error
+        : new Error("Another TokenShare is using this folder");
+    }
     await fs.rm(address, { force: true });
-    await listen();
+    try {
+      await listen();
+    } catch (retryError) {
+      server.close();
+      throw retryError;
+    }
   }
   server.unref();
   return () => new Promise<void>((done) => server.close(() => done()));

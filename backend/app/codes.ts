@@ -262,8 +262,14 @@ export async function createGrant(context: AppContext, input: CreateGrantInput):
   const grants = buildGrants(context, input);
   // Encode before saving, so a failed encode never leaves an orphan grant behind.
   const ticketCode = encodeGrants(context, grants);
+  const added = new Set(grants.map((g) => g.id));
   context.store.state.issuedGrants.push(...grants);
-  await context.store.save();
+  try {
+    await context.store.save();
+  } catch (error) {
+    context.store.state.issuedGrants = context.store.state.issuedGrants.filter((g) => !added.has(g.id));
+    throw error;
+  }
   return { grants: grants.map(grantView), ticketCode };
 }
 
@@ -285,8 +291,14 @@ export async function revokeGrant(context: AppContext, grantId: string): Promise
   const state = context.store.state;
   const grant = state.issuedGrants.find((candidate) => candidate.id === grantId);
   if (!grant) throw new Error("Grant not found");
-  for (const item of state.issuedGrants) if (sameCode(item, grant)) item.revoked = true;
-  await context.store.save();
+  const previous = state.issuedGrants.filter((item) => sameCode(item, grant)).map((item) => ({ item, revoked: item.revoked }));
+  for (const { item } of previous) item.revoked = true;
+  try {
+    await context.store.save();
+  } catch (error) {
+    for (const { item, revoked } of previous) item.revoked = revoked;
+    throw error;
+  }
 }
 
 function notReached(ticket: GrantTicket): BorrowedQuota {
@@ -321,11 +333,22 @@ async function redeemFriend(
     throw new Error("This is your own code. Send it to a friend instead.");
   }
   // Nobody can stand in for a tool somebody else shared.
-  const taken = store.state.borrowedGrants.some(({ ticket: held }) =>
-    tickets.some((one) => one.lenderNodeId !== held.lenderNodeId && (one.grantId === held.grantId || one.providerInstanceId === held.providerInstanceId)),
-  );
-  if (taken) throw new Error("This code is for something another friend already shares with you. Ask for a new one.");
+  const hasConflict = () =>
+    store.state.borrowedGrants.some(({ ticket: held }) =>
+      tickets.some(
+        (one) =>
+          one.lenderNodeId !== held.lenderNodeId &&
+          (one.grantId === held.grantId || one.providerInstanceId === held.providerInstanceId),
+      ),
+    );
+  if (hasConflict()) {
+    throw new Error("This code is for something another friend already shares with you. Ask for a new one.");
+  }
   const settled = await Promise.allSettled(tickets.map((ticket) => pingQuota(network, ticket)));
+  // Re-check after awaiting the network so concurrent redeems cannot collide.
+  if (hasConflict()) {
+    throw new Error("This code is for something another friend already shares with you. Ask for a new one.");
+  }
   const answers: Array<{ ticket: GrantTicket; quota: BorrowedQuota }> = [];
   for (let i = 0; i < tickets.length; i++) {
     const ticket = tickets[i];
@@ -398,11 +421,23 @@ async function redeemFriend(
     }
   }
 
+  // Re-check after all awaits before mutating borrowedGrants.
+  if (hasConflict()) {
+    throw new Error("This code is for something another friend already shares with you. Ask for a new one.");
+  }
   const state = store.state;
   const known = new Set(grants.map((grant) => grant.ticket.grantId));
+  const replaced = state.borrowedGrants.filter((grant) => known.has(grant.ticket.grantId));
   const kept = state.borrowedGrants.filter((grant) => !known.has(grant.ticket.grantId));
   state.borrowedGrants.splice(0, state.borrowedGrants.length, ...kept, ...grants);
-  await store.save();
+  try {
+    await store.save();
+  } catch (error) {
+    // Undo only this redeem's entries so concurrent additions/removals aren't clobbered.
+    const rest = state.borrowedGrants.filter((grant) => !known.has(grant.ticket.grantId));
+    state.borrowedGrants.splice(0, state.borrowedGrants.length, ...rest, ...replaced);
+    throw error;
+  }
 
   const online = grants.find((grant) => grant.quota.online);
   if (online) {

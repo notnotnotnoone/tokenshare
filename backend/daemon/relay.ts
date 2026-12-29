@@ -73,10 +73,16 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
       if (ws.readyState !== WebSocket.OPEN) return done();
       ws.send(JSON.stringify(frame), () => done());
     });
+  let failed = false;
   const fail = (message: string) => {
+    if (failed) return;
+    failed = true;
     ending ??= message;
-    void tell({ type: "error", message });
-    ws.close(1000);
+    gone = true;
+    leave();
+    open(null);
+    void tell({ type: "error", message }).finally(() => ws.close(1000));
+    void channel?.close().catch(() => {});
   };
 
   const outgoing = serial();
@@ -93,9 +99,10 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
     });
 
   ws.on("message", (data: RawData, binary: boolean) => {
-    const frame = binary ? null : borrowerFrame.safeParse(parseJson(String(data)));
+    const raw = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+    const frame = binary ? null : borrowerFrame.safeParse(parseJson(raw.toString("utf8")));
     if (!frame?.success) return fail("TokenShare didn't understand its connector. Restart T3 Code.");
-    const size = (data as Buffer).length;
+    const size = raw.length;
     if ((queued += size) > MAX_QUEUED) return fail("Your friend's computer isn't keeping up. Try again.");
     void pass(frame.data, size);
   });
@@ -252,7 +259,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
     log.info(note("Borrowed session ended", { why: ending, ms: Date.now() - since, sent, received }));
     open(null);
     release?.();
-    ws.close(1000);
+    if (!failed) ws.close(1000);
     if (channel) await withTimeout(Promise.resolve().then(() => channel?.close()), 2000, "Closing took too long").catch(() => {});
     if (ticket) {
       const ending = ticket;

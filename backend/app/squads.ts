@@ -209,14 +209,14 @@ export async function leaveSquad(context: AppContext, squadId: string): Promise<
   const still = new Set(state.squads.flatMap((one) => presentMembers(one).map(([peer]) => peer)));
   state.offers = state.offers.filter((offer) => still.has(offer.lenderPeerId));
   state.borrowedGrants = state.borrowedGrants.filter(({ direct, ticket }) => !direct || still.has(ticket.lenderNodeId));
-  await store.save();
-  // Its entries in T3 Code from before 0.4.2 go with it.
+  // Remove legacy entries in T3 Code before dropping the squad from disk so transient errors don't orphan them.
   await connectDirectT3(context, [squad]);
+  await store.save();
   if (others.length > 0) {
     const goodbyes = others.map(([peer, member]) =>
       squadSync(network, memberAddr(peer, member), squad, 3_000).catch(() => undefined),
     );
     await withTimeout(Promise.all(goodbyes), 3_000, "Leaving timed out").catch(() => undefined);
   }
-  await cleanupUsageSourceIfIdle(context, now);
+  await cleanupUsageSourceIfIdle(context, clock(context));
 }

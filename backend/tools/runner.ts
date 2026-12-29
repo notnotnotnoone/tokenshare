@@ -49,7 +49,27 @@ export function killTree(child: ChildProcess): void {
       // Already gone.
     }
   };
-  if (process.platform !== "win32" || !child.pid) return alone();
+  if (process.platform !== "win32") {
+    try {
+      if (child.pid) process.kill(-child.pid, "SIGTERM");
+      else child.kill("SIGTERM");
+    } catch {
+      alone();
+    }
+    const hard = setTimeout(() => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      try {
+        if (child.pid) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }, 500);
+    child.once("exit", () => clearTimeout(hard));
+    hard.unref?.();
+    return;
+  }
+  if (!child.pid) return alone();
   try {
     // Only this at first: once the wrapper itself is gone, taskkill can't find what it started.
     const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
@@ -67,6 +87,7 @@ export const defaultRunner: CommandRunner = (program, args, options) =>
       child = spawn(program, [...args], {
         cwd: options.cwd,
         env: options.env,
+        detached: process.platform !== "win32",
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
       });
@@ -109,8 +130,14 @@ export const defaultRunner: CommandRunner = (program, args, options) =>
           child.stdout?.destroy();
           child.stderr?.destroy();
         };
+        if (child.exitCode !== null || child.signalCode !== null) {
+          killTree(child);
+          stopped();
+          return;
+        }
         // Whoever asked may delete its files next, so it goes first, but nobody waits for it forever.
         const giveUp = setTimeout(stopped, KILL_WAIT_MS);
+        giveUp.unref?.();
         child.removeAllListeners("close");
         child.once("exit", () => {
           clearTimeout(giveUp);
@@ -118,6 +145,7 @@ export const defaultRunner: CommandRunner = (program, args, options) =>
         });
         killTree(child);
       }, options.timeoutMs);
+      timer.unref?.();
     }
   });
 

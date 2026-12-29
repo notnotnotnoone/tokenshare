@@ -135,4 +135,33 @@ describe("usage store", () => {
       [NOW - HOUR, NOW - 30 * MIN],
     ]);
   });
+
+  it("rebuilds when points shift between people without changing row count or grand total", async () => {
+    let rows: UsageRows["rows"] = [[NOW - 20 * MIN, 10_000, 0, 5]];
+    let changes = 0;
+    const store = new UsageStore("claude-code", async (q) => reply(q, q.detail === "fine" ? rows : []), () => changes++, () => NOW);
+    await store.tick();
+    expect(changes).toBe(1);
+    expect(store.data!.rows.list[0].who).toBe("you");
+    rows = [[NOW - 20 * MIN, 10_000, 1, 5]];
+    await store.tick();
+    expect(changes).toBe(2);
+    expect(store.data!.rows.list[0].who).toBe("maya");
+  });
+
+  it("reloads everything when unit flips between percent and usd", async () => {
+    let unit: "percent" | "usd" = "percent";
+    const store = new UsageStore(
+      "opencode",
+      async (q) => reply(q, [[NOW - 20 * MIN, 10_000, 1, unit === "percent" ? 5 : 10.5]], { unit }),
+      () => {},
+      () => NOW,
+    );
+    await store.tick();
+    expect(store.data!.unit).toBe("percent");
+    unit = "usd";
+    await store.tick();
+    expect(store.data!.unit).toBe("usd");
+    expect(total(store)).toBeCloseTo(10.5);
+  });
 });

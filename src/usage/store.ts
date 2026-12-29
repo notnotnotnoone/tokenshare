@@ -1,9 +1,11 @@
 // Fetches one plan's usage: a year by the hour once, then exact rows for the last hours and the days
 // being looked at. There is never more than one request out at a time.
+import { clientLog } from "../lib/log";
 import type { PlanWindow, UsageQuery, UsageRows, Who } from "../types";
 import { DAY, HOUR, YEAR, WEEK } from "./levels";
 import { cut, joined, makeRows, type Row, type Rows, type Span } from "./rows";
 
+const log = clientLog("usage-store");
 export const LIVE_EVERY = 2000;
 /** After this long without a refresh (hidden window, sleep), everything is read again. */
 const FORGET_AFTER = 5 * 60_000;
@@ -36,7 +38,7 @@ export class UsageStore {
   /** Goes up every time `data` changes. */
   version = 0;
 
-  #year: { rows: Row[]; blind: Span[] } | null = null;
+  #year: { rows: Row[]; blind: Span[]; at: number } | null = null;
   /** Exact rows by UTC day. */
   readonly #days = new Map<number, Row[]>();
   /** Exact rows from `from` on, kept up to date. */
@@ -97,6 +99,8 @@ export class UsageStore {
     return first === null ? null : [first * DAY, (last + 1) * DAY];
   }
 
+  #reloads = 0;
+
   async #pump(refresh: boolean): Promise<void> {
     if (this.#busy || this.#closed) return;
     this.#busy = true;
@@ -104,6 +108,7 @@ export class UsageStore {
     try {
       const now = this.#now();
       if (this.#live && now - this.#live.at > FORGET_AFTER) {
+        log.info("Usage cache expired, reloading", { providerId: this.#providerId, limit: this.#limit, idleMs: now - this.#live.at });
         this.#year = null;
         this.#live = null;
         this.#days.clear();
@@ -112,7 +117,8 @@ export class UsageStore {
       else if (refresh || !this.#live) await this.#loadLive(now);
       else await this.#loadDays();
       ok = true;
-    } catch {
+    } catch (error) {
+      log.warn("Usage fetch failed", { providerId: this.#providerId, limit: this.#limit, hasData: !!this.data }, error);
       // What is already shown stays. Only a first load that fails is worth saying.
       if (!this.data) this.failed = true;
     }
@@ -120,7 +126,11 @@ export class UsageStore {
     if (this.#closed) return;
     if (!ok) return this.#onChange();
     // The year and the last hours go together, then whichever days are in view.
-    if (!this.#live || this.#missing()) await this.#pump(false);
+    if (!this.#year || !this.#live || this.#missing()) {
+      if (this.#reloads++ < 2) await this.#pump(false);
+    } else {
+      this.#reloads = 0;
+    }
   }
 
   #query(from: number, to: number, detail: UsageQuery["detail"]): Promise<UsageRows> {
@@ -137,24 +147,66 @@ export class UsageStore {
     const reply = await this.#query(hourOf(now - YEAR - WEEK), hourOf(now) + HOUR, "hour");
     if (this.#closed) return;
     this.#take(reply);
-    this.#year = { rows: toRows(reply), blind: reply.blind };
+    this.#year = { rows: toRows(reply), blind: reply.blind, at: now };
+    log.info("Loaded year usage", {
+      providerId: this.#providerId,
+      limit: reply.limit,
+      unit: reply.unit,
+      rows: reply.rows.length,
+      blind: reply.blind.length,
+      since: reply.since,
+      readAt: reply.readAt,
+      callAt: reply.callAt,
+      estimatedFrom: reply.estimatedFrom,
+    });
+    if (this.#live) this.#build();
   }
 
   async #loadLive(now: number): Promise<void> {
     const from = hourOf(now - LIVE_BACK);
     const reply = await this.#query(from, hourOf(now) + HOUR, "fine");
     if (this.#closed) return;
+    if (this.#meta && (reply.unit !== this.#meta.unit || reply.limit !== this.#meta.limit)) {
+      log.info("Usage unit or limit changed, reloading full chart", {
+        providerId: this.#providerId,
+        from: `${this.#meta.unit}/${this.#meta.limit}`,
+        to: `${reply.unit}/${reply.limit}`,
+      });
+      this.#year = null;
+      this.#live = null;
+      this.#days.clear();
+      this.#shown = "";
+      this.#take(reply);
+      return;
+    }
+    const prevRows = this.#live?.rows.length ?? -1;
     this.#take(reply);
     const old = this.#live;
-    const start = old ? Math.min(old.from, from) : from;
-    // What has slid out of the last two hours stays, so it doesn't go back to an older copy.
+    const maxStart = from - DAY;
+    const start = old ? Math.max(maxStart, Math.min(old.from, from)) : from;
+    if (old && old.from < maxStart) {
+      // Refresh #year only when #live actually hits its 24h cap so older rows never disappear.
+      this.#year = null;
+    }
+    // Keep recent exact rows as they slide past 2h, capped at 24h so #live never grows unboundedly.
     this.#live = {
       from: start,
       rows: [...within(old?.rows ?? [], start, from), ...within(toRows(reply), from, Infinity)],
       blind: joined([...clipped(old?.blind ?? [], start, from), ...clipped(reply.blind, from, Infinity)]),
       at: now,
     };
-    this.#build();
+    if (prevRows === -1 || reply.rows.length !== prevRows) {
+      log.info("Loaded live usage", {
+        providerId: this.#providerId,
+        limit: reply.limit,
+        unit: reply.unit,
+        rows: reply.rows.length,
+        blind: reply.blind.length,
+        readAt: reply.readAt,
+        running: reply.running.length,
+      });
+    }
+    if (this.#year) this.#build();
   }
 
   async #loadDays(): Promise<void> {
@@ -163,6 +215,19 @@ export class UsageStore {
     const [from, to] = missing;
     const reply = await this.#query(from, to, "fine");
     if (this.#closed) return;
+    if (this.#meta && (reply.unit !== this.#meta.unit || reply.limit !== this.#meta.limit)) {
+      log.info("Usage unit or limit changed in history load, reloading full chart", {
+        providerId: this.#providerId,
+        from: `${this.#meta.unit}/${this.#meta.limit}`,
+        to: `${reply.unit}/${reply.limit}`,
+      });
+      this.#year = null;
+      this.#live = null;
+      this.#days.clear();
+      this.#shown = "";
+      this.#take(reply);
+      return;
+    }
     for (const { who, name } of reply.people) this.#names.set(who, name);
     const rows = toRows(reply);
     for (let day = from / DAY; day < to / DAY; day++) this.#days.set(day, within(rows, day * DAY, (day + 1) * DAY));
@@ -192,8 +257,16 @@ export class UsageStore {
     const blind = [...clipped(year.blind, 0, live.from), ...live.blind];
     const unknown = joined(meta.since === null ? [[0, Number.MAX_SAFE_INTEGER]] : [[0, meta.since], ...blind]);
     this.failed = false;
-    // Most refreshes bring nothing new, and then nothing should be redrawn. A stretch still going on grows by the second.
-    const print = JSON.stringify([meta, rows.length, rows.reduce((sum, row) => sum + row.amount, 0), this.#days.size, unknown.map((spot) => spot.map((t) => Math.floor(t / 60_000))), [...this.#names]]);
+    // Include per-person totals AND a row-span digest so re-splits or shifted timestamps still redraw.
+    const byWho: Record<string, number> = {};
+    let digest = 2166136261;
+    for (const row of rows) {
+      byWho[row.who] = (byWho[row.who] ?? 0) + row.amount;
+      digest = Math.imul(digest ^ (row.at | 0), 16777619);
+      digest = Math.imul(digest ^ (row.ms | 0), 16777619);
+    }
+    const totals = Object.entries(byWho).sort(([a], [b]) => a.localeCompare(b)).map(([who, sum]) => `${who}:${sum.toFixed(6)}`);
+    const print = JSON.stringify([meta, rows.length, digest >>> 0, totals, this.#days.size, unknown.map((spot) => spot.map((t) => Math.floor(t / 60_000))), [...this.#names]]);
     if (print === this.#shown) return;
     this.#shown = print;
     this.data = {
@@ -203,6 +276,14 @@ export class UsageStore {
       unknown,
     };
     this.version++;
+    log.info("Usage view rebuilt", {
+      providerId: this.#providerId,
+      version: this.version,
+      unit: meta.unit,
+      limit: meta.limit,
+      rows: rows.length,
+      totals: totals.join(",") || "none",
+    });
     this.#onChange();
   }
 }

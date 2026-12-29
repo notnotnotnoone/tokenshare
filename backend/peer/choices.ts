@@ -48,8 +48,8 @@ export async function tellChoices(context: PeerContext): Promise<void> {
       try {
         await sendChatChoice(context.network, ticket, { share, at });
       } catch (error) {
-        // An app from before 0.6.0 keeps no chats, and learns the choice from the next session once it does.
-        if (!(error instanceof PeerError)) return;
+        // Only a pre-0.6.0 peer that rejects `chatChoice` with badRequest is considered delivered.
+        if (!(error instanceof PeerError) || error.code !== "badRequest") return;
       }
       const now = state.chatChoices[lender];
       if (now?.at !== at) return;

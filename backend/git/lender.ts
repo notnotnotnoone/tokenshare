@@ -11,7 +11,7 @@ import { complete, makePack, takePack, type DirectProject, type PackFile, type R
 import { alternateUrl, checkRemoteUrl, historyRefs, isOid, isSessionId, shadowRefName, withoutCredentials } from "./remote";
 import {
   addAll, config, copyIndex, exists, gitAt, GitError, NETWORK, quietSsh, reason, removeFolder, signInProblem,
-  SyncError, unlockIndex, type Git, type SyncOptions,
+  stopProcessesIn, SyncError, unlockIndex, type Git, type SyncOptions,
 } from "./run";
 
 import {
@@ -152,6 +152,7 @@ export function lenderCopies(
   /** `known` is null for a project that comes through its git remote. */
   const ready = new Map<string, { bare: string; admin: string; url: string; base: string; known: string[] | null }>();
   const bares = new Set<string>();
+  const bareByName = new Map<string, string>();
   const remotes = new Map<string, string>();
   const spaces = new Map<string, Workspace>();
   /** Refs of ours on the shared remote, by project. */
@@ -205,13 +206,15 @@ export function lenderCopies(
     });
   }
 
+  const ourRefs = (git: Git) => refsIn(git, "refs/kept", "refs/origin", "refs/local", "refs/tags");
+
   /** Forgets what is known to be here, so the next time everything is sent again. */
   const startOver = async (git: Git) => {
     await setRefs(git, []).catch((error) => log.warn("couldn't reset a project copy", error));
   };
 
   /** Makes these the only branches and tags of a project sent directly. */
-  async function setRefs(git: Git, wanted: RefAt[]): Promise<void> {
+  async function setRefs(git: Git, wanted: RefAt[], current?: RefAt[]): Promise<void> {
     const next = new Map<string, string>();
     const taken = new Set<string>();
     for (const { name, oid } of wanted) {
@@ -220,7 +223,7 @@ export function lenderCopies(
       taken.add(name.toLowerCase());
       next.set(name, oid);
     }
-    const now = new Map((await refsIn(git, "refs/origin", "refs/local", "refs/tags", "refs/kept")).map(({ name, oid }) => [name, oid]));
+    const now = new Map((current ?? (await ourRefs(git))).map(({ name, oid }) => [name, oid]));
     const gone = [...now.keys()].filter((name) => !next.has(name)).map((name) => `delete ${name}\0\0`);
     const set = [...next].filter(([name, oid]) => now.get(name) !== oid).map(([name, oid]) => `update ${name}\0${oid}\0\0`);
     // Apart, since a branch "a" has to be gone before there can be an "a/b".
@@ -235,15 +238,15 @@ export function lenderCopies(
       const under = (prefix: string, list: RefAt[]) => list.map(({ name, oid }) => ({ name: prefix + name, oid }));
       const refs = [...under("refs/origin/", direct.remote), ...under("refs/local/", direct.local), ...under("refs/tags/", direct.tags)];
       if (direct.shallow.length && (await exists(bare))) await fs.writeFile(join(bare, "shallow"), direct.shallow.map((oid) => `${oid}\n`).join(""));
-      const before = (await refsIn(git, "refs/origin", "refs/local", "refs/tags", "refs/kept").catch(() => [])).map(({ oid }) => oid);
+      const current = await ourRefs(git).catch(() => undefined);
+      const before = (current ?? []).map(({ oid }) => oid);
       const tips = [...new Set([commit, ...refs.map(({ oid }) => oid)])];
       if (!(await complete(git, tips, before))) {
         if (!stop.signal.aborted) await startOver(git);
         throw new SyncError("part of the project didn't arrive. Send your message again");
       }
       // The snapshot is kept, so the next session only needs what changed since.
-      await setRefs(git, [...refs, { name: "refs/kept/last", oid: commit }]);
-      await git(["update-ref", ref, commit]);
+      await setRefs(git, [...refs, { name: "refs/kept/last", oid: commit }, { name: ref, oid: commit }], current);
       if (direct.main) await git(["symbolic-ref", "HEAD", `refs/heads/${direct.main}`]);
       await fs.writeFile(join(bare, "tokenshare-used"), "");
       return { bare, url: "", known: refs.map(({ oid }) => oid) };
@@ -264,7 +267,9 @@ export function lenderCopies(
     const copy = ready.get(name);
     if (!copy?.known || !oids.length) return null;
     const space = spaces.get(name);
-    return makePack(inBare(copy.bare, stop.signal), oids, [copy.base, ...copy.known], space && workspaceObjects(space));
+    return locked(copy.bare, () =>
+      makePack(inBare(copy.bare, stop.signal), oids, [copy.base, ...copy.known!], space && workspaceObjects(space)),
+    );
   }
 
   async function download(url: string, commit: string): Promise<{ bare: string; url: string }> {
@@ -369,7 +374,6 @@ export function lenderCopies(
       await removeFolder(join(admin, left));
     }
     await git(["checkout", "--force", "--detach", "--quiet", commit]);
-    await git(["reset", "--hard", "--quiet", commit]);
     await git(["clean", "-ffd", "--quiet"]).catch((error) => log.warn("some old files couldn't be removed", error));
     return admin;
   }
@@ -401,13 +405,15 @@ export function lenderCopies(
         },
       });
       if (copy.known) return result;
-      const bare = gitAt([...NETWORK, `--git-dir=${copy.bare}`, ...config(settled)], options, stop.signal);
-      await bare(
-        ["push", "--force", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", "--quiet", "--",
-          copy.url, `${result}:${ref}`],
-        { extraEnv: await quietSsh(bare, options) },
-      );
-      return result;
+      return await locked(copy.bare, async () => {
+        const bare = gitAt([...NETWORK, `--git-dir=${copy.bare}`, ...config(settled)], options, stop.signal);
+        await bare(
+          ["push", "--force", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", "--quiet", "--",
+            copy.url, `${result}:${ref}`],
+          { extraEnv: await quietSsh(bare, options) },
+        );
+        return result;
+      });
     } finally {
       await removeFolder(scratch);
     }
@@ -421,14 +427,16 @@ export function lenderCopies(
     if (!change) return null;
     const refs = objectsOf(change).map((oid, i) => [oid, `${historyRefs(sessionId)}${i}`]);
     if (refs.length && !copy.known) {
-      const bare = gitAt([...NETWORK, `--git-dir=${copy.bare}`, ...config(settled)], options, stop.signal);
-      const ours = waiting.get(copy.bare) ?? waiting.set(copy.bare, new Set()).get(copy.bare)!;
-      for (const [, there] of refs) ours.add(there);
-      await bare(
-        ["push", "--force", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", "--quiet", "--",
-          copy.url, ...refs.map(([oid, there]) => `${oid}:${there}`)],
-        { extraEnv: { ...(await quietSsh(bare, options)), ...workspaceObjects(space) } },
-      );
+      await locked(copy.bare, async () => {
+        const bare = gitAt([...NETWORK, `--git-dir=${copy.bare}`, ...config(settled)], options, stop.signal);
+        const ours = waiting.get(copy.bare) ?? waiting.set(copy.bare, new Set()).get(copy.bare)!;
+        for (const [, there] of refs) ours.add(there);
+        await bare(
+          ["push", "--force", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", "--quiet", "--",
+            copy.url, ...refs.map(([oid, there]) => `${oid}:${there}`)],
+          { extraEnv: { ...(await quietSsh(bare, options)), ...workspaceObjects(space) } },
+        );
+      });
     }
     return change;
   }
@@ -487,7 +495,8 @@ export function lenderCopies(
       const bare = directBare(project);
       if (!(await exists(bare))) return [];
       const git = inBare(bare, stop.signal);
-      const refs = await locked(bare, async () => [...(await refsIn(git, "refs/kept")), ...(await refsIn(git, "refs/origin", "refs/local", "refs/tags"))]).catch(() => []);
+      // Git lists them by name, so the last snapshot comes first.
+      const refs = await locked(bare, () => ourRefs(git)).catch(() => []);
       return [...new Set(refs.map(({ oid }) => oid))];
     },
 
@@ -517,6 +526,7 @@ export function lenderCopies(
         ready.delete(name);
         const { bare, url: used, known } = direct ? await settle(direct, wanted) : { ...(await download(url, wanted)), known: null };
         bares.add(bare);
+        bareByName.set(name, bare);
         if (!direct) remotes.set(bare, used);
         claim(folder);
         const dir = join(spacesDir(dataDir), name);
@@ -557,15 +567,22 @@ export function lenderCopies(
       await queue(async () => {
         for (const name of names.keys()) {
           const folder = copyOf(name);
-          const bare = ready.get(name)?.bare;
+          const bare = ready.get(name)?.bare ?? bareByName.get(name);
           const claimed = claim(folder);
           await removeFolder(join(spacesDir(dataDir), name));
-          if (!(await locked(folder, () => removeFolder(folder)))) {
+          let removed = await locked(folder, () => removeFolder(folder, 2));
+          if (!removed) {
+            // A server the tool left running holds the folder open.
+            await stopProcessesIn(folder);
+            removed = await locked(folder, () => removeFolder(folder, 4));
+          }
+          if (!removed) {
             removeLater(folder, claimed, options.retryRemoveMs ?? RETRY_REMOVE_MS, bare);
           }
         }
         for (const bare of bares) await forget(bare);
         ready.clear();
+        bareByName.clear();
         spaces.clear();
         names.clear();
       });
@@ -574,12 +591,24 @@ export function lenderCopies(
     async deleteRemoteSnapshot() {
       await queue(async () => {
         for (const [bare, url] of remotes) {
-          const git: Git = gitAt([...NETWORK, `--git-dir=${bare}`, ...config(settled)], options);
-          const left = [...(waiting.get(bare) ?? [])].map((one) => `:${one}`);
-          await git(["push", "--no-verify", "--quiet", "--", url, `:${ref}`, ...left], {
-            extraEnv: await quietSsh(git, options),
-            timeoutMs: 20_000,
-          }).catch(() => {});
+          await locked(bare, async () => {
+            const git: Git = gitAt([...NETWORK, `--git-dir=${bare}`, ...config(settled)], options);
+            const extraEnv = await quietSsh(git, options);
+            const refs = [ref, ...(waiting.get(bare) ?? [])];
+            const ok = await git(["push", "--no-verify", "--quiet", "--", url, ...refs.map((one) => `:${one}`)], {
+              extraEnv,
+              timeoutMs: 20_000,
+            }).then(() => true, () => false);
+            if (!ok && refs.length > 1) {
+              // One missing history ref makes an atomic delete fail; retry each ref so the rest still go.
+              for (const one of refs) {
+                await git(["push", "--no-verify", "--quiet", "--", url, `:${one}`], {
+                  extraEnv,
+                  timeoutMs: 10_000,
+                }).catch(() => {});
+              }
+            }
+          });
         }
       });
     },

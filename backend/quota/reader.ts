@@ -4,10 +4,10 @@ import { promises as fs, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { LocalProvider, QuotaReading } from "../types";
-import { silentLog, type Log } from "../log";
+import { details, silentLog, type Log } from "../log";
 import { LineBuffer } from "../net/lines";
 import { errorText, randomHex, serial } from "../util";
-import { parseClaudeUsage, parseMs, parseT3Snapshot, t3Driver } from "./readings";
+import { MAX_CLOCK_SKEW_MS, parseClaudeUsage, parseMs, parseT3Snapshot, startedOver, t3Driver } from "./readings";
 
 export const REFRESH_EVERY_MS = 60_000;
 /** Past this age, ask the CLI instead of waiting for T3 Code to refresh its own snapshot. */
@@ -312,12 +312,27 @@ function errorReason(error: unknown): string {
 function newerReading(
   known: QuotaReading | undefined,
   fresh: QuotaReading | null | undefined,
+  nowMs: number,
 ): QuotaReading | undefined {
-  if (!known) return fresh ?? undefined;
-  if (!fresh) return known;
+  const valid = (r: QuotaReading | null | undefined): r is QuotaReading => {
+    if (!r) return false;
+    const at = parseMs(r.checkedAt);
+    return at !== null && at - nowMs <= MAX_CLOCK_SKEW_MS;
+  };
+  if (!valid(known)) return valid(fresh) ? fresh : undefined;
+  if (!valid(fresh)) return known;
   const knownAt = parseMs(known.checkedAt) ?? -Infinity;
   const freshAt = parseMs(fresh.checkedAt) ?? -Infinity;
-  return freshAt >= knownAt ? fresh : known;
+  if (freshAt < knownAt) return known;
+  // Avoid t3Code's rounded cache bouncing a fresh cli reading backwards within the same window.
+  if (known.source === "cli" && fresh.source === "t3Code" && freshAt - knownAt < STALE_AFTER_MS) {
+    const dipped = fresh.windows.some((w) => {
+      const prev = known.windows.find((one) => one.id === w.id);
+      return prev && !startedOver(prev, w, freshAt) && w.usedPercent < prev.usedPercent;
+    });
+    if (dipped) return known;
+  }
+  return fresh;
 }
 
 export class QuotaReader {
@@ -404,15 +419,18 @@ export class QuotaReader {
       if (!driver) continue;
       const known = sink.readings.get(provider.id);
       const fromT3 = await this.readT3Snapshot(driver);
-      let best = newerReading(known, fromT3);
+      let best = newerReading(known, fromT3, now);
       const bestAt = best ? parseMs(best.checkedAt) : null;
       const stale = bestAt === null || now - bestAt > staleAfterMs;
       if (stale && mayProbe && provider.kind === "claudeCode") {
         const failedAt = this.#failedProbeAt.get(provider.id);
         if (failedAt === undefined || now - failedAt >= this.#probeBackoffMs) {
           probed = true;
+          const started = this.#now();
+          this.#log.info("Probing claude for plan limits" + details({ provider: provider.id, reason: bestAt === null ? "no-reading" : "stale", ageMs: bestAt === null ? undefined : now - bestAt }));
           try {
             best = await this.probeClaude(provider, now);
+            this.#log.info("Claude plan probe succeeded" + details({ provider: provider.id, ms: this.#now() - started, windows: best.windows.map((w) => `${w.id}:${w.usedPercent}%`).join(",") }));
           } catch (error) {
             // Keep the last known reading; staleness checks make it unknown when too old.
             this.#log.warn(`could not ask claude for its limits for ${provider.displayName}`, error);
@@ -423,11 +441,13 @@ export class QuotaReader {
       const bestTime = parseMs(best.checkedAt);
       if (bestTime === null) continue;
       const knownTime = known ? parseMs(known.checkedAt) : null;
-      if (knownTime !== null && bestTime <= knownTime) continue;
+      if (knownTime !== null && bestTime <= knownTime) {
+        if (stale && fromT3) {
+          this.#log.info("T3 snapshot still stale" + details({ provider: provider.id, ageMs: now - knownTime, staleAfterMs }));
+        }
+        continue;
+      }
       if (await sink.take(provider.id, best)) changed = true;
-      const stored = sink.readings.get(provider.id);
-      const storedTime = stored ? parseMs(stored.checkedAt) : null;
-      if (storedTime === null || bestTime > storedTime) sink.readings.set(provider.id, best);
     }
     return { probed, changed };
   }

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DashboardSnapshot } from "../types";
 import { api, explain } from "./api";
+import { clientLog } from "./log";
+
+const log = clientLog("dashboard");
 
 const POLL_MS = 4000;
 const CLOCK_MS = 15_000;
@@ -25,6 +28,8 @@ export function useDashboard() {
   const [offline, setOffline] = useState<string | null>(null);
   const seen = useRef(new Map<string, Seen>());
   const latest = useRef(0);
+  const lastSummary = useRef("");
+  const lastOffline = useRef<string | null>(null);
 
   /** Resolves to the new state, or null when the backend did not answer. */
   const refresh = useCallback(async (): Promise<DashboardSnapshot | null> => {
@@ -32,7 +37,33 @@ export function useDashboard() {
     try {
       const snapshot = await api.dashboard();
       // A slower, older answer must not overwrite a newer one.
-      if (request !== latest.current) return snapshot;
+      if (request !== latest.current) {
+        log.info("Dropped stale dashboard reply", { request, latest: latest.current });
+        return null;
+      }
+      if (lastOffline.current !== null) {
+        log.info("Dashboard back online");
+        lastOffline.current = null;
+      }
+      const quotas = Object.entries(snapshot.providerQuotas)
+        .map(([id, q]) => `${id}:${q.source}:${Math.round(q.remainingPct)}pct@${q.checkedAt}`)
+        .join(",");
+      const summary = [
+        `lending=${snapshot.lendingEnabled}`,
+        `sessions=${snapshot.activeSessions.length}`,
+        `turns=${snapshot.runningTurns.length}`,
+        `grants=${snapshot.issuedGrants.length}`,
+        `borrowed=${snapshot.borrowedGrants.length}`,
+        `offers=${snapshot.offers.length}`,
+        `portProblem=${snapshot.portProblem ? 1 : 0}`,
+        `loadErr=${snapshot.stateLoadError ? 1 : 0}`,
+        `quotas=${quotas || "none"}`,
+        `qErr=${Object.keys(snapshot.quotaErrors ?? {}).join(",") || "none"}`,
+      ].join(" ");
+      if (summary !== lastSummary.current) {
+        lastSummary.current = summary;
+        log.info("Dashboard changed", { summary });
+      }
       if (recordTurns(snapshot, seen.current)) {
         setHistory(Object.fromEntries([...seen.current].map(([id, s]) => [id, s.sizes])));
       }
@@ -41,23 +72,37 @@ export function useDashboard() {
       setOffline(null);
       return snapshot;
     } catch (error) {
-      if (request === latest.current) setOffline(explain(error));
+      if (request === latest.current) {
+        const message = explain(error);
+        if (lastOffline.current !== message) {
+          lastOffline.current = message;
+          log.warn("Dashboard offline", { message }, error);
+        }
+        setOffline(message);
+      }
       return null;
     }
   }, []);
 
-  // Chained polling so slow backend replies never stack overlapping requests.
+  // Chained polling so slow backend replies never stack overlapping requests; pauses while hidden.
   useEffect(() => {
     let stopped = false;
     let timer: number | undefined;
     const poll = async () => {
+      if (document.hidden) return;
       await refresh();
-      if (!stopped) timer = window.setTimeout(() => void poll(), POLL_MS);
+      if (!stopped && !document.hidden) timer = window.setTimeout(() => void poll(), POLL_MS);
     };
+    const onVisibility = () => {
+      clearTimeout(timer);
+      if (!document.hidden && !stopped) void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     void poll();
     return () => {
       stopped = true;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [refresh]);
 

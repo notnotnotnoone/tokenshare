@@ -25,6 +25,9 @@ function fakeUpdater(over: { version?: string | null; checkError?: Error; downlo
       if (over.installError === "now") fail();
       if (over.installError === "later") process.nextTick(fail);
     },
+    on(_event, listener) {
+      onError = listener;
+    },
     once(_event, listener) {
       onError = listener;
     },

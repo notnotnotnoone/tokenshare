@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ActivityFilter } from "../lib/history";
+import { clientLog } from "../lib/log";
 import type { DashboardSnapshot, PlanWindow } from "../types";
 import { plansOf } from "../usage/plans";
 import { UsageChart } from "../usage/UsageChart";
 import { useUsage } from "../usage/useUsage";
 import { Options, Sheet } from "./ui";
+
+const log = clientLog("usage-sheet");
 
 /** Who used a plan over time, from a year down to two minutes. */
 export function UsageSheet({ data, providerId, onTurns, onClose }: {
@@ -21,6 +24,20 @@ export function UsageSheet({ data, providerId, onTurns, onClose }: {
   const plan = plans.find((one) => one.id === picked)?.id ?? plans[0]?.id ?? null;
   const { usage, version, failed, want, retry } = useUsage(plan, limit);
   const empty = plan === null || (!!usage && usage.since === null && !usage.running.length);
+  useEffect(() => {
+    log.info("Usage sheet state", {
+      plan,
+      limit,
+      empty,
+      failed,
+      unit: usage?.unit,
+      rows: usage?.rows.list.length,
+      since: usage?.since,
+      readAt: usage?.readAt,
+      callAt: usage?.callAt,
+      running: usage?.running.length,
+    });
+  }, [plan, limit, empty, failed, usage, version]);
 
   return (
     <Sheet title="Usage" onClose={onClose}>
@@ -47,7 +64,7 @@ export function UsageSheet({ data, providerId, onTurns, onClose }: {
           </div>
         )}
         <div className="usage-corner">
-          {!empty && usage?.unit !== "usd" && (
+          {!empty && usage && usage.unit !== "usd" && (
             <Options
               label="Limit"
               className="usage-plans"

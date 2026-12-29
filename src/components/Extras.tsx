@@ -28,6 +28,8 @@ export function Extras({
   const [own, setOwn] = useState<string[] | null>(extras[chosenBy] ?? null);
   const [open, setOpen] = useState(false);
   const saving = useRef(Promise.resolve());
+  const saveSeq = useRef(0);
+  const lastSaved = useRef<string[] | null>(extras[chosenBy] ?? null);
 
   useEffect(() => {
     let gone = false;
@@ -46,9 +48,19 @@ export function Extras({
   const on = all.filter((one) => ids.includes(one.id));
 
   function save(next: string[] | null) {
+    const seq = ++saveSeq.current;
     setOwn(next);
     // One at a time, so quick ticks are saved in the order they were made.
-    saving.current = saving.current.then(() => api.setExtras(chosenBy, next)).then(() => void onSaved()).catch((error: unknown) => onError(explain(error)));
+    saving.current = saving.current
+      .then(() => api.setExtras(chosenBy, next))
+      .then(async () => {
+        lastSaved.current = next;
+        await onSaved();
+      })
+      .catch((error: unknown) => {
+        if (saveSeq.current === seq) setOwn(lastSaved.current);
+        onError(explain(error));
+      });
   }
 
   const skills = on.filter((one) => one.kind === "skill").length;
@@ -84,7 +96,7 @@ export function Extras({
                     <input
                       type="checkbox"
                       checked={ids.includes(one.id)}
-                      onChange={(event) => save(event.target.checked ? [...ids, one.id] : ids.filter((id) => id !== one.id))}
+                      onChange={(event) => save(event.target.checked ? Array.from(new Set([...ids, one.id])) : ids.filter((id) => id !== one.id))}
                     />
                     <span className="grow">
                       <span className="block" style={{ fontWeight: 550 }}>

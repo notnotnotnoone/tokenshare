@@ -121,7 +121,10 @@ function portFromUrl(value: string): number {
   if (url.protocol !== "http:" || (url.hostname !== "127.0.0.1" && url.hostname !== "localhost")) {
     throw new UsageError(`error: --daemon-url must be an http://127.0.0.1:<port> address`);
   }
-  if (!url.port) throw new UsageError(`error: --daemon-url needs a port`);
+  if (!url.port) {
+    if (/:80(\/|$)/.test(value)) return 80;
+    throw new UsageError(`error: --daemon-url needs a port`);
+  }
   return parsePort(url.port, "--daemon-url <URL>");
 }
 
@@ -187,6 +190,7 @@ export function parseCli(argv: readonly string[]): Parsed {
     } else if (arg === "--data-dir") {
       let value: string;
       [value, i] = valueAfter(argv, i, "--data-dir");
+      if (!value.trim()) throw new UsageError("error: invalid value for '--data-dir <PATH>'");
       dataDir = value;
     } else if (arg === "--port") {
       let value: string;

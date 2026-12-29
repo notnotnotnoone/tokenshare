@@ -124,16 +124,17 @@ export class Meter {
 
   setModel(thread: string, model: unknown): void {
     // Only names that say their price tier; "default" would hide what the usage itself reports.
-    if (typeof model === "string" && /opus|sonnet|haiku/i.test(model)) this.#models.set(thread, model);
+    if (typeof model === "string" && /fable|mythos|opus|sonnet|haiku/i.test(model)) this.#models.set(thread, model);
     else this.#models.delete(thread);
   }
 
-  /** Notes the model from the reply that opened a thread. */
+  /** Notes the model from the reply that opened a thread or switched its model. Ignores replies that omit model info. */
   readModel(thread: string, result: unknown): void {
     const record = objectOf(result);
     const options = Array.isArray(record?.configOptions) ? record.configOptions.map(objectOf) : [];
     const option = options.find((one) => one?.category === "model" || one?.id === "model");
-    this.setModel(thread, objectOf(record?.models)?.currentModelId ?? option?.currentValue);
+    const found = objectOf(record?.models)?.currentModelId ?? option?.currentValue;
+    if (found !== undefined) this.setModel(thread, found);
   }
 
   /** Takes in a notification about `thread`. `running` is the turn under way there, if any. */
@@ -209,14 +210,23 @@ export class Meter {
   settle(thread: string, tally: Tally, response: unknown): Charge | null {
     const answered = response === null ? null : extractUsage(response, { model: this.#models.get(thread) });
     let usage = answered ?? tally.streamed;
-    const counted = cutShort(response) ? usageOfCalls(tally) : null;
+    // Use per-call counts on cut-short turns, or whenever the final reply omitted usage entirely.
+    const counted = cutShort(response) || !usage ? usageOfCalls(tally) : null;
     if (counted && (!usage || totalTokens(counted) > totalTokens(usage))) usage = counted;
     const estimate = usage?.estimatedUsd ?? 0;
     const ahead = this.#ahead.get(thread) ?? 0;
-    const rise = this.#riseSinceBilled(thread, estimate);
+    const hadTotal = this.#total.has(thread);
+    const hadBilled = this.#billed.has(thread);
+    const rise = this.#riseSinceBilled(thread);
     const estimatedUsd = rise === null ? estimate : Math.max(0, rise - ahead);
-    if (rise !== null) this.#ahead.delete(thread);
-    else if (counted && usage === counted) this.#ahead.set(thread, ahead + estimate);
+    if (rise !== null) {
+      const left = ahead - rise;
+      if (left > 0) this.#ahead.set(thread, left);
+      else this.#ahead.delete(thread);
+    } else if (counted && usage === counted && (!hadTotal || hadBilled)) {
+      // Only carry fallback cost forward when no cumulative total already absorbed this turn.
+      this.#ahead.set(thread, ahead + estimate);
+    }
     if (!usage && estimatedUsd === 0) return null;
     return {
       inputTokens: usage?.inputTokens ?? 0,
@@ -227,13 +237,13 @@ export class Meter {
   }
 
   /** How much the thread's own total went up, or null if it doesn't say. */
-  #riseSinceBilled(thread: string, estimate: number): number | null {
+  #riseSinceBilled(thread: string): number | null {
     const total = this.#total.get(thread);
     if (total === undefined) return null;
     const billed = this.#billed.get(thread);
     this.#billed.set(thread, total);
-    // A reloaded thread's total may include old turns, so the estimate is preferred just once.
-    if (billed === undefined) return estimate > 0 ? null : total;
+    // On a reloaded thread without a prior baseline, the cumulative total may include old sessions.
+    if (billed === undefined) return null;
     const since = total >= billed ? total - billed : total;
     return since > 0 ? since : null;
   }

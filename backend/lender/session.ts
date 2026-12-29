@@ -51,6 +51,7 @@ import {
 } from "../wire";
 import { admit, judgeNow, shareEnded } from "./admit";
 import { blockedFile, boxDir, boxEnv, claudeMeta, guardPrompt, guardWorks, hideCommands, makeBox, removeBox, stopOwnServer, type Guard } from "./box";
+import { stopProcessesIn } from "../git/run";
 import { chosenExtras, NO_EXTRAS, prepareExtras, type SessionExtras } from "./extras";
 import type { LiveTurns } from "./live";
 import { Meter, RAW_MESSAGE, type Charge, type Tally } from "./meter";
@@ -410,7 +411,7 @@ class LenderSession {
       this.#guard = guard;
     }
     try {
-      await makeBox(this.#box, this.#borrowerName);
+      await makeBox(this.#box, this.#borrowerName, this.#context.env ?? process.env);
       const env = boxEnv(this.#context.env ?? process.env, this.#box, kind);
       if (this.#guard) {
         // Going without them is better than not starting.
@@ -538,8 +539,8 @@ class LenderSession {
     if (this.#pump) {
       await within(this.#pump, 3_000, "The tool didn't finish reading").catch(() => {});
     }
-    await this.#work.catch(() => {});
-    await this.#packs;
+    await within(this.#work.catch(() => {}), 3_000, "Pending work didn't finish").catch(() => {});
+    await within(this.#packs.catch(() => {}), 3_000, "Pending packs didn't finish").catch(() => {});
     await this.#incoming?.inbox.drop();
     // A turn cut off by a crash or a closed connection still pays for what it streamed.
     for (const pending of [...this.#pending.values()]) {
@@ -551,7 +552,7 @@ class LenderSession {
     }
     await this.#readingBlocked;
     await closingCopies;
-    await removeBox(this.#box).catch((error) => this.#log.warn("Couldn't remove a session's temporary files", error));
+    await removeBox(this.#box, stopProcessesIn).catch((error) => this.#log.warn("Couldn't remove a session's temporary files", error));
     for (const name of this.#ownedNames) this.#store.foldersInUse.delete(name);
     this.#ownedNames.clear();
     this.#log.info(
@@ -915,14 +916,20 @@ class LenderSession {
   }
 
   /** Sends the commits a turn made straight back, ahead of the answer that names them. */
-  async #sendBack(name: string, oids: string[]): Promise<void> {
+  async #sendBack(name: string, oids: string[], onFirstChunk?: () => void): Promise<boolean> {
     const pack = await this.#copiesApi.packBack(name, oids);
-    if (!pack) return;
+    if (!pack) return false;
+    let sent = false;
     try {
       for await (const chunk of chunksOf(pack.path)) {
-        if (this.#closing) return;
+        if (this.#closing) return sent;
+        if (!sent) {
+          sent = true;
+          onFirstChunk?.();
+        }
         await this.#send({ type: "pack", total: pack.size, data: chunk.toString("base64") });
       }
+      return sent;
     } finally {
       await pack.remove();
     }
@@ -942,9 +949,10 @@ class LenderSession {
     const opening = !this.#copies.has(name);
     this.#projects.set(name, projectName(frame.gitRemoteUrl) ?? (shortName(frame.direct?.name ?? "") || null));
     this.#gitWorks = !!frame.git;
+    let tookCopy = false;
     try {
       await this.#takeCopy(name);
-      this.#synced.add(name);
+      tookCopy = true;
       const download = this.#copiesApi.prepare({
         name,
         remoteUrl: frame.gitRemoteUrl,
@@ -960,6 +968,7 @@ class LenderSession {
         } catch (error) {
           if (error instanceof OpeningTimeout) {
             // The download keeps going; the first prompt waits for it instead of starting over.
+            this.#synced.add(name);
             download.catch(() => {});
             return { type: "syncAck", ok: false, newCommitOid: null, error: error.message };
           }
@@ -968,8 +977,14 @@ class LenderSession {
       } else {
         await download;
       }
+      this.#synced.add(name);
       return { type: "syncAck", ok: true, newCommitOid: null, error: null };
     } catch (error) {
+      if (tookCopy && opening && !this.#unreturned.has(name)) {
+        const queued = this.#newNames.indexOf(name);
+        if (queued >= 0) this.#newNames.splice(queued, 1);
+        this.#releaseCopy(name);
+      }
       const why = error instanceof SyncError ? error.message : errorText(error);
       // Before the first message of a thread, there is no turn yet that this could have stopped.
       if (frame.acpSessionId !== null && !this.#closing) {
@@ -999,13 +1014,23 @@ class LenderSession {
     try {
       const oid = await this.#copiesApi.commit(name);
       let git: GitChange | null = null;
+      let sentAny = false;
       try {
         git = await this.#copiesApi.history(name);
-        await this.#sendBack(name, [...(oid ? [oid] : []), ...(git ? objectsOf(git) : [])]);
+        await this.#sendBack(name, [...(oid ? [oid] : []), ...(git ? objectsOf(git) : [])], () => {
+          sentAny = true;
+        });
       } catch (error) {
-        if (oid) await this.#sendBack(name, [oid]);
-        // The files are already on their way, and matter more.
-        return { type: "syncAck", ok: true, newCommitOid: oid, error: `your friend's Claude's commits and pushes couldn't be sent back (${errorText(error)})` };
+        // Only retry the snapshot alone if nothing was sent yet; a second pack on the same stream corrupts it.
+        if (oid && !sentAny) {
+          const retried = await this.#sendBack(name, [oid], () => {
+            sentAny = true;
+          }).catch(() => false);
+          if (retried) {
+            return { type: "syncAck", ok: true, newCommitOid: oid, error: `your friend's Claude's commits and pushes couldn't be sent back (${errorText(error)})` };
+          }
+        }
+        return { type: "syncAck", ok: false, newCommitOid: null, error: `your friend's changes couldn't be sent back (${errorText(error)})` };
       }
       if (git) this.#log.info(this.#note("Sending what was done in git", { branches: git.branches.length, tags: git.tags.length, pushes: git.pushes.length, unfinished: git.head === null }));
       return { type: "syncAck", ok: true, newCommitOid: oid, error: null, git };
@@ -1331,7 +1356,6 @@ class LenderSession {
         else this.#log.info(this.#note("Request answered", fields));
       }
       if (pending.method === "session/prompt" && pending.prompt) {
-        if (pending.thread) this.#meter.readModel(pending.thread, message.result);
         const why = await this.#finishPrompt(pending.prompt, message, true);
         if (why === "stoppedByYou") {
           const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `\n\n**TokenShare:** ${STOPPED}.\n\n` } };
@@ -1368,7 +1392,7 @@ class LenderSession {
           }
         }
         const name = pending.name ?? this.#folderOf(pending.thread);
-        if (name) this.#releaseCopy(name);
+        if (name && (pending.method === "session/delete" || !this.#unreturned.has(name))) this.#releaseCopy(name);
       }
     }
 

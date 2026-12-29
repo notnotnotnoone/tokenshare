@@ -237,16 +237,25 @@ async function readOptional(path: string, readErrorMessage: string): Promise<str
 
 async function acquireLock(lockPath: string): Promise<() => Promise<void>> {
   const deadline = Date.now() + LOCK_WAIT_MS;
+  const token = `${process.pid}-${Math.random().toString(36).slice(2)}-${Date.now()}`;
   for (let attempt = 0; ; attempt++) {
     try {
       const handle = await fs.open(lockPath, "wx", 0o600);
       try {
-        await handle.writeFile(`${process.pid}\n`);
-      } finally {
-        await handle.close();
-      }
-      return async () => {
+        await handle.writeFile(`${token}\n`);
+      } catch (error) {
+        await handle.close().catch(() => {});
         await fs.rm(lockPath, { force: true }).catch(() => {});
+        throw error;
+      }
+      await handle.close();
+      return async () => {
+        try {
+          const held = await fs.readFile(lockPath, "utf8");
+          if (held.trim() === token) await fs.rm(lockPath, { force: true }).catch(() => {});
+        } catch {
+          // Already removed.
+        }
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
@@ -258,8 +267,8 @@ async function acquireLock(lockPath: string): Promise<() => Promise<void>> {
           await fs.rm(lockPath, { force: true }).catch(() => {});
           continue;
         }
-      } catch {
-        continue;
+      } catch (statError) {
+        if ((statError as NodeJS.ErrnoException).code === "ENOENT") continue;
       }
       if (Date.now() >= deadline) {
         throw new Error("T3 Code's settings.json is being edited by another program; try again");

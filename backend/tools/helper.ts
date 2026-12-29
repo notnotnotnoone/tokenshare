@@ -280,9 +280,12 @@ async function withInstallLock<T>(options: ToolOptions, work: () => Promise<T>):
         const handle = await fs.open(lockPath, "wx");
         try {
           await handle.writeFile(`${process.pid} ${token}\n`);
-        } finally {
-          await handle.close();
+        } catch (writeError) {
+          await handle.close().catch(() => {});
+          await fs.rm(lockPath, { force: true }).catch(() => {});
+          throw writeError;
         }
+        await handle.close();
         break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -292,9 +295,11 @@ async function withInstallLock<T>(options: ToolOptions, work: () => Promise<T>):
             await fs.rm(lockPath, { force: true });
             continue;
           }
-        } catch {
-          await sleep(250);
-          continue;
+        } catch (statError) {
+          if ((statError as NodeJS.ErrnoException).code === "ENOENT") {
+            await sleep(250);
+            continue;
+          }
         }
         if (Date.now() - started > STALE_LOCK_MS) {
           throw new Error("Another TokenShare download is still running. Wait for it to finish and try again.");
@@ -302,9 +307,15 @@ async function withInstallLock<T>(options: ToolOptions, work: () => Promise<T>):
         await sleep(250);
       }
     }
+    const heartbeat = setInterval(() => {
+      const now = new Date();
+      void fs.utimes(lockPath, now, now).catch(() => {});
+    }, 60_000);
+    heartbeat.unref?.();
     try {
       return await work();
     } finally {
+      clearInterval(heartbeat);
       try {
         const said = await fs.readFile(lockPath, "utf8");
         if (said.includes(token)) await fs.rm(lockPath, { force: true });
@@ -340,12 +351,19 @@ export async function installClaudeHelper(options: ToolOptions): Promise<void> {
     await downloadHelper(options.dataDir, newest, options, node);
     // Signed out is fine here: the setup screen says how to fix that.
     const check = await checkHelper(options.dataDir, newest, options);
-    if (check.status !== "failed" || sameVersion(newest, FALLBACK_HELPER_VERSION)) {
+    if (check.status !== "failed") {
       await markHelperReady(options.dataDir, newest);
       return;
     }
+    if (sameVersion(newest, FALLBACK_HELPER_VERSION)) {
+      throw new Error(`Claude helper ${versionText(newest)} doesn't work${check.detail ? `: ${check.detail}` : ""}`);
+    }
     s.log.warn(`Claude helper ${versionText(newest)} doesn't work`, check.detail ?? undefined);
     await downloadHelper(options.dataDir, FALLBACK_HELPER_VERSION, options, node);
+    const fallbackCheck = await checkHelper(options.dataDir, FALLBACK_HELPER_VERSION, options);
+    if (fallbackCheck.status === "failed") {
+      throw new Error(`Claude helper ${versionText(FALLBACK_HELPER_VERSION)} doesn't work${fallbackCheck.detail ? `: ${fallbackCheck.detail}` : ""}`);
+    }
     await markHelperReady(options.dataDir, FALLBACK_HELPER_VERSION);
   });
 }

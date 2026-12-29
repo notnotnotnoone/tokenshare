@@ -74,7 +74,7 @@ function Asked({ ask, refresh, onError }: Shared & { ask: AskedForMore }) {
   const [text, setText] = useState(() => String(suggestMore(ask)));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const id = `more-${ask.grantId}`;
+  const id = `more-${ask.grantId}-${ask.peerId}`;
 
   async function answer(size: number | null) {
     setBusy(true);

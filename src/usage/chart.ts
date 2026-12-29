@@ -1,7 +1,10 @@
 // The chart itself: two canvases, the loop that moves them, and the mouse, touch and keys.
 // It only draws while something is moving. When all is still it sleeps until time has visibly passed.
 import { isFriend, type ActivityFilter } from "../lib/history";
+import { clientLog } from "../lib/log";
 import { onThemeChange } from "../lib/theme";
+
+const log = clientLog("usage-chart");
 import { DEPTH, fitCamera, HEIGHT, project, ray, type Camera, type Frame, type Vec } from "./camera";
 import { drawFlat, drawOverlay, flatX, FLAT_LEFT, FLAT_RIGHT, printFloor, type Shown } from "./draw";
 import { DAY, HOUR, HOUR_LEVEL, makeAxis, pickLevel, WEEK_LEVEL, YEAR, type Axis } from "./levels";
@@ -121,17 +124,19 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
   let sleep = 0;
   let last = 0;
   let disposed = false;
+  let drawFailed = false;
   let sent = "";
   let lastWant = "";
 
   try {
     renderer = createRenderer(picture, () => {
+      log.warn("Usage chart WebGL context lost, falling back to 2D");
       renderer?.dispose();
       renderer = null;
       setFlat(true);
     });
   } catch (error) {
-    console.warn(String(error));
+    log.warn("Usage chart WebGL unavailable, using 2D", undefined, error);
     flat = true;
   }
 
@@ -222,7 +227,7 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
 
   function frame(time: number) {
     raf = 0;
-    if (disposed || !data || !view || !theme || !size.width) return;
+    if (disposed || drawFailed || !data || !view || !theme || !size.width || !size.height) return;
     const raw = last ? time - last : 0;
     last = time;
     const now = Date.now();
@@ -266,10 +271,16 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
       }
       canvas.style.filter = flat && gray ? `saturate(${1 - gray})` : "";
     } catch (error) {
-      console.warn(String(error));
-      renderer?.dispose();
-      renderer = null;
-      setFlat(true);
+      if (!flat) {
+        log.warn("Usage chart 3D draw failed, falling back to 2D", undefined, error);
+        renderer?.dispose();
+        renderer = null;
+        setFlat(true);
+      } else {
+        drawFailed = true;
+        log.error("Usage chart 2D draw failed; stopping animation loop", undefined, error);
+        return;
+      }
     }
     emit(now);
     placeCard();
@@ -327,7 +338,10 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
 
   /** Where across the screen (0 to 1) a point is, measured along the front of the row. */
   function across(x: number, y: number): number {
-    if (flat || !camera) return (x - FLAT_LEFT) / (size.width - FLAT_LEFT - FLAT_RIGHT);
+    if (flat || !camera) {
+      const spanX = size.width - FLAT_LEFT - FLAT_RIGHT;
+      return spanX > 0 ? (x - FLAT_LEFT) / spanX : 0;
+    }
     const d = ray(camera, x, y, frameBox);
     const t = (DEPTH - camera.ro[2]) / d[2];
     return (camera.ro[0] + d[0] * t + HALF) / (2 * HALF);
@@ -352,7 +366,8 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
       let found: (typeof scene.rows)[number] | null = null;
       for (const row of scene.rows) if (Math.abs(row.x - at) < near) [near, found] = [Math.abs(row.x - at), row];
       const base = frameBox.bottom - 26;
-      if (found) return { i: found.i, k: slotAt(found.cell.shown, (base - y) / (base - frameBox.top)) };
+      const plot = base - frameBox.top;
+      if (found && plot > 0) return { i: found.i, k: slotAt(found.cell.shown, (base - y) / plot) };
     } else {
       const d: Vec = ray(camera, x, y, frameBox);
       let near = Infinity;
@@ -362,7 +377,7 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
       for (const row of scene.rows.slice(0, MAX_SHEETS)) {
         const t = (row.x - camera.ro[0]) / d[0];
         const h = camera.ro[1] + d[1] * t;
-        if (t < 0 || t > near || row.cell.up < 0.7 || h <= 0 || h >= HEIGHT || Math.abs(camera.ro[2] + d[2] * t) >= DEPTH) continue;
+        if (!Number.isFinite(t) || t < 0 || t > near || row.cell.up < 0.7 || h <= 0 || h >= HEIGHT || Math.abs(camera.ro[2] + d[2] * t) >= DEPTH) continue;
         const k = slotAt(row.cell.shown, h / HEIGHT);
         // Glass that can be seen comes before the empty space over a bar in front of it.
         if (k >= 0) [near, found] = [t, { i: row.i, k }];
@@ -477,7 +492,11 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
 
   on("pointerdown", (event) => {
     if (event.button > 0) return;
-    canvas.setPointerCapture(event.pointerId);
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic or cancelled pointer events may not be capturable.
+    }
     const [x, y] = where(event);
     if (!fingers.size) [downY, moved] = [y, false];
     else moved = true;
@@ -600,7 +619,17 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
       const totals = sums(next.rows, -Infinity, Infinity, (name) => index.get(name) ?? -1, who.length);
       const made = makeSlots(next.names, new Map(who.map((name, i) => [name, totals[i]])));
       // Keeps the order people already have, so nothing swaps places while you look.
-      const same = made.length === slots.length && made.every((slot) => slots.some((old) => old.key === slot.key && old.name === slot.name && old.members.length === slot.members.length));
+      const same =
+        made.length === slots.length &&
+        made.every((slot) =>
+          slots.some(
+            (old) =>
+              old.key === slot.key &&
+              old.name === slot.name &&
+              old.members.length === slot.members.length &&
+              old.members.every((m) => slot.members.includes(m)),
+          ),
+        );
       if (!same || !theme) {
         slots = made;
         slotOf = slotLookup(slots);

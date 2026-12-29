@@ -80,7 +80,7 @@ const aboutChat = z.object({
 
 interface Chat {
   about: z.infer<typeof aboutChat>;
-  running: ChatSummary["running"];
+  running: Map<string, NonNullable<ChatSummary["running"]>>;
   /** Null while it is only on disk. */
   open: { epoch: string; rev: number; items: Map<string, ChatItem> } | null;
   loading: Promise<void> | null;
@@ -95,7 +95,7 @@ interface Chat {
 
 const newChat = (about: Chat["about"], open: Chat["open"]): Chat => ({
   about,
-  running: null,
+  running: new Map(),
   open,
   loading: null,
   unsaved: new Set(),
@@ -166,8 +166,8 @@ export class Chats {
         timer.unref?.();
         chats.#timers.push(timer);
       };
-      every(SAVE_EVERY_MS, () => chats.save());
-      every(TIDY_EVERY_MS, () => chats.tidy());
+      every(SAVE_EVERY_MS, () => chats.save().catch((error) => chats.#log.warn("Couldn't save friends' chats", error)));
+      every(TIDY_EVERY_MS, () => chats.tidy().catch((error) => chats.#log.warn("Couldn't tidy friends' chats", error)));
     }
     return chats;
   }
@@ -186,9 +186,9 @@ export class Chats {
         this.#chats.set(name, newChat(about, null));
       } catch {
         unreadable++;
-        // It can't be shown, but it still must not outlive the others.
-        const { mtimeMs } = await fs.stat(folder).catch(() => ({ mtimeMs: 0 }));
-        if (this.#now() - mtimeMs > KEEP_DAYS * DAY_MS) await fs.rm(folder, { recursive: true, force: true }).catch(() => {});
+        // It can't be shown, but it still must not outlive the others. Skip transient stat errors.
+        const stat = await fs.stat(folder).catch(() => null);
+        if (stat && this.#now() - stat.mtimeMs > KEEP_DAYS * DAY_MS) await fs.rm(folder, { recursive: true, force: true }).catch(() => {});
       }
     }
     if (unreadable) this.#log.warn(`${unreadable} of friends' chats couldn't be read and were left out`);
@@ -216,7 +216,7 @@ export class Chats {
   async #remove(chat: Chat): Promise<void> {
     // At once, so nothing shows it while the files go.
     chat.gone = true;
-    chat.running = null;
+    chat.running.clear();
     chat.open = null;
     chat.unsaved.clear();
     this.#chats.delete(chat.about.id);
@@ -239,16 +239,17 @@ export class Chats {
     } else {
       const about = { id: randomHex(8), who, thread, name, tool, project, model, title: "", startedAt: now, updatedAt: now, turns: 0, usd: 0, bytes: 0 };
       chat = newChat(about, { epoch: randomHex(4), rev: 0, items: new Map() });
+      chat.usedAt = now;
       this.#chats.set(about.id, chat);
     }
     Object.assign(chat.about, { name, tool, project, model, updatedAt: now, turns: chat.about.turns + 1 });
-    chat.running = { turnId, at: now, usd: 0, now: "Starting" };
-    const turn = new ChatTurn(this.#book(chat), cleaner(roots), prompt);
+    chat.running.set(turnId, { turnId, at: now, usd: 0, now: "Starting" });
+    const turn = new ChatTurn(this.#book(chat, turnId), cleaner(roots), prompt);
     chat.about.title ||= titleOf(chat);
     return turn;
   }
 
-  #book(chat: Chat): TurnBook {
+  #book(chat: Chat, turnId: string): TurnBook {
     const stopped = () => chat.gone || !this.allows(chat.about.who);
     const full = () => chat.full || chat.about.bytes > this.#maxChat;
     return {
@@ -266,12 +267,13 @@ export class Chats {
       },
       keep: (picture) => (stopped() || full() ? null : this.#keepPicture(chat, picture)),
       progress: (doing, usd) => {
-        if (stopped() || !chat.running) return;
-        if (doing !== null) chat.running.now = doing;
-        if (usd !== undefined) chat.running.usd = usd;
+        const entry = chat.running.get(turnId);
+        if (stopped() || !entry) return;
+        if (doing !== null) entry.now = doing;
+        if (usd !== undefined) entry.usd = usd;
       },
       end: (usd) => {
-        chat.running = null;
+        chat.running.delete(turnId);
         if (stopped()) return;
         chat.about.usd += usd;
         chat.about.updatedAt = this.#now();
@@ -284,7 +286,7 @@ export class Chats {
     if (!chat.open) return;
     item.rev = ++chat.open.rev;
     chat.unsaved.add(item);
-    chat.about.updatedAt = this.#now();
+    chat.usedAt = chat.about.updatedAt = this.#now();
   }
 
   #keepPicture(chat: Chat, { type, data }: Picture): ChatPicture {
@@ -336,7 +338,10 @@ export class Chats {
     }
     const last = [...items.values()].at(-1);
     // Nothing is running that was only just read, so it was cut off by this computer.
-    if (last && last.kind !== "ended") items.set("cut", { id: "cut", at: last.at, rev: ++rev, kind: "ended", end: "failed", why: "appClosed", usd: 0, ms: 0 });
+    if (last && last.kind !== "ended") {
+      const cutId = `cut-${randomHex(4)}`;
+      items.set(cutId, { id: cutId, at: last.at, rev: ++rev, kind: "ended", end: "failed", why: "appClosed", usd: 0, ms: 0 });
+    }
     // Deleted while it was being read.
     if (!chat.gone) chat.open = { epoch: randomHex(4), rev, items };
   }
@@ -347,7 +352,7 @@ export class Chats {
       const now = this.#now();
       for (const chat of [...this.#chats.values()]) {
         await this.#saveOne(chat);
-        if (!chat.running && !chat.unsaved.size && now - chat.usedAt > FORGET_AFTER_MS) chat.open = null;
+        if (!chat.running.size && !chat.unsaved.size && now - chat.usedAt > FORGET_AFTER_MS) chat.open = null;
       }
     });
   }
@@ -357,6 +362,7 @@ export class Chats {
     const items = [...chat.unsaved];
     chat.unsaved.clear();
     chat.aboutChanged = false;
+    let appended = false;
     try {
       await fs.mkdir(this.#folder(chat), { recursive: true, mode: 0o700 });
       if (items.length) {
@@ -365,20 +371,23 @@ export class Chats {
         const size = Buffer.byteLength(lines);
         if (!chat.full && chat.open && chat.about.bytes + size > this.#maxChat) {
           // Most of it can be older versions of the same few items, which don't need keeping.
-          await this.#rewrite(chat, chat.open.items);
+          const before = chat.about.bytes;
+          const rewritten = await this.#rewrite(chat, chat.open.items);
+          chat.about.bytes = Math.max(0, chat.about.bytes + rewritten - before);
           // Rewriting a big one over and over would keep the disk busy, so then it stops here.
           chat.full = chat.about.bytes > this.#maxChat / 2;
         } else {
           await fs.appendFile(join(this.#folder(chat), "chat.jsonl"), lines, { mode: 0o600 });
           chat.about.bytes += size;
         }
+        appended = true;
       }
       if (chat.gone) return;
       await writeAtomic(join(this.#folder(chat), "about.json"), JSON.stringify(chat.about));
       this.#failing = false;
     } catch {
       if (chat.gone) return;
-      for (const item of items) chat.unsaved.add(item);
+      if (!appended) for (const item of items) chat.unsaved.add(item);
       chat.aboutChanged = true;
       if (!this.#failing) this.#log.warn("Couldn't save friends' chats");
       this.#failing = true;
@@ -388,14 +397,16 @@ export class Chats {
   /** Drops what is older than it may be, and the oldest chats if there is too much. */
   async tidy(): Promise<void> {
     const cutoff = this.#now() - KEEP_DAYS * DAY_MS;
-    const idle = () => [...this.#chats.values()].filter((chat) => !chat.running);
+    const idle = () => [...this.#chats.values()].filter((chat) => !chat.running.size);
     for (const chat of idle()) {
+      if (chat.running.size || chat.gone) continue;
       if (chat.about.updatedAt < cutoff) await this.#remove(chat);
       else if (chat.about.startedAt < cutoff) await this.#trim(chat, cutoff);
     }
     let total = [...this.#chats.values()].reduce((sum, chat) => sum + chat.about.bytes, 0);
     for (const chat of idle().sort((a, b) => a.about.updatedAt - b.about.updatedAt)) {
       if (total <= MAX_TOTAL) break;
+      if (chat.running.size || chat.gone) continue;
       total -= chat.about.bytes;
       await this.#remove(chat);
     }
@@ -405,25 +416,46 @@ export class Chats {
   async #trim(chat: Chat, cutoff: number): Promise<void> {
     await this.save();
     await this.#ready(chat);
-    if (!chat.open || chat.running || chat.gone) return;
+    if (!chat.open || chat.running.size || chat.gone) return;
     const kept = [...chat.open.items.values()].filter((item) => item.at >= cutoff);
     if (!kept.length) return this.#remove(chat);
-    chat.open.items = new Map(kept.map((item) => [item.id, item]));
-    // Whoever is looking has to take in all of it again.
-    chat.open.epoch = randomHex(4);
-    Object.assign(chat.about, { startedAt: kept[0].at, title: titleOf(chat), turns: kept.filter((item) => item.kind === "ended").length });
-    const { items } = chat.open;
     await this.#queue(async () => {
-      if (chat.gone) return;
-      await this.#rewrite(chat, items);
+      if (!chat.open || chat.running.size || chat.gone) return;
+      const keptNow = [...chat.open.items.values()].filter((item) => item.at >= cutoff);
+      if (!keptNow.length) return;
+      const nextItems = new Map(keptNow.map((item) => [item.id, item]));
+      const nextEpoch = randomHex(4);
+      const firstAsked = keptNow.find((item) => item.kind === "asked");
+      const firstLine = firstAsked?.kind === "asked" ? firstAsked.text.split("\n").find((one) => one.trim())?.trim() ?? "" : "";
+      const nextTitle = firstAsked?.kind === "asked"
+        ? firstLine
+          ? firstLine.length > 120
+            ? `${firstLine.slice(0, 119).trimEnd()}…`
+            : firstLine
+          : firstAsked.pictures.length
+            ? "A picture"
+            : "Untitled chat"
+        : "Untitled chat";
+      const nextAbout = {
+        ...chat.about,
+        startedAt: keptNow[0].at,
+        title: nextTitle,
+        turns: keptNow.filter((item) => item.kind === "ended").length,
+      };
+      const beforeBytes = chat.about.bytes;
+      const rewrittenBytes = await this.#rewrite(chat, nextItems);
+      const nextBytes = Math.max(0, chat.about.bytes + rewrittenBytes - beforeBytes);
+      nextAbout.bytes = nextBytes;
+      await writeAtomic(join(this.#folder(chat), "about.json"), JSON.stringify(nextAbout));
+      chat.open.items = nextItems;
+      chat.open.epoch = nextEpoch;
+      chat.about = nextAbout;
       chat.full = false;
-      await writeAtomic(join(this.#folder(chat), "about.json"), JSON.stringify(chat.about));
     }).catch(() => this.#log.warn("Couldn't take the old part out of a friend's chat"));
   }
 
   /** Writes a chat's file again with only what `items` has now, and drops pictures none of them show. */
-  async #rewrite(chat: Chat, items: ReadonlyMap<string, ChatItem>): Promise<void> {
-    const before = chat.about.bytes;
+  async #rewrite(chat: Chat, items: ReadonlyMap<string, ChatItem>): Promise<number> {
     const all = [...items.values()];
     const lines = `${all.map((item) => JSON.stringify(item)).join("\n")}\n`;
     const known = new Set(all.flatMap((item) => ("pictures" in item ? item.pictures : [])).map((one) => one.id + extensionOf(one.type as PictureType)));
@@ -431,18 +463,24 @@ export class Chats {
     const folder = join(this.#folder(chat), "pictures");
     let bytes = Buffer.byteLength(lines);
     for (const name of await fs.readdir(folder).catch(() => [] as string[])) {
-      if (known.has(name)) bytes += (await fs.stat(join(folder, name))).size;
-      else await fs.rm(join(folder, name), { force: true });
+      if (known.has(name)) {
+        const stat = await fs.stat(join(folder, name)).catch(() => null);
+        if (stat) bytes += stat.size;
+      } else {
+        await fs.rm(join(folder, name), { force: true }).catch(() => {});
+      }
     }
-    // Pictures that came in meanwhile stay counted.
-    chat.about.bytes = Math.max(0, chat.about.bytes + bytes - before);
+    return bytes;
   }
 
   /* Looking at them */
 
   #summary({ about, running }: Chat): ChatSummary {
     const { thread: _thread, bytes: _bytes, ...rest } = about;
-    return { ...rest, usd: about.usd + (running?.usd ?? 0), running: running && { ...running } };
+    const live = [...running.values()];
+    const usd = live.reduce((sum, one) => sum + one.usd, 0);
+    const latest = live.at(-1) ?? null;
+    return { ...rest, usd: about.usd + usd, running: latest && { ...latest } };
   }
 
   /** Running ones first, then the newest. */
@@ -454,7 +492,7 @@ export class Chats {
 
   /** The chat a running turn is in. */
   withTurn(turnId: string): ChatSummary | null {
-    const chat = [...this.#chats.values()].find((one) => one.running?.turnId === turnId);
+    const chat = [...this.#chats.values()].find((one) => one.running.has(turnId));
     return chat ? this.#summary(chat) : null;
   }
 

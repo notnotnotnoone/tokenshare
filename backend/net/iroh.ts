@@ -1,7 +1,7 @@
 // The network over iroh: direct connections between friends' computers, with a relay as fallback.
 import { Endpoint, EndpointAddr, EndpointId, SecretKey, Signature, type BiStream, type Connection } from "@number0/iroh";
 import type { Log } from "../log";
-import { errorText, sleep, withTimeout } from "../util";
+import { errorText, withTimeout } from "../util";
 import type { Channel, Network, PeerAddr } from "./channel";
 import { LineBuffer } from "./lines";
 
@@ -31,6 +31,7 @@ class IrohChannel implements Channel {
   #sending: Promise<void> = Promise.resolve();
   #ended = false;
   #closed = false;
+  #closing: Promise<void> | null = null;
 
   constructor(
     private conn: Connection,
@@ -41,8 +42,10 @@ class IrohChannel implements Channel {
 
   send(message: unknown): Promise<void> {
     const line = Buffer.from(JSON.stringify(message) + "\n");
-    this.#sending = this.#sending.then(() => this.stream.send.writeAll(line));
-    return this.#sending;
+    const next = this.#sending.then(() => this.stream.send.writeAll(line));
+    // One failed write must not permanently poison the queue for later calls/close.
+    this.#sending = next.catch(() => {});
+    return next;
   }
 
   async receive(maxBytes: number): Promise<unknown> {
@@ -63,18 +66,39 @@ class IrohChannel implements Channel {
     }
   }
 
-  async close(): Promise<void> {
-    if (this.#closed) return;
-    try {
-      await this.#sending;
-      await this.stream.send.finish();
-      // Closing straight away would drop what hasn't arrived yet.
-      await Promise.race([this.stream.send.stopped(), this.conn.closed(), sleep(2000)]);
-    } catch {
-      // The other side has already gone.
-    }
-    this.#closed = true;
-    this.conn.close(0n, Buffer.from("done"));
+  close(): Promise<void> {
+    return (this.#closing ??= (async () => {
+      try {
+        let sendTimer: NodeJS.Timeout | undefined;
+        try {
+          await Promise.race([
+            this.#sending,
+            new Promise<void>((resolve) => {
+              sendTimer = setTimeout(resolve, 2000);
+              sendTimer.unref?.();
+            }),
+          ]);
+        } finally {
+          if (sendTimer) clearTimeout(sendTimer);
+        }
+        await this.stream.send.finish();
+        // Closing straight away would drop what hasn't arrived yet.
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          const wait = new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 2000);
+            timer.unref?.();
+          });
+          await Promise.race([this.stream.send.stopped(), this.conn.closed(), wait]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      } catch {
+        // The other side has already gone.
+      }
+      this.#closed = true;
+      this.conn.close(0n, Buffer.from("done"));
+    })());
   }
 
   isRelayed(): boolean {
@@ -101,16 +125,25 @@ export async function startIroh({ secretKey, protocols, log }: IrohOptions): Pro
     next: NonNullable<Awaited<ReturnType<Endpoint["acceptNext"]>>>,
     handlers: Record<string, (channel: Channel) => Promise<void>>,
   ) => {
-    const { conn, stream } = await withTimeout(
-      (async () => {
-        const conn = await (await next.accept()).connect();
-        return { conn, stream: await conn.acceptBi() };
-      })(),
-      HANDSHAKE_MS,
-      "A connection never got going",
-    );
-    const handler = handlers[Buffer.from(conn.alpn()).toString()];
-    const channel = new IrohChannel(conn, stream);
+    let conn: Connection | null = null;
+    let stream: BiStream;
+    const handshake = (async () => {
+      conn = await (await next.accept()).connect();
+      return { conn, stream: await conn.acceptBi() };
+    })();
+    try {
+      const done = await withTimeout(handshake, HANDSHAKE_MS, "A connection never got going");
+      conn = done.conn;
+      stream = done.stream;
+    } catch (error) {
+      if (conn) (conn as Connection).close(0n, Buffer.from("timeout"));
+      else handshake.then(({ conn: late }) => late.close(0n, Buffer.from("timeout"))).catch(() => {});
+      throw error;
+    }
+    if (!conn) throw new Error("A connection never got going");
+    const active: Connection = conn;
+    const handler = handlers[Buffer.from(active.alpn()).toString()];
+    const channel = new IrohChannel(active, stream);
     try {
       if (handler) await handler(channel);
     } finally {
@@ -126,20 +159,22 @@ export async function startIroh({ secretKey, protocols, log }: IrohOptions): Pro
     },
     async connect(to, protocol, timeoutMs = HANDSHAKE_MS) {
       const addr = new EndpointAddr(EndpointId.fromString(to.id), to.relayUrl, to.directAddrs);
+      let conn: Connection | null = null;
       const opening = (async () => {
-        const conn = await endpoint.connect(addr, Buffer.from(protocol));
+        conn = await endpoint.connect(addr, Buffer.from(protocol));
         return new IrohChannel(conn, await conn.openBi());
       })();
       try {
         return await withTimeout(opening, timeoutMs, "Couldn't reach the other computer in time");
       } catch (error) {
-        // A connection that arrives after we gave up must not stay open.
+        // A connection that arrives or stalls after we gave up must not stay open.
+        if (conn) (conn as Connection).close(0n, Buffer.from("timeout"));
         opening.then((channel) => channel.close()).catch(() => {});
         throw error;
       }
     },
     listen(handlers) {
-      const failed = new Map<string, number>();
+      const failed = new Map<string, { at: number; suppressed: number }>();
       void (async () => {
         while (!closed) {
           const next = await endpoint.acceptNext();
@@ -157,12 +192,18 @@ export async function startIroh({ secretKey, protocols, log }: IrohOptions): Pro
             .catch(() => {})
             .then(() => answer(next, handlers))
             .catch((error) => {
-              // Strangers and relays try over and over. Saying it once an hour is enough.
+              // Strangers and relays try over and over. Saying it once an hour (with count) is enough.
               const why = errorText(error);
-              if (Date.now() - (failed.get(why) ?? -Infinity) < SAME_FAILURE_MS) return;
+              const now = Date.now();
+              const prev = failed.get(why);
+              if (prev && now - prev.at < SAME_FAILURE_MS) {
+                prev.suppressed++;
+                return;
+              }
+              const extra = prev?.suppressed ? ` (${prev.suppressed} more in the last hour)` : "";
               if (failed.size >= MAX_INCOMING) failed.clear();
-              failed.set(why, Date.now());
-              log.warn(`A connection from a peer failed (from ${from})`, error);
+              failed.set(why, { at: now, suppressed: 0 });
+              log.warn(`A connection from a peer failed (from ${from})${extra}`, error);
             })
             .finally(() => (incoming -= 1));
         }

@@ -141,6 +141,7 @@ async function answerSquad(
     return refusal("badRequest", "TokenShare couldn't check who you are in that squad.");
   }
   const known = memberOf(squad, peerId);
+  const previousKnown = known ? { ...known } : null;
   if (known?.left && !claim.left) {
     // Their own goodbye stands until they sign something newer. One that was only guessed at
     // (see markGone) gives way to their own word.
@@ -156,6 +157,7 @@ async function answerSquad(
   changed = mergeSquad(squad, network.id, members, now) || changed;
   const gone = memberOf(squad, peerId)?.left === true;
   if (!gone && !isMember(squad, peerId)) {
+    if (previousKnown) squad.members[peerId] = previousKnown;
     return refusal("other", "That squad has no room for you, or your computer's clock is wrong.");
   }
   if (!gone) {

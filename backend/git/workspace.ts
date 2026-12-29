@@ -113,8 +113,9 @@ export async function openWorkspace(
     if (!same) {
       await removeFolder(dir);
       await fs.mkdir(dir, { recursive: true });
+      const format = head.length === 64 ? "sha256" : "sha1";
       for (const made of [origin, own]) {
-        await gitAt([], options, signal)(["init", "--quiet", "--bare", "--template=", made]);
+        await gitAt([], options, signal)(["init", "--quiet", "--bare", "--template=", `--object-format=${format}`, made]);
         await fs.mkdir(join(made, "objects", "info"), { recursive: true });
         await fs.writeFile(join(made, "objects", "info", "alternates"), shares);
         if (shallow.length) await fs.writeFile(join(made, "shallow"), shallow.map((oid) => `${oid}\n`).join(""));
@@ -163,7 +164,8 @@ export async function openWorkspace(
     // Uncommitted work shows as such: the files are there, the index is still on their commit.
     await git([`--work-tree=${folder}`, "read-tree", "--reset", head]);
   };
-  await open().catch(async () => {
+  await open().catch(async (error) => {
+    if (signal?.aborted) throw error;
     // Whatever the tool left there, a new one has none of it.
     await removeFolder(dir);
     await open();

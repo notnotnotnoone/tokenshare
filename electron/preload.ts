@@ -5,6 +5,7 @@ import type { NoticeAbout } from "../src/types";
 
 const IPC_CHANNEL = "tokenshare:invoke";
 const NOTICE_CHANNEL = "tokenshare:notice";
+const LOG_CHANNEL = "tokenshare:client-log";
 
 type Reply = Awaited<ReturnType<DesktopBridge["invoke"]>>;
 
@@ -22,6 +23,13 @@ const bridge: DesktopBridge = {
       return { ok: false, error: "TokenShare gave an unexpected answer." };
     } catch {
       return { ok: false, error: "TokenShare couldn't answer that request. Try again in a moment." };
+    }
+  },
+  log(entries) {
+    try {
+      ipcRenderer.send(LOG_CHANNEL, entries);
+    } catch {
+      // Never break the UI because logging failed.
     }
   },
   onNotice(open) {

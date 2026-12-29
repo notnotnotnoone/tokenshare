@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { UpdateOffer } from "../types";
 import { api, explain } from "./api";
+import { clientLog } from "./log";
+
+const log = clientLog("update");
 
 const CHECK_EVERY = 6 * 60 * 60 * 1000;
 
@@ -13,7 +16,9 @@ export function useUpdate() {
   const [problem, setProblem] = useState("");
 
   const look = useCallback(async () => {
-    setOffer(await api.checkUpdate());
+    const next = await api.checkUpdate();
+    if (next) log.info("Update available", { version: next.version });
+    setOffer(next);
     setChecked(true);
   }, []);
 
@@ -31,8 +36,10 @@ export function useUpdate() {
     try {
       await look();
     } catch (error) {
+      const message = explain(error);
+      log.warn("Update check failed", { message }, error);
       setChecked(false);
-      setProblem(explain(error));
+      setProblem(message);
     } finally {
       setChecking(false);
     }
@@ -40,12 +47,15 @@ export function useUpdate() {
 
   /** The app closes and reopens when this works. */
   async function install() {
+    log.info("Installing update", { version: offer?.version });
     setProblem("");
     setInstalling(true);
     try {
       await api.installUpdate();
     } catch (error) {
-      setProblem(explain(error));
+      const message = explain(error);
+      log.error("Update install failed", { message }, error);
+      setProblem(message);
     } finally {
       setInstalling(false);
     }

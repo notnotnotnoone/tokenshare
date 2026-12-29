@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { clientLog } from "../lib/log";
 import { countdown, floorRange, isQuotaStale, isRefused, percentText, planWindow, quotaTools, readBy, readByShort, remainingOn, windowName } from "../lib/model";
 import { lastsText, limitBars, limitsNow, promiseWarning, totalOf, type Bar, type LimitNow } from "../lib/promised";
 import type { DashboardSnapshot, ProviderQuota } from "../types";
 import { Options } from "./ui";
 
+const log = clientLog("quota-tile");
 const BARS = 50;
 
 export function QuotaStrip({
@@ -73,7 +75,7 @@ function WindowRow({ limit, stale, now, first }: { limit: LimitNow; stale: boole
       <span className="muted">{reset}</span>
       <div className="meter" aria-hidden="true">
         {bars.map((bar, i) => (
-          <i key={i} className={bar.kind} style={"color" in bar ? bar.color : undefined} />
+          <i key={i} className={bar.kind} style={left === null ? { opacity: 0.35 } : "color" in bar ? bar.color : undefined} />
         ))}
       </div>
       {left !== null && !stale && !fresh && <p className={`lasts ${pace?.status === "runsOut" ? "soon" : ""}`}>{lastsText(pace, resetsAt, now)}</p>}
@@ -118,7 +120,7 @@ function Windows({ data, providerId, quota, stale, now, onSplit }: { data: Dashb
           {warning}
         </p>
       )}
-      {stale && !warning && (
+      {stale && (
         <p className="muted text-[12px]" role="status">
           Reading is stale — open T3 Code to refresh.
         </p>
@@ -146,11 +148,14 @@ function Windows({ data, providerId, quota, stale, now, onSplit }: { data: Dashb
               Promised, but used
             </span>
           )}
-          {others.map((w) => (
-            <span key={w.id}>
-              {w.label.replace(/^.*· /, "")} {Math.max(0, Math.round(100 - w.usedPercent))}% left
-            </span>
-          ))}
+          {!stale &&
+            others
+              .filter((w) => !w.resetsAt || Date.parse(w.resetsAt) > now)
+              .map((w) => (
+                <span key={w.id}>
+                  {w.label.replace(/^.*· /, "")} {Math.max(0, Math.round(100 - w.usedPercent))}% left
+                </span>
+              ))}
           {guarded > 0 && <span>Some friends stop at {high}%</span>}
         </p>
         <button type="button" className="btn flex-none" onClick={onSplit}>
@@ -202,9 +207,20 @@ export function QuotaTile({
 
   const tools = quotaTools(data, now);
   const tool = tools.find((t) => t.id === picked) ?? tools[0];
-  if (!tool) return null;
-  const quota = data.providerQuotas[tool.id];
+  const quota = tool ? data.providerQuotas[tool.id] : undefined;
   const stale = quota ? isQuotaStale(quota, now) : false;
+  const lastState = useRef("");
+  useEffect(() => {
+    if (!tool) return;
+    const windows = quota?.windows.map((w) => `${w.id}:${w.usedPercent}%`).join(",") ?? "manual";
+    const err = data.quotaErrors?.[tool.id] ?? "";
+    const sig = `${tool.id}|${quota?.source ?? "manual"}|stale=${stale}|rem=${quota?.remainingPct ?? data.lenderRemainingPct ?? "null"}|${windows}|err=${err}`;
+    if (sig !== lastState.current) {
+      lastState.current = sig;
+      log.info("Quota tile state", { tool: tool.id, source: quota?.source ?? "manual", stale, remaining: quota?.remainingPct ?? data.lenderRemainingPct, windows, error: err || undefined });
+    }
+  }, [tool?.id, quota, stale, data.lenderRemainingPct, data.quotaErrors]);
+  if (!tool) return null;
   const known = quota ? quota.remainingPct : (draft ?? remainingOn(data, tool.id));
   const value = Math.round(known ?? 50);
   const fullSource = quota ? readBy(quota, tool.displayName, now) : "Set by you, not measured";
@@ -275,6 +291,7 @@ export function QuotaTile({
             </div>
           </div>
           <QuotaStrip value={value} low={low} high={high} unknown={known === null} onChange={change} />
+          {data.quotaErrors?.[tool.id] && <p className="mt-2" style={{ color: "var(--bad)" }}>{data.quotaErrors[tool.id]}</p>}
         </>
       )}
     </section>

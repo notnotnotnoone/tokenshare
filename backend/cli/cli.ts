@@ -329,12 +329,14 @@ async function runSetup(command: Extract<Command, { kind: "setup" }>, ctx: Conte
     }
     if (goal !== "share") {
       const saved = await savedState(ctx.dataDir);
-      if (saved.ok) {
+      if (!saved.ok) {
+        problems.push(saved.error);
+      } else {
         const entries = t3Entries(saved.state, ctx.now());
         const port = ctx.port ?? saved.state.daemonPort;
         try {
-          const needed =
-            entries.length > 0 || (await inspectT3(defaultT3SettingsPath(ctx.env), [], connectorPath(ctx), port)).leftover.length > 0;
+          const found = await inspectT3(defaultT3SettingsPath(ctx.env), entries, connectorPath(ctx), port);
+          const needed = entries.length > 0 || found.leftover.length > 0 || found.missing.length > 0 || found.outdated.length > 0 || found.usageConnected;
           if (needed) await askHost(host, "repairT3", {}, ctx);
         } catch (error) {
           problems.push(errorDetail(error));

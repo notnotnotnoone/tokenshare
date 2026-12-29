@@ -19,7 +19,8 @@ import { VERSION } from "./doctor";
 import { OwnTurns } from "./history/own";
 import { History } from "./history/store";
 import type { Backend, BackendOptions, Notice } from "./host";
-import { clearBoxes } from "./lender/box";
+import { clearBoxes, listOldBoxes } from "./lender/box";
+import { stopProcessesIn } from "./git/run";
 import { LiveTurns } from "./lender/live";
 import { PromiseWatch } from "./lender/promises";
 import { closeSessions } from "./lender/session";
@@ -128,7 +129,17 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
         protocols: [ALPN_ACP, ALPN_CONTROL],
         log,
       }));
-    await clearBoxes(dataDir).catch((error) => log.warn("Couldn't clear old sessions' temporary files", error));
+    const oldBoxes = await listOldBoxes(dataDir);
+    if (background) {
+      if (oldBoxes.length) {
+        log.info("Clearing old session boxes in background" + details({ count: oldBoxes.length }));
+        void clearBoxes(dataDir, oldBoxes, stopProcessesIn).catch((error) =>
+          log.warn("Couldn't clear old sessions' temporary files", error),
+        );
+      }
+    } else {
+      await clearBoxes(dataDir, oldBoxes).catch((error) => log.warn("Couldn't clear old sessions' temporary files", error));
+    }
     await prunePictures(dataDir, now()).catch(() => log.warn("Couldn't clear old pictures"));
     history = await History.open(dataDir, { log, now, background });
     chats = await Chats.open(dataDir, { log, now, background });
@@ -162,6 +173,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
     const turns = new Turns({
       readings: store.quotaReadings,
       ownCost: (providerId, from, to) => ownUses(providerId, from, to)?.reduce((sum, one) => sum + one.usd, 0) ?? null,
+      log,
     });
     const quota = new QuotaReader({
       run: defaultRun,
@@ -174,14 +186,14 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
     const sink = {
       readings: store.quotaReadings,
       take: async (providerId: string, reading: QuotaReading): Promise<boolean> => {
-        await ownCost.refresh();
+        const isClaude = store!.state.localProviders.find((one) => one.id === providerId)?.kind === "claudeCode";
+        if (isClaude) await ownCost.refresh();
         const { issuedGrants } = store!.state;
         const before = turns.reading(providerId);
         const readAt = Date.parse(reading.checkedAt);
         const parts = turns.countTurns(providerId, readAt);
         const charged = chargedSoFar(issuedGrants);
         const changed = turns.takeReading(providerId, reading, store!.state.issuedGrants, now());
-        store!.quotaReadings.set(providerId, reading);
         past.takeReading(providerId, reading, (from, to) => ownUses(providerId, from, to));
         const line = describeReading(providerId, before, reading, parts, charged, issuedGrants);
         if (line) log.info(line);

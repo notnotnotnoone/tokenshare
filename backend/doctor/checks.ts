@@ -34,6 +34,9 @@ export function logPath(dataDir: string): string {
 function registerStateSecrets(state: PersistedState): void {
   for (const grant of state.issuedGrants) registerSecret(grant.secret);
   for (const borrowed of state.borrowedGrants) registerSecret(borrowed.ticket.secret);
+  for (const offer of state.offers) {
+    for (const { ticket } of offer.items) registerSecret(ticket.secret);
+  }
   for (const squad of state.squads) {
     registerSecret(squad.secret);
     for (const member of Object.values(squad.members)) {
@@ -410,7 +413,8 @@ async function t3Check(paths: Paths, platform: NodeJS.Platform): Promise<Check> 
       const file = join(folder, "server-runtime.json");
       const stat = await fs.stat(file);
       if (stat.isFile() && stat.size <= 256 * 1024) {
-        const parsed = runtimeSchema.safeParse(JSON.parse(await fs.readFile(file, "utf8")));
+        const text = (await fs.readFile(file, "utf8")).replace(/^\uFEFF/, "");
+        const parsed = runtimeSchema.safeParse(JSON.parse(text));
         if (parsed.success) runtime = parsed.data;
       }
     }
@@ -706,15 +710,18 @@ export async function tryBorrowed(
       break;
     default: {
       const why = (tried.detail ?? "").split(/\r?\n\s*\r?\n/)[0] ?? "";
+      const localProblem =
+        /tokenshare isn'?t running|restart tokenshare|connector is missing|127\.0\.0\.1|localhost/i.test(why);
       const theirs =
-        options.friendSide === true ||
-        /on your friend'?s computer/i.test(why) ||
-        /can'?t reach|couldn'?t reach|no answer|timed?\s*out|timeout|econnrefused|econnreset|enotfound/i.test(why) ||
-        /your friend (has|stopped|paused|shared|can'?t)/i.test(why) ||
-        /you'?ve used what your friend shared/i.test(why) ||
-        /nobody (else )?in .*(has put|is online)/i.test(why) ||
-        /invalid grant or secret/i.test(why) ||
-        /connection to your friend/i.test(why);
+        !localProblem &&
+        (options.friendSide === true ||
+          /on your friend'?s computer/i.test(why) ||
+          /can'?t reach|couldn'?t reach|no answer|timed?\s*out|timeout|econnrefused|econnreset|enotfound/i.test(why) ||
+          /your friend (has|stopped|paused|shared|can'?t)/i.test(why) ||
+          /you'?ve used what your friend shared/i.test(why) ||
+          /nobody (else )?in .*(has put|is online)/i.test(why) ||
+          /invalid grant or secret/i.test(why) ||
+          /connection to your friend/i.test(why));
       status = theirs ? "friend" : "fail";
       detail = why || tried.detail || "It started but didn't open a session.";
     }

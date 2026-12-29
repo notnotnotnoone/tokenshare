@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { ratesForModel } from "../acp/messages";
 import { copiesDir } from "../git/sync";
-import { silentLog, type Log } from "../log";
+import { details, silentLog, type Log } from "../log";
 import { errorText, serial } from "../util";
 
 /** The weekly limit is the longest that is ever looked back on. */
@@ -95,10 +95,16 @@ export class OwnCost {
   /** Reads what was written since last time. Never fails: without it, only what friends spent is known. */
   refresh(): Promise<void> {
     return this.#queue(async () => {
+      const wasKnown = this.#known;
+      const before = this.#uses.size;
+      const started = this.#now();
       try {
         await this.#refresh();
         this.#known = true;
         this.#failing = false;
+        if (!wasKnown || this.#uses.size !== before) {
+          this.#log.info("Refreshed own Claude Code cost" + details({ uses: this.#uses.size, delta: this.#uses.size - before, files: this.#read.size, ms: this.#now() - started }));
+        }
       } catch (error) {
         this.#known = false;
         const missing = (error as NodeJS.ErrnoException).code === "ENOENT";

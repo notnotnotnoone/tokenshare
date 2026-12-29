@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LocalProvider, Setup, ToolCheck } from "../types";
 import { api, explain } from "./api";
+import { clientLog } from "./log";
+
+const log = clientLog("setup");
 
 /** Size of the Claude Code add-on, as installed. */
 export const DOWNLOAD = "380 MB";
@@ -35,7 +38,9 @@ export function useSetup() {
       setSetupError(null);
       return next;
     } catch (error) {
-      setSetupError(explain(error));
+      const message = explain(error);
+      log.warn("Setup load failed", { message }, error);
+      setSetupError(message);
       throw error;
     }
   }, []);
@@ -60,14 +65,19 @@ export function useSetup() {
           current = await load().catch(() => null);
         }
         if (current?.tools.find((t) => t.id === id)?.needsDownload) {
+          log.info("Installing Claude helper", { id });
           stage("downloading");
           await api.installClaudeHelper();
         }
+        log.info("Testing tool", { id });
         stage("testing");
         const check = await api.testTool(id);
+        log.info("Tool test finished", { id, status: check.status, detail: check.detail ?? undefined });
         return check.status === "ready";
       } catch (error) {
-        setFailures((all) => ({ ...all, [id]: explain(error) }));
+        const message = explain(error);
+        log.warn("Tool prepare failed", { id, message }, error);
+        setFailures((all) => ({ ...all, [id]: message }));
         return false;
       } finally {
         await load().catch(() => {});

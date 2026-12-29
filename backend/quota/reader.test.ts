@@ -374,9 +374,10 @@ describe("QuotaReader", () => {
       squadId: null,
     };
     const grants = [grant];
+    let now = clock;
     const sink: QuotaSink = {
       readings,
-      take: (providerId, reading) => turns.takeReading(providerId, reading, grants, clock),
+      take: (providerId, reading) => turns.takeReading(providerId, reading, grants, now),
     };
     await reader.refresh([provider()], sink, { now: clock });
 
@@ -384,6 +385,7 @@ describe("QuotaReader", () => {
     turns.endTurn(turn, 2.0, clock);
     // Next snapshot is 14 minutes later with 22% more used.
     const later = Date.parse("2026-01-01T11:04:00Z");
+    now = later;
     writeFileSync(
       join(cacheDir, "claudeAgent.json"),
       JSON.stringify(snapshot("claudeAgent", "claudeAgent", "2026-01-01T11:04:00Z", 32)),

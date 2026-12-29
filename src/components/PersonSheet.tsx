@@ -121,7 +121,7 @@ export function PersonSheet({
       )}
 
       {(onShare || gets.length > 0) && (
-        <Extras who={everyone ? "everyone" : name} chosenBy={person.key} extras={extras} group={group} onSaved={onExtras} onError={setProblem} />
+        <Extras key={person.key} who={everyone ? "everyone" : name} chosenBy={person.key} extras={extras} group={group} onSaved={onExtras} onError={setProblem} />
       )}
 
       <Problem agentGoal="share" onError={setProblem}>
@@ -171,6 +171,7 @@ function Given({
       await onStop(f.id);
     } catch (error) {
       onError(explain(error));
+    } finally {
       setBusy(false);
     }
   }

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ChevronRight } from "lucide-react";
 import { explain, type AddProviderInput } from "../lib/api";
+import { isQuotaStale } from "../lib/model";
 import { DOWNLOAD, type SetupTools } from "../lib/useSetup";
 import { setTheme, useTheme } from "../lib/theme";
 import type { AppUpdate } from "../lib/useUpdate";
@@ -205,7 +206,11 @@ export function SettingsSheet({
                 </p>
               </div>
               <span className="muted text-[13px]">
-                {data.providerQuotas[p.id] ? `${Math.round(data.providerQuotas[p.id].remainingPct)}% left` : "Set by hand"}
+                {data.providerQuotas[p.id]
+                  ? isQuotaStale(data.providerQuotas[p.id], Date.now())
+                    ? "Stale"
+                    : `${Math.round(data.providerQuotas[p.id].remainingPct)}% left`
+                  : "Set by hand"}
               </span>
               {isHere && (
                 <button

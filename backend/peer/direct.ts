@@ -245,7 +245,18 @@ async function refreshDirect(context: PeerContext, offer: Offer): Promise<void> 
 /** Drops offers that were taken back or have ended, and shares there is no way to use again. */
 export async function tidyReceived(context: PeerContext): Promise<void> {
   const { store, network } = context;
-  const before = JSON.stringify([store.state.offers, store.state.borrowedGrants.length]);
+  const snapshot = () =>
+    JSON.stringify([
+      store.state.offers,
+      store.state.borrowedGrants.map((one) => ({
+        id: one.ticket.grantId,
+        relay: one.ticket.lenderRelayUrl,
+        addrs: one.ticket.lenderDirectAddrs,
+        name: one.ticket.lenderName,
+      })),
+      Object.keys(store.state.lastUsed).sort(),
+    ]);
+  const before = snapshot();
   const gone = new Set<string>();
   await Promise.all(
     store.state.offers.map(async (offer) => {
@@ -279,6 +290,6 @@ export async function tidyReceived(context: PeerContext): Promise<void> {
   }
   const entries = directEntries(state, now);
   for (const id of Object.keys(state.lastUsed)) if (!entries.has(id)) delete state.lastUsed[id];
-  if (JSON.stringify([state.offers, state.borrowedGrants.length]) !== before) await trySave(context);
+  if (snapshot() !== before) await trySave(context);
 }
 

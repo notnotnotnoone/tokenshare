@@ -46,24 +46,37 @@ export function shimExists(path: string | null): path is string {
 
 /** Whether T3 Code should still have TokenShare's usage source. */
 export function hasT3Entries(context: AppContext, now: number): boolean {
-  return context.store.state.borrowedGrants.some((borrowed) => !hasEnded(borrowed, now));
+  const { borrowedGrants, squads } = context.store.state;
+  return borrowedGrants.some(
+    (borrowed) =>
+      !hasEnded(borrowed, now) &&
+      (!borrowed.direct || !squads.find((squad) => squad.id === borrowed.direct!.squadId)?.t3OptOut),
+  );
 }
 
 /** Removes the usage source once there is nothing left to show there. */
-export async function cleanupUsageSourceIfIdle(context: AppContext, now: number): Promise<void> {
-  if (hasT3Entries(context, now)) return;
-  const target = t3Target(context);
-  if (!target) return;
-  try {
-    if (!(await isT3SetUp(target.settingsPath))) return;
-    await repairT3(target.settingsPath, [], target.shimPath ?? "", daemonPort(context));
-  } catch (error) {
-    context.log.warn("Couldn't take TokenShare's leftover tools out of T3 Code", error);
-  }
+export function cleanupUsageSourceIfIdle(context: AppContext, _now?: number): Promise<void> {
+  return withT3Queue(context.store, async () => {
+    if (hasT3Entries(context, clock(context))) return;
+    const target = t3Target(context);
+    if (!target) return;
+    try {
+      if (!(await isT3SetUp(target.settingsPath))) return;
+      await repairT3(target.settingsPath, [], target.shimPath ?? "", daemonPort(context));
+    } catch (error) {
+      context.log.warn("Couldn't take TokenShare's leftover tools out of T3 Code", error);
+    }
+  });
 }
 
 /** One at a time: two runs would rewrite T3 Code's settings over each other. */
 const queues = new WeakMap<Store, ReturnType<typeof serial>>();
+
+function withT3Queue(store: Store, work: () => Promise<void>): Promise<void> {
+  let queue = queues.get(store);
+  if (!queue) queues.set(store, (queue = serial()));
+  return queue(work);
+}
 
 /**
  * Gives each person's shared tool one entry in T3 Code while any of their shares of it works, and
@@ -71,9 +84,7 @@ const queues = new WeakMap<Store, ReturnType<typeof serial>>();
  * were just left, whose pools this computer would otherwise forget about.
  */
 export function connectDirectT3(context: AppContext, gone: readonly Squad[] = []): Promise<void> {
-  let queue = queues.get(context.store);
-  if (!queue) queues.set(context.store, (queue = serial()));
-  return queue(() => connectNow(context, gone));
+  return withT3Queue(context.store, () => connectNow(context, gone));
 }
 
 async function connectNow(context: AppContext, gone: readonly Squad[]): Promise<void> {
@@ -119,13 +130,21 @@ async function connectNow(context: AppContext, gone: readonly Squad[]): Promise<
       if (wanted.length > 0 && !shimExists(target.shimPath)) {
         failed("TokenShare's connector is missing, so tools can't be added to T3 Code", new Error(String(target.shimPath)));
       } else {
+        const added: Array<{ id: string; name: string }> = [];
         for (const { id, name } of wanted) {
           try {
             await upsertT3AcpProvider(target.settingsPath, id, name, target.shimPath!, id, daemonPort(context));
-            state.t3Direct[id] = name;
-            await upsertT3UsageSource(target.settingsPath, quotasUrl(context));
+            added.push({ id, name });
           } catch (error) {
             failed(`Couldn't finish adding ${name} to T3 Code`, error);
+          }
+        }
+        if (added.length > 0) {
+          try {
+            await upsertT3UsageSource(target.settingsPath, quotasUrl(context));
+            for (const { id, name } of added) state.t3Direct[id] = name;
+          } catch (error) {
+            failed("Couldn't register TokenShare's usage source in T3 Code", error);
           }
         }
       }

@@ -65,6 +65,8 @@ class Attempt {
   #count = 0;
   #over = false;
 
+  #ended = false;
+
   constructor(
     readonly grantId: string,
     readonly name: string,
@@ -72,16 +74,35 @@ class Attempt {
     run: RunShim,
     onEnd: (attempt: Attempt, code: number) => void,
   ) {
+    const finish = (code: number) => {
+      if (this.#ended) return;
+      this.#ended = true;
+      onEnd(this, code);
+    };
     const output = new PassThrough();
     const lines = new LineBuffer(MAX_ACP_LINE + 64 * 1024);
     output.on("data", (chunk: Buffer) => {
-      lines.push(chunk);
+      try {
+        lines.push(chunk);
+      } catch (error) {
+        options.log.warn("A Squad connection sent an oversized message", error);
+        this.#over = true;
+        for (const { reject } of this.#asked.values()) reject(new Refusal("The friend's tool sent a message that was too large."));
+        this.#asked.clear();
+        this.close();
+        output.destroy();
+        finish(1);
+        return;
+      }
       for (let line = lines.next(); line !== undefined; line = lines.next()) {
         const message = objectOf(parseJson(line));
         if (message) this.#onMessage(message);
       }
     });
-    const read = new Promise<void>((resolve) => output.once("end", resolve));
+    const read = new Promise<void>((resolve) => {
+      output.once("end", resolve);
+      output.once("close", resolve);
+    });
     const args = { ...options.args, grant: grantId };
     this.done = run({ ...options, args, plain: true, io: { ...options.io, input: this.#input, output } })
       .catch((error) => {
@@ -94,7 +115,7 @@ class Attempt {
         this.#over = true;
         for (const { reject } of this.#asked.values()) reject(new Refusal("The connection closed."));
         this.#asked.clear();
-        onEnd(this, code);
+        finish(code);
       });
   }
 
@@ -272,19 +293,30 @@ class SquadFront {
     }
     if (acp.opensSession(method)) return this.#open(message, method === "session/new" ? null : (acp.sessionId(message) ?? null));
     if (this.#why !== null) {
+      this.#waiting.delete(keyOf(id));
       if (method !== "session/prompt") return this.#write(standInReply(id, method));
       return this.#explain(message, this.#why);
     }
-    if (this.#thread === null) return this.#write(acp.errorReply(id, -32601, "Open a chat first."));
+    if (this.#thread === null) {
+      this.#waiting.delete(keyOf(id));
+      return this.#write(acp.errorReply(id, -32601, "Open a chat first."));
+    }
     if (method === "session/prompt" && !this.#started && !this.#first) {
       this.#skip = [];
       this.#failed = [];
       return this.#move(message);
     }
+    if (method === "session/prompt" && this.#first) {
+      this.#waiting.delete(keyOf(id));
+      return this.#write(acp.errorReply(id, FAILED, "Wait for your first message to start before sending another."));
+    }
     if (!this.#now) {
       // They went offline before anything was sent. Someone else can still take it.
       const why = await this.#take();
-      if (why !== null) return this.#write(acp.errorReply(id, FAILED, why));
+      if (why !== null) {
+        this.#waiting.delete(keyOf(id));
+        return this.#write(acp.errorReply(id, FAILED, why));
+      }
       this.#listen();
     }
     if (method.startsWith("session/set_")) this.#setting.set(keyOf(id), { method, params: objectOf(message.params) ?? {} });
@@ -528,14 +560,18 @@ class SquadFront {
   #drop(): void {
     const attempt = this.#now;
     this.#now = null;
+    this.#setting.clear();
     attempt?.close();
   }
 
   /** Whoever had the chat is gone. */
   #lost(code: number): void {
     this.#now = null;
+    this.#setting.clear();
     if (this.#first) {
-      this.#write(acp.errorReply(this.#first.id, FAILED, "The connection to your friend's computer closed."));
+      const first = this.#first;
+      this.#first = null;
+      this.#write(acp.errorReply(first.id, FAILED, "The connection to your friend's computer closed."));
       this.#started = true;
     }
     // Nothing was sent, so the next message can go to someone else. T3 Code starts this again to go on with a chat.

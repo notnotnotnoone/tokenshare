@@ -179,13 +179,15 @@ export class ChatTurn {
     this.#book.progress(this.#doing() ?? "Thinking");
   }
 
+  #stepRaw = new WeakMap<Step, string>();
+
   #output(item: Step, update: Json): void {
     const meta = objectOf(update._meta);
     const whole = objectOf(meta?.terminal_output)?.data;
     const more = objectOf(meta?.terminal_output_delta)?.data;
     let output = "";
     if (typeof whole === "string") output = whole;
-    else if (typeof more === "string") output = item.output + more;
+    else if (typeof more === "string") output = (this.#stepRaw.get(item) ?? item.output) + more;
     // Before it has run, what it says is about itself.
     else if (update.status === "completed" || update.status === "failed" || update.status === "in_progress") {
       output = listOf(update.content)
@@ -194,7 +196,11 @@ export class ChatTurn {
         .join("\n");
       output ||= textOf(update.rawOutput);
     }
-    if (output) item.output = middleOut(this.#clean(output, MAX_OUTPUT * 8), MAX_OUTPUT);
+    if (output) {
+      const cleaned = this.#clean(output, MAX_OUTPUT * 8);
+      if (typeof more === "string" || typeof whole === "string") this.#stepRaw.set(item, cleaned);
+      item.output = middleOut(cleaned, MAX_OUTPUT);
+    }
   }
 
   #plan(update: Json): void {

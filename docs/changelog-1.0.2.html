@@ -1,0 +1,952 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TokenShare 1.0.2 — What Changed</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #ececef;
+      --card: #ffffff;
+      --up: #f2f2f5;
+      --line: rgba(18, 18, 20, 0.08);
+      --fg: #121214;
+      --mu: #5c5c66;
+      --dim: #d6d6dc;
+      --you: #f4a442;
+      --you-2: #e37b2c;
+      --lilac: #b99ff2;
+      --lilac-2: #8a64e2;
+      --sky: #79c5f0;
+      --sky-2: #3d8ef0;
+      --lime: #c4f06b;
+      --lime-2: #57c88d;
+      --coral: #f79d91;
+      --coral-2: #e65963;
+      --good: #1f8a5b;
+      --good-bg: rgba(31, 138, 91, 0.1);
+      --bad: #c73c46;
+      --bad-bg: rgba(199, 60, 70, 0.09);
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 12px 32px -18px rgba(0, 0, 0, 0.14);
+      --radius: 20px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #08080a;
+      --card: #151518;
+      --up: #212126;
+      --line: rgba(255, 255, 255, 0.09);
+      --fg: #f5f5f7;
+      --mu: #a0a0aa;
+      --dim: #32323a;
+      --good: #4ad295;
+      --good-bg: rgba(74, 210, 149, 0.12);
+      --bad: #ff7a84;
+      --bad-bg: rgba(255, 122, 132, 0.12);
+      --shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 40px -22px rgba(0, 0, 0, 0.7);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 400 15px/1.55 "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .wrap {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 650;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(145deg, var(--you), var(--you-2));
+      display: grid;
+      place-items: center;
+      box-shadow: 0 6px 16px -6px rgba(227, 123, 44, 0.55);
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      font-size: 13px;
+      font-weight: 550;
+      color: var(--fg);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+
+    .pill.live::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--good);
+      box-shadow: 0 0 0 3px var(--good-bg);
+    }
+
+    button.theme-btn {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 13px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--fg);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 550;
+      transition: transform 0.12s var(--ease), background 0.15s;
+    }
+
+    button.theme-btn:hover {
+      background: var(--up);
+    }
+
+    button.theme-btn:active {
+      transform: scale(0.97);
+    }
+
+    /* Hero */
+    .hero {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 26px;
+      padding: 36px 36px 32px;
+      box-shadow: var(--shadow);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hero::after {
+      content: "";
+      position: absolute;
+      inset: auto -80px -120px auto;
+      width: 360px;
+      height: 360px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(244, 164, 66, 0.22), transparent 68%);
+      pointer-events: none;
+    }
+
+    .eyebrow {
+      display: inline-block;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--mu);
+      margin-bottom: 10px;
+    }
+
+    .hero h1 {
+      margin: 0;
+      font-size: clamp(32px, 5vw, 48px);
+      line-height: 1.06;
+      letter-spacing: -0.04em;
+      font-weight: 650;
+      max-width: 18ch;
+    }
+
+    .hero p.lead {
+      margin: 14px 0 0;
+      font-size: 17px;
+      line-height: 1.5;
+      color: var(--mu);
+      max-width: 60ch;
+    }
+
+    .stats {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .stat {
+      background: var(--up);
+      border-radius: 16px;
+      padding: 16px 18px;
+    }
+
+    .stat b {
+      display: block;
+      font-size: 28px;
+      letter-spacing: -0.04em;
+      line-height: 1.05;
+      font-weight: 650;
+    }
+
+    .stat span {
+      display: block;
+      margin-top: 5px;
+      font-size: 12.5px;
+      color: var(--mu);
+      line-height: 1.35;
+    }
+
+    /* Filter tabs */
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 28px 0 18px;
+    }
+
+    .filters button {
+      cursor: pointer;
+      height: 36px;
+      padding: 0 15px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--mu);
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 550;
+      transition: transform 0.12s var(--ease);
+    }
+
+    .filters button:hover {
+      color: var(--fg);
+      background: var(--up);
+    }
+
+    .filters button[aria-pressed="true"] {
+      background: var(--fg);
+      color: var(--card);
+      border-color: var(--fg);
+    }
+
+    /* Visual cards grid */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card.wide {
+      grid-column: 1 / -1;
+    }
+
+    .card.hidden {
+      display: none;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--up);
+      color: var(--mu);
+    }
+
+    .tag.usage { background: rgba(244, 164, 66, 0.16); color: #b85d12; }
+    .tag.reliability { background: rgba(61, 142, 240, 0.14); color: #1c62b8; }
+    .tag.privacy { background: rgba(31, 138, 91, 0.14); color: #176c47; }
+    .tag.polish { background: rgba(138, 100, 226, 0.15); color: #5f3ab8; }
+
+    :root[data-theme="dark"] .tag.usage { color: #ffbe75; }
+    :root[data-theme="dark"] .tag.reliability { color: #8ac4ff; }
+    :root[data-theme="dark"] .tag.privacy { color: #69e2ad; }
+    :root[data-theme="dark"] .tag.polish { color: #cdb4ff; }
+
+    .card h2 {
+      margin: 0;
+      font-size: 20px;
+      line-height: 1.25;
+      letter-spacing: -0.025em;
+      font-weight: 650;
+    }
+
+    .card p {
+      margin: 0;
+      color: var(--mu);
+      font-size: 14.5px;
+      line-height: 1.55;
+    }
+
+    /* Before / After strip */
+    .compare {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 2px;
+    }
+
+    .pane {
+      border-radius: 14px;
+      padding: 14px;
+      background: var(--up);
+      border: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .pane-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 650;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+
+    .pane.before .pane-label { color: var(--bad); }
+    .pane.after .pane-label { color: var(--good); }
+
+    .pane p {
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--fg);
+    }
+
+    /* Mini visuals inside panes */
+    .mini-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 10px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      padding: 8px;
+    }
+
+    /* Flow diagram */
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      align-items: stretch;
+      margin-top: 4px;
+    }
+
+    .step {
+      background: var(--up);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .step-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      font-size: 12px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+    }
+
+    .step b {
+      font-size: 13.5px;
+      line-height: 1.25;
+      font-weight: 650;
+    }
+
+    .step span {
+      font-size: 12.5px;
+      color: var(--mu);
+      line-height: 1.4;
+    }
+
+    /* Privacy split */
+    .privacy-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 4px;
+    }
+
+    .privacy-box {
+      border-radius: 16px;
+      padding: 16px 18px;
+      background: var(--up);
+      border: 1px solid var(--line);
+    }
+
+    .privacy-box h3 {
+      margin: 0 0 10px;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .checklist {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 7px;
+      font-size: 13.5px;
+    }
+
+    .checklist li {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      color: var(--fg);
+      line-height: 1.4;
+    }
+
+    .dot {
+      flex: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      margin-top: 1px;
+    }
+
+    .dot.ok { background: var(--good-bg); color: var(--good); }
+    .dot.no { background: var(--bad-bg); color: var(--bad); }
+
+    /* Plain-English bullet list */
+    .bullets {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 10px;
+    }
+
+    .bullets li {
+      display: grid;
+      grid-template-columns: 28px 1fr;
+      gap: 10px;
+      align-items: start;
+      padding: 11px 12px;
+      border-radius: 12px;
+      background: var(--up);
+      font-size: 13.5px;
+      line-height: 1.45;
+    }
+
+    .bullet-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+    }
+
+    .bullets b {
+      display: block;
+      font-weight: 650;
+      margin-bottom: 1px;
+    }
+
+    .bullets span {
+      color: var(--mu);
+    }
+
+    /* Next up banner */
+    .nextup {
+      margin-top: 18px;
+      background: var(--card);
+      border: 1px dashed var(--dim);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+    }
+
+    .nextup h2 {
+      margin: 0 0 6px;
+      font-size: 17px;
+      font-weight: 650;
+    }
+
+    .nextup > p {
+      margin: 0 0 14px;
+      color: var(--mu);
+      font-size: 14px;
+    }
+
+    .nextup-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .next-item {
+      background: var(--up);
+      border-radius: 14px;
+      padding: 13px 14px;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .next-item b {
+      display: block;
+      font-weight: 650;
+      margin-bottom: 3px;
+    }
+
+    .next-item span {
+      color: var(--mu);
+    }
+
+    footer {
+      margin-top: 28px;
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--mu);
+    }
+
+    @media (max-width: 820px) {
+      .stats, .flow, .nextup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid, .compare, .privacy-grid { grid-template-columns: 1fr; }
+      .hero { padding: 26px 22px; }
+    }
+
+    @media (max-width: 480px) {
+      .stats, .flow, .nextup-grid { grid-template-columns: 1fr; }
+      .topbar { flex-wrap: wrap; }
+    }
+  </style>
+  <script>
+    if (matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.theme = "dark";
+  </script>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <rect x="2" y="7" width="3" height="7" rx="1.2" fill="#121214" opacity="0.88" />
+            <rect x="6.5" y="4" width="3" height="10" rx="1.2" fill="#121214" />
+            <rect x="11" y="2" width="3" height="12" rx="1.2" fill="#121214" opacity="0.72" />
+          </svg>
+        </span>
+        TokenShare · Release 1.0.2
+      </div>
+      <div class="controls">
+        <span class="pill live">Round 2 ready · 1.0.2</span>
+        <button type="button" class="theme-btn" id="themeToggle" aria-label="Toggle light or dark mode">
+          <span id="themeIcon">🌙</span>
+          <span id="themeLabel">Dark</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="hero">
+      <span class="eyebrow">December 29, 2026 · Plain-English Overview</span>
+      <h1>Smoother, fairer, and way easier to trust.</h1>
+      <p class="lead">
+        Version <strong>1.0.2</strong> is a big reliability upgrade. We tracked down the hidden glitches that made the usage bar look wrong, caused chats to get stuck or miscounted, or left background tasks hanging — and we added clear activity diaries so problems never stay a mystery again.
+      </p>
+
+      <div class="stats">
+        <div class="stat">
+          <b>55+</b>
+          <span>Reliability, privacy &amp; usage bugs fixed across 2 rounds</span>
+        </div>
+        <div class="stat">
+          <b>10–30s</b>
+          <span>Cut from borrowed OpenCode starts by dropping personal tools</span>
+        </div>
+        <div class="stat">
+          <b>288</b>
+          <span>Automated checks passed, plus live click-through with 0 errors</span>
+        </div>
+        <div class="stat">
+          <b>100%</b>
+          <span>Private — passwords, codes, and chat messages are never logged</span>
+        </div>
+      </div>
+    </section>
+
+    <nav class="filters" aria-label="Filter updates">
+      <button type="button" data-filter="all" aria-pressed="true">Everything</button>
+      <button type="button" data-filter="usage" aria-pressed="false">Usage &amp; Limits</button>
+      <button type="button" data-filter="reliability" aria-pressed="false">Reliability</button>
+      <button type="button" data-filter="privacy" aria-pressed="false">Activity Logs &amp; Privacy</button>
+      <button type="button" data-filter="polish" aria-pressed="false">Smoothness &amp; Safety</button>
+    </nav>
+
+    <main class="grid" id="cards">
+      <!-- 1. Usage bar & chart -->
+      <article class="card wide" data-cat="usage">
+        <div class="card-head">
+          <span class="tag usage">Usage &amp; Limits</span>
+        </div>
+        <h2>The usage bar and chart actually tell the truth now</h2>
+        <p>
+          Previously, tiny stacked bars could overlap each other, dollar amounts were compared directly against percentages, and when TokenShare recalculated who used what, the chart could silently skip redrawing. Now the bars stack cleanly, pick the right plan to display, and always redraw when credit shifts between you and a friend.
+        </p>
+
+        <div class="compare">
+          <div class="pane before">
+            <span class="pane-label">✕ Before (1.0.0)</span>
+            <svg class="mini-svg" viewBox="0 0 320 100" aria-label="Before: overlapping bars and skipped redraws">
+              <line x1="16" y1="84" x2="304" y2="84" stroke="var(--dim)" stroke-width="1.5" />
+              <!-- Overlapping bars -->
+              <rect x="34" y="28" width="18" height="56" rx="3" fill="var(--you)" opacity="0.88" />
+              <rect x="34" y="14" width="18" height="32" rx="3" fill="var(--lilac)" opacity="0.88" />
+              <rect x="34" y="6" width="18" height="22" rx="3" fill="var(--sky)" opacity="0.85" />
+              <rect x="68" y="42" width="18" height="42" rx="3" fill="var(--you)" />
+              <rect x="102" y="34" width="18" height="50" rx="3" fill="var(--dim)" />
+              <rect x="136" y="46" width="18" height="38" rx="3" fill="var(--you)" />
+              <!-- Stale ghost bar -->
+              <rect x="170" y="24" width="18" height="60" rx="3" fill="var(--dim)" stroke="var(--bad)" stroke-dasharray="3 2" stroke-width="1.2" />
+              <rect x="204" y="54" width="18" height="30" rx="3" fill="var(--dim)" />
+              <rect x="238" y="30" width="18" height="54" rx="3" fill="var(--you)" />
+              <rect x="272" y="60" width="18" height="24" rx="3" fill="var(--dim)" />
+              <text x="179" y="18" text-anchor="middle" font-size="9" font-weight="650" fill="var(--bad)">stale</text>
+              <text x="43" y="95" text-anchor="middle" font-size="8.5" fill="var(--bad)">overlap</text>
+              <text x="204" y="95" text-anchor="middle" font-size="8.5" fill="var(--mu)">% mixed with $</text>
+            </svg>
+            <p>Tiny bars overlapped at the top, removing a plan left old bars on screen, and switching credit between people didn't refresh the picture.</p>
+          </div>
+
+          <div class="pane after">
+            <span class="pane-label">✓ After (1.0.2)</span>
+            <svg class="mini-svg" viewBox="0 0 320 100" aria-label="After: clean stacked bars that update accurately">
+              <line x1="16" y1="84" x2="304" y2="84" stroke="var(--dim)" stroke-width="1.5" />
+              <!-- Clean stacked bars -->
+              <rect x="34" y="54" width="18" height="30" rx="3" fill="var(--you)" />
+              <rect x="34" y="34" width="18" height="18" rx="3" fill="var(--lilac)" />
+              <rect x="34" y="18" width="18" height="14" rx="3" fill="var(--sky)" />
+              <rect x="68" y="42" width="18" height="42" rx="3" fill="var(--you)" />
+              <rect x="102" y="36" width="18" height="30" rx="3" fill="var(--you)" />
+              <rect x="102" y="20" width="18" height="14" rx="3" fill="var(--lime-2)" />
+              <rect x="136" y="48" width="18" height="36" rx="3" fill="var(--you)" />
+              <rect x="170" y="32" width="18" height="52" rx="3" fill="var(--lilac)" />
+              <rect x="204" y="58" width="18" height="26" rx="3" fill="var(--you)" />
+              <rect x="238" y="34" width="18" height="50" rx="3" fill="var(--sky)" />
+              <rect x="272" y="52" width="18" height="32" rx="3" fill="var(--you)" />
+              <text x="179" y="25" text-anchor="middle" font-size="9" font-weight="650" fill="var(--good)">updated</text>
+              <text x="160" y="95" text-anchor="middle" font-size="8.5" fill="var(--mu)">Clean stacking · Same units · Auto-redraw</text>
+            </svg>
+            <p>Each bar stays neatly inside its track, updates the instant attribution changes, and clears old data immediately when plans change.</p>
+          </div>
+        </div>
+      </article>
+
+      <!-- 1b. OpenCode Round 2 -->
+      <article class="card wide" data-cat="usage">
+        <div class="card-head">
+          <span class="tag usage">Usage &amp; Limits</span>
+          <span class="tag privacy">Round 2 · OpenCode</span>
+        </div>
+        <h2>OpenCode shows real dollar spend and keeps your personal tools private</h2>
+        <p>
+          When T3 Code timed out refreshing OpenCode's plan limit (stuck for 4+ hours), TokenShare used to hide real spending behind <strong>"0% / Unknown"</strong>. Now it seamlessly switches to exact dollar usage (and clearly says the plan check is stale). Even bigger: we caught that borrowed OpenCode sessions were loading your personal connected tools (like Motion, Shadcn, 21st, and Reel Inbox) — fixing that protects your setup and cuts <strong>10–30 seconds</strong> off every startup.
+        </p>
+
+        <div class="compare">
+          <div class="pane before">
+            <span class="pane-label">✕ Before Round 2</span>
+            <svg class="mini-svg" viewBox="0 0 320 96" aria-label="Before: OpenCode showed 0% Unknown and loaded personal tools">
+              <rect x="14" y="14" width="142" height="68" rx="10" fill="var(--up)" stroke="var(--line)" />
+              <text x="85" y="42" text-anchor="middle" font-size="18" font-weight="700" fill="var(--bad)">0%</text>
+              <text x="85" y="59" text-anchor="middle" font-size="9.5" fill="var(--mu)">"Unknown" (hides $21.82)</text>
+              <rect x="168" y="14" width="138" height="68" rx="10" fill="var(--bad-bg)" stroke="var(--bad)" stroke-opacity="0.35" />
+              <text x="237" y="37" text-anchor="middle" font-size="9.5" font-weight="650" fill="var(--bad)">Friend's OpenCode</text>
+              <text x="237" y="53" text-anchor="middle" font-size="8.5" fill="var(--fg)">loads Motion, Shadcn,</text>
+              <text x="237" y="65" text-anchor="middle" font-size="8.5" fill="var(--fg)">21st &amp; Reel Inbox (+20s)</text>
+            </svg>
+            <p>Stale plan checks hid real dollar spend, and borrowed sessions connected to your personal add-ons on every start.</p>
+          </div>
+
+          <div class="pane after">
+            <span class="pane-label">✓ After Round 2</span>
+            <svg class="mini-svg" viewBox="0 0 320 96" aria-label="After: OpenCode shows $21.82 and isolates personal tools">
+              <rect x="14" y="14" width="142" height="68" rx="10" fill="var(--up)" stroke="var(--line)" />
+              <text x="85" y="42" text-anchor="middle" font-size="18" font-weight="700" fill="var(--good)">$21.82</text>
+              <text x="85" y="59" text-anchor="middle" font-size="9.5" fill="var(--mu)">Exact spend · Marked "Stale"</text>
+              <rect x="168" y="14" width="138" height="68" rx="10" fill="var(--good-bg)" stroke="var(--good)" stroke-opacity="0.45" />
+              <text x="237" y="37" text-anchor="middle" font-size="9.5" font-weight="650" fill="var(--good)">Friend's OpenCode</text>
+              <text x="237" y="53" text-anchor="middle" font-size="8.5" fill="var(--fg)">Isolated config · Login kept</text>
+              <text x="237" y="65" text-anchor="middle" font-size="8.5" fill="var(--fg)">Only provider rules kept</text>
+            </svg>
+            <p>Falls back to dollars automatically without mixing units, keeps your sign-in intact, and stops sharing personal add-ons.</p>
+          </div>
+        </div>
+      </article>
+
+      <!-- 2. Fairer limits & charging -->
+      <article class="card" data-cat="usage">
+        <div class="card-head">
+          <span class="tag usage">Usage &amp; Limits</span>
+        </div>
+        <h2>No more jumping numbers or unfair charges</h2>
+        <p>Your remaining plan percentage stays steady instead of yo-yoing between two sources, and friends are billed fairly for what they actually used.</p>
+        <svg class="mini-svg" viewBox="0 0 360 112" aria-label="Steady remaining plan meter comparison">
+          <text x="14" y="20" font-size="10.5" font-weight="600" fill="var(--mu)">Before: bounced backwards when sources disagreed</text>
+          <polyline points="16,46 68,46 108,36 148,48 188,34 228,44 268,38 332,38" fill="none" stroke="var(--bad)" stroke-width="2.5" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="148" cy="48" r="3.5" fill="var(--bad)" />
+          <circle cx="228" cy="44" r="3.5" fill="var(--bad)" />
+
+          <text x="14" y="72" font-size="10.5" font-weight="600" fill="var(--good)">After: smooth, trustworthy reading</text>
+          <polyline points="16,96 68,96 108,90 148,90 188,84 228,84 268,80 332,80" fill="none" stroke="var(--good)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="332" cy="80" r="4.5" fill="var(--good)" />
+        </svg>
+        <ul class="bullets">
+          <li><span class="bullet-icon">⚖️</span><div><b>Remembers the right AI model</b><span>Finishing a chat no longer erases which model was used, so lighter and heavier models are counted at their real price.</span></div></li>
+          <li><span class="bullet-icon">🧮</span><div><b>No accidental double-charging</b><span>Credits from cut-short chats carry over accurately instead of vanishing early, and reopened chats won't charge you for old history.</span></div></li>
+          <li><span class="bullet-icon">🛡️</span><div><b>Ignores bad clock timestamps</b><span>A weird future timestamp from a cache file can no longer freeze your plan limits forever.</span></div></li>
+        </ul>
+      </article>
+
+      <!-- 3. Session & connection reliability -->
+      <article class="card" data-cat="reliability">
+        <div class="card-head">
+          <span class="tag reliability">Reliability</span>
+        </div>
+        <h2>Chats finish cleanly even when Wi-Fi hiccups</h2>
+        <p>When a friend closes their laptop, loses internet, or cancels a message, TokenShare wraps everything up instead of getting permanently stuck.</p>
+
+        <div class="flow">
+          <div class="step">
+            <span class="step-num">1</span>
+            <b>Network drops</b>
+            <span>Connection stalls mid-reply or mid-upload.</span>
+          </div>
+          <div class="step">
+            <span class="step-num">2</span>
+            <b>Safe timeout</b>
+            <span>Stops waiting forever and closes cleanly.</span>
+          </div>
+          <div class="step">
+            <span class="step-num">3</span>
+            <b>Work protected</b>
+            <span>Changes and usage are wrapped up properly.</span>
+          </div>
+          <div class="step">
+            <span class="step-num">4</span>
+            <b>Back to ready</b>
+            <span>Leftover temp apps are cleaned up faster.</span>
+          </div>
+        </div>
+
+        <ul class="bullets">
+          <li><span class="bullet-icon">🔌</span><div><b>One error won't break the whole line</b><span>A single failed send no longer permanently jams a peer connection until you restart.</span></div></li>
+          <li><span class="bullet-icon">🧹</span><div><b>Cleans up leftover background servers</b><span>Better detection stops stray helper servers left running inside old session folders on Windows.</span></div></li>
+        </ul>
+      </article>
+
+      <!-- 4. Squad failover & connector safety -->
+      <article class="card" data-cat="reliability">
+        <div class="card-head">
+          <span class="tag reliability">Reliability</span>
+        </div>
+        <h2>Smoother "Squad" handoffs between friends</h2>
+        <p>If one friend's computer sends an oversized response or hits a snag before starting your message, your chat stays alive and hands off cleanly instead of crashing.</p>
+        <svg class="mini-svg" viewBox="0 0 360 116" aria-label="Squad handoff diagram from Friend A to Friend B">
+          <rect x="14" y="34" width="76" height="48" rx="12" fill="var(--up)" stroke="var(--line)" />
+          <text x="52" y="55" text-anchor="middle" font-size="11" font-weight="650" fill="var(--fg)">Your chat</text>
+          <text x="52" y="70" text-anchor="middle" font-size="9" fill="var(--mu)">in T3 Code</text>
+
+          <line x1="90" y1="50" x2="152" y2="30" stroke="var(--bad)" stroke-width="2" stroke-dasharray="4 3" />
+          <rect x="152" y="10" width="98" height="38" rx="11" fill="var(--bad-bg)" stroke="var(--bad)" stroke-opacity="0.35" />
+          <text x="201" y="27" text-anchor="middle" font-size="10.5" font-weight="650" fill="var(--bad)">Friend A</text>
+          <text x="201" y="40" text-anchor="middle" font-size="8.5" fill="var(--mu)">hit a snag</text>
+
+          <line x1="90" y1="66" x2="152" y2="86" stroke="var(--good)" stroke-width="2.5" />
+          <rect x="152" y="66" width="98" height="40" rx="11" fill="var(--good-bg)" stroke="var(--good)" stroke-opacity="0.45" />
+          <text x="201" y="84" text-anchor="middle" font-size="10.5" font-weight="650" fill="var(--good)">Friend B</text>
+          <text x="201" y="97" text-anchor="middle" font-size="8.5" fill="var(--mu)">picks it up cleanly</text>
+
+          <line x1="250" y1="86" x2="278" y2="86" stroke="var(--good)" stroke-width="2.5" />
+          <rect x="278" y="66" width="68" height="40" rx="11" fill="var(--card)" stroke="var(--line)" />
+          <text x="312" y="84" text-anchor="middle" font-size="10" font-weight="650" fill="var(--fg)">Done!</text>
+          <text x="312" y="97" text-anchor="middle" font-size="8.5" fill="var(--mu)">No crash</text>
+        </svg>
+        <p>Also fixed a memory leak in the connector during long chats and prevented oversized messages from crashing the Squad switcher.</p>
+      </article>
+
+      <!-- 5. UI smoothness & safety -->
+      <article class="card" data-cat="polish">
+        <div class="card-head">
+          <span class="tag polish">Smoothness &amp; Safety</span>
+        </div>
+        <h2>Fewer freezes, safer updates, and cleaner forms</h2>
+        <p>We also closed the edge cases that could make the window flicker, freeze, or act weird while clicking around quickly.</p>
+        <ul class="bullets">
+          <li><span class="bullet-icon">🖥️</span><div><b>No runaway chart freeze</b><span>If your computer's graphics hiccup while drawing the chart, TokenShare stops retrying instead of freezing in a loop.</span></div></li>
+          <li><span class="bullet-icon">🔄</span><div><b>Safer quitting &amp; updating</b><span>Quitting the app right as an update finishes can no longer interrupt saving your data halfway through.</span></div></li>
+          <li><span class="bullet-icon">🔒</span><div><b>Code box locks while checking</b><span>You can no longer accidentally change a pasted invite code while TokenShare is already redeeming it.</span></div></li>
+          <li><span class="bullet-icon">🛟</span><div><b>Friendly recovery screen</b><span>If the window ever hits a surprise bug, you get a clean "Reload window" screen instead of a blank white page.</span></div></li>
+          <li><span class="bullet-icon">⚡</span><div><b>Lighter 3D mini-chart</b><span>The small 3D usage preview reuses its colors instead of recalculating them on every single frame.</span></div></li>
+          <li><span class="bullet-icon">📂</span><div><b>Stronger file &amp; project safety</b><span>Tightened folder boundary checks, prevented half-written identity keys, protected newer history lines if disk saves fail, and prevented concurrent project syncs from overwriting each other.</span></div></li>
+          <li><span class="bullet-icon">💵</span><div><b>Clean spending boxes</b><span>The "Used by friends" tile fits full dollar amounts like <strong>$21.82</strong> and <strong>$12.92</strong> cleanly without cutting them off at the default window size.</span></div></li>
+          <li><span class="bullet-icon">💬</span><div><b>Rock-solid saved chats &amp; sheets</b><span>Prevented cleanup from deleting an active chat, stopped duplicate lines when saving fails, closed sheets cleanly when a share disappears, and kept each person's toggles isolated.</span></div></li>
+          <li><span class="bullet-icon">🛡️</span><div><b>Safer auto-updates &amp; file locks</b><span>Failed update checks won't crash the app, failed update restarts come back visible (not hidden), shutdowns never hang forever, and T3/download file locks clean up properly.</span></div></li>
+          <li><span class="bullet-icon">⚡</span><div><b>Snappier startup &amp; OpenCode checks</b><span>Old locked temp folders clear in the background instead of stalling launch, and OpenCode limit reads no longer wait ~9 seconds for Claude Code's history scan.</span></div></li>
+        </ul>
+      </article>
+
+      <!-- 6. Activity logging & privacy -->
+      <article class="card wide" data-cat="privacy">
+        <div class="card-head">
+          <span class="tag privacy">Activity Logs &amp; Privacy</span>
+        </div>
+        <h2>Clear diaries for finding bugs — without ever invading privacy</h2>
+        <p>
+          Before 1.0.2, the app's window was almost completely silent when something went wrong. Now TokenShare keeps two tidy, auto-rotating diaries on your computer: one for the window (<strong>client.log</strong>) and one for behind-the-scenes work (<strong>tokenshare.log</strong>). If anything ever glitches again, we can see exactly what happened in seconds.
+        </p>
+
+        <div class="privacy-grid">
+          <div class="privacy-box">
+            <h3><span class="dot ok">✓</span> What IS recorded</h3>
+            <ul class="checklist">
+              <li><span class="dot ok">✓</span><span>When the app opens, hides, closes, or finishes updating</span></li>
+              <li><span class="dot ok">✓</span><span>Which buttons/screens opened and any slow or failed actions</span></li>
+              <li><span class="dot ok">✓</span><span>Plan limit checks, timeouts, and why a reading changed</span></li>
+              <li><span class="dot ok">✓</span><span>Why a usage chart looked empty (for example, stale data)</span></li>
+              <li><span class="dot ok">✓</span><span>Unexpected errors with full details for faster fixes</span></li>
+            </ul>
+          </div>
+          <div class="privacy-box">
+            <h3><span class="dot no">✕</span> What is NEVER recorded</h3>
+            <ul class="checklist">
+              <li><span class="dot no">✕</span><span>Your invite codes, squad codes, or secret keys</span></li>
+              <li><span class="dot no">✕</span><span>Your passwords or AI account login tokens</span></li>
+              <li><span class="dot no">✕</span><span>Your prompts, messages, or friends' chat contents</span></li>
+              <li><span class="dot no">✕</span><span>Files from outside the shared project folder</span></li>
+              <li><span class="dot no">✕</span><span>Anything sent to a tracking server (logs stay on your PC)</span></li>
+            </ul>
+          </div>
+        </div>
+      </article>
+    </main>
+
+    <section class="nextup" aria-label="Known items we are watching next">
+      <h2>Still on our radar (honest notes from live testing)</h2>
+      <p>We resolved all three items from Round 1 (OpenCode's $21.82 fallback, the "$12..." box clipping, and OpenCode waiting on Claude's scan). Here's what's still open — not marked fixed yet:</p>
+      <div class="nextup-grid">
+        <div class="next-item">
+          <b>OpenCode "database is locked"</b>
+          <span>OpenCode stores your sign-in inside the same 1.7 GB database shared by sessions, so splitting it out would log you out.</span>
+        </div>
+        <div class="next-item">
+          <b>Slow starts under heavy CPU load</b>
+          <span>Isolating OpenCode removes 10–30s of tool startup, though a heavily busy PC can still slow down new sessions overall.</span>
+        </div>
+        <div class="next-item">
+          <b>First Claude Code check (~5–9s)</b>
+          <span>Scanning old Claude Code files runs once at startup before the first live Claude reading replaces the manual estimate.</span>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      TokenShare 1.0.2 · Verified by building, automated checks (288 tests across 22 suites), and live click-through testing on Windows · Logs live in your TokenShare folder under <code>logs/</code>
+    </footer>
+  </div>
+
+  <script>
+    const root = document.documentElement;
+    const toggle = document.getElementById("themeToggle");
+    const icon = document.getElementById("themeIcon");
+    const label = document.getElementById("themeLabel");
+
+    function setTheme(theme) {
+      root.dataset.theme = theme;
+      icon.textContent = theme === "dark" ? "☀️" : "🌙";
+      label.textContent = theme === "dark" ? "Light" : "Dark";
+    }
+
+    if (root.dataset.theme === "dark") setTheme("dark");
+    toggle.addEventListener("click", () => setTheme(root.dataset.theme === "dark" ? "light" : "dark"));
+
+    const buttons = [...document.querySelectorAll(".filters button")];
+    const cards = [...document.querySelectorAll("#cards .card")];
+    for (const btn of buttons) {
+      btn.addEventListener("click", () => {
+        const filter = btn.dataset.filter;
+        for (const b of buttons) b.setAttribute("aria-pressed", String(b === btn));
+        for (const card of cards) {
+          card.classList.toggle("hidden", filter !== "all" && card.dataset.cat !== filter);
+        }
+      });
+    }
+  </script>
+</body>
+</html>

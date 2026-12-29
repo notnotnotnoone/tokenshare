@@ -26,7 +26,10 @@ import { Welcome, type WelcomeNext } from "./components/Welcome";
 import { agentCanHelp, api, explain, inDesktopApp, onNotice } from "./lib/api";
 import { hasCode } from "./lib/codes";
 import type { ActivityFilter } from "./lib/history";
+import { clientLog } from "./lib/log";
 import { friendColor, friendsFrom, joinNames, running as runningNow, toBorrowed } from "./lib/model";
+
+const log = clientLog("app");
 import { forEveryone, outsiders, peopleIn, sentText, type Person } from "./lib/people";
 import { useDashboard } from "./lib/useDashboard";
 import { useSetup } from "./lib/useSetup";
@@ -77,13 +80,22 @@ export default function App() {
   const [recoveryDismissed, setRecoveryDismissed] = useState(false);
 
   const sheetOpener = useRef<HTMLElement | null>(null);
+  const openRef = useRef<Open>(null);
+  openRef.current = open;
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const wasOpen = useRef(false);
   const noticeTimer = useRef<number>(undefined);
 
   useEffect(() => () => clearTimeout(noticeTimer.current), []);
 
   function openSheet(next: Open) {
-    if (next && !open) {
+    const current = openRef.current;
+    log.info(next ? "Sheet opened" : "Sheet closed", {
+      sheet: next?.sheet ?? current?.sheet,
+      providerId: next && "providerId" in next ? next.providerId : undefined,
+    });
+    if (next && !current) {
       const active = document.activeElement;
       if (active instanceof HTMLElement && !active.closest("dialog")) {
         sheetOpener.current = active;
@@ -149,6 +161,27 @@ export default function App() {
     if (!data?.stateLoadError) setRecoveryDismissed(false);
   }, [data?.stateLoadError]);
 
+  const squad = data ? (data.squads.find((s) => s.id === squadId) ?? data.squads[0]) : undefined;
+  const squadPeople = data && squad ? peopleIn(data, squad, friends, borrowed) : [];
+  let person: Person | undefined;
+  if (data && open?.sheet === "person") {
+    if (squad && open.key === everyoneKey(squad)) {
+      person = { key: open.key, peerId: null, name: "Everyone", online: null, color: friendColor("Everyone"), gives: [], gets: forEveryone(squad, friends), plans: [], plansAt: null };
+    } else person = [...squadPeople, ...outsiders(data, friends, borrowed)].find((p) => p.key === open.key);
+  }
+  const leaving = data && open?.sheet === "leave" ? data.squads.find((s) => s.id === open.squadId) : undefined;
+  const shown = data && open?.sheet === "borrowed" ? borrowed.find((b) => b.id === open.id) : undefined;
+  const missingSheetTarget =
+    !!data &&
+    ((open?.sheet === "person" && !person) ||
+      (open?.sheet === "leave" && !leaving) ||
+      (open?.sheet === "borrowed" && !shown) ||
+      (open?.sheet === "squad" && data.squadChoices.length === 0) ||
+      (open?.sheet === "update" && !update.offer));
+  useEffect(() => {
+    if (missingSheetTarget) openSheet(null);
+  }, [missingSheetTarget]);
+
   if (!data) {
     return (
       <main className="waiting">
@@ -193,11 +226,11 @@ export default function App() {
     // The rest is answered on the board.
     close();
   };
-  const squad = data.squads.find((s) => s.id === squadId) ?? data.squads[0];
   const showTurns = (filter: ActivityFilter) => openSheet({ sheet: "activity", filter });
   const invite = () => openSheet({ sheet: "invite", squadId: squad?.id ?? null });
 
   function showNotice(text: string) {
+    log.info("Notice shown", { text });
     setNotice(text);
     clearTimeout(noticeTimer.current);
     noticeTimer.current = window.setTimeout(() => setNotice(null), 4500);
@@ -211,7 +244,9 @@ export default function App() {
       setError(null);
       ok = true;
     } catch (reason) {
-      setError(explain(reason));
+      const message = explain(reason);
+      log.warn("Board action failed", { message }, reason);
+      setError(message);
     }
     await refresh();
     return ok;
@@ -231,8 +266,19 @@ export default function App() {
   }
 
   async function answer(offer: Offer, accept: boolean, shareChats: boolean | null) {
-    if (!(await attempt(() => api.answerOffer(offer.id, accept, shareChats))) || !accept) return;
-    const added = (await refresh())?.borrowedGrants.filter((b) => b.ticket.lenderNodeId === offer.lenderPeerId && offer.tools.includes(b.direct?.tool ?? "")) ?? [];
+    let ok = false;
+    try {
+      await api.answerOffer(offer.id, accept, shareChats);
+      setError(null);
+      ok = true;
+    } catch (reason) {
+      const message = explain(reason);
+      log.warn("Board action failed", { message }, reason);
+      setError(message);
+    }
+    const latest = await refresh();
+    if (!ok || !accept) return;
+    const added = (latest ?? dataRef.current)?.borrowedGrants.filter((b) => b.ticket.lenderNodeId === offer.lenderPeerId && offer.tools.includes(b.direct?.tool ?? "")) ?? [];
     const names = [...new Set(added.filter((b) => b.t3Configured).map((b) => `"${b.ticket.displayName}"`))];
     showNotice(names.length ? `Added. Pick ${joinNames(names)} in T3 Code.` : "Added, but it isn't in T3 Code yet. Open it on the board for help.");
   }
@@ -274,16 +320,7 @@ export default function App() {
     await refresh();
   }
 
-  const squadPeople = squad ? peopleIn(data, squad, friends, borrowed) : [];
-  let person: Person | undefined;
-  if (open?.sheet === "person") {
-    if (squad && open.key === everyoneKey(squad)) {
-      person = { key: open.key, peerId: null, name: "Everyone", online: null, color: friendColor("Everyone"), gives: [], gets: forEveryone(squad, friends), plans: [], plansAt: null };
-    } else person = [...squadPeople, ...outsiders(data, friends, borrowed)].find((p) => p.key === open.key);
-  }
   const canShare = !!squad && !!person && (person.peerId !== null || (person.key === everyoneKey(squad) && squadPeople.length > 1));
-  const leaving = open?.sheet === "leave" ? data.squads.find((s) => s.id === open.squadId) : undefined;
-  const shown = open?.sheet === "borrowed" ? borrowed.find((b) => b.id === open.id) : undefined;
   const portProblem = data.portProblem && !portBannerDismissed ? `${data.portProblem} Tools from friends won't work in T3 Code until it's free.` : null;
   const recoveryWarning = data.stateLoadError && !recoveryDismissed ? data.stateLoadError : null;
   const offlineMessage = offline ? `These numbers may be old. ${offline}` : null;
@@ -471,6 +508,7 @@ export default function App() {
         )}
         {leaving && (
           <LeaveSheet
+            key={leaving.id}
             squad={leaving}
             nodeId={data.nodeId}
             onLeave={async () => {
@@ -484,6 +522,7 @@ export default function App() {
         {open?.sheet === "squad" && data.squadChoices.length > 0 && <SquadSheet choices={data.squadChoices} now={now} onClose={close} />}
         {person && (
           <PersonSheet
+            key={person.key}
             person={person}
             everyone={person.key.startsWith("everyone:")}
             now={now}
@@ -526,12 +565,13 @@ export default function App() {
         {open?.sheet === "update" && update.offer && (
           <UpdateSheet update={update} offer={update.offer} working={new Set(data.activeSessions.map((s) => s.borrowerPeerId ?? s.grantId)).size} onClose={close} />
         )}
-        {open?.sheet === "usage" && <UsageSheet data={data} providerId={open.providerId} onTurns={showTurns} onClose={close} />}
+        {open?.sheet === "usage" && <UsageSheet key={open.providerId ?? "default"} data={data} providerId={open.providerId} onTurns={showTurns} onClose={close} />}
         {open?.sheet === "activity" && <ActivitySheet data={data} now={now} filter={open.filter} yours={open.yours} onClose={close} />}
         {open?.sheet === "chats" && <ChatsSheet data={data} now={now} start={open.start} onClose={close} />}
-        {open?.sheet === "split" && <SplitSheet data={data} now={now} providerId={open.providerId} onTurns={showTurns} onClose={close} />}
+        {open?.sheet === "split" && <SplitSheet key={open.providerId} data={data} now={now} providerId={open.providerId} onTurns={showTurns} onClose={close} />}
         {shown && (
           <BorrowedSheet
+            key={shown.id}
             borrowed={shown}
             data={data}
             now={now}

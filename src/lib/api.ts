@@ -1,8 +1,11 @@
 import type { BlockedTry, ChatPage, ChatSummary, CodePreview, DashboardSnapshot, Ends, Extra, Goal, Grant, LimitSplit, LocalProvider, NoticeAbout, OwnTurnPage, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck, TurnPage, TurnWarning, TurnQuery, UpdateOffer, UsageQuery, UsageRows } from "../types";
+import { clientLog, type ClientLogEntry } from "./log";
 
 /** What the Electron preload script puts on the window. Errors come back as text, not thrown. */
 export interface DesktopBridge {
   invoke(command: string, args?: Record<string, unknown>): Promise<{ ok: true; result: unknown } | { ok: false; error: string }>;
+  /** Sends buffered client log entries to the main process (`logs/client.log`). */
+  log?(entries: ClientLogEntry[]): void;
   /** Calls back when a desktop notification is clicked. Returns what stops that. */
   onNotice?(open: (about: NoticeAbout) => void): () => void;
 }
@@ -19,16 +22,52 @@ export const inDesktopApp = !!bridge;
 
 export const onNotice = (open: (about: NoticeAbout) => void): (() => void) => bridge?.onNotice?.(open) ?? (() => {});
 
+const ipcLog = clientLog("ipc");
+const QUIET_POLLS = new Set(["get_dashboard", "get_usage", "get_chats", "get_chat", "get_setup"]);
+const SLOW_IPC_MS = 250;
+
+function safeArgSummary(args?: Record<string, unknown>): string | undefined {
+  if (!args) return undefined;
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(args)) {
+    if (value === undefined || value === null) continue;
+    // Never log codes, secrets, prompts, or free-form user strings.
+    if (/code|secret|ticket|prompt|problem/i.test(key)) {
+      parts.push(`${key}:<redacted>`);
+    } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      parts.push(`${key}:${String(value).slice(0, 64)}`);
+    } else if (typeof value === "object") {
+      parts.push(`${key}:{${Object.keys(value).join(",")}}`);
+    }
+  }
+  return parts.length ? parts.join(",") : undefined;
+}
+
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const started = performance.now();
+  const argInfo = safeArgSummary(args);
   if (bridge) {
     const reply = await bridge.invoke(command, args);
-    if (!reply.ok) throw reply.error;
+    const ms = Math.round(performance.now() - started);
+    if (!reply.ok) {
+      ipcLog.warn("IPC failed", { command, ms, args: argInfo, error: reply.error });
+      throw reply.error;
+    }
+    if (ms >= SLOW_IPC_MS) {
+      ipcLog.warn("IPC slow", { command, ms, args: argInfo });
+    } else if (!QUIET_POLLS.has(command)) {
+      ipcLog.info("IPC ok", { command, ms, args: argInfo });
+    }
     return reply.result as T;
   }
   if (import.meta.env.DEV) {
     const { sampleInvoke } = await import("./sample");
-    return (await sampleInvoke(command, args ?? {})) as T;
+    const result = (await sampleInvoke(command, args ?? {})) as T;
+    const ms = Math.round(performance.now() - started);
+    if (!QUIET_POLLS.has(command)) ipcLog.info("Sample IPC ok", { command, ms, args: argInfo });
+    return result;
   }
+  ipcLog.error("IPC missing desktop bridge", { command });
   throw new Error("This page only works inside the TokenShare desktop app.");
 }
 

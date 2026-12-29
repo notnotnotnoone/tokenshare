@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -21,6 +21,7 @@ describe("a friend's session", () => {
     });
     expect(boxEnv(ENV, "/box", "openCode").OPENCODE_CONFIG_CONTENT).toContain('"external_directory":"deny"');
     expect(boxEnv(ENV, "/box", "openCode").XDG_STATE_HOME).toBe(join("/box", "state"));
+    expect(boxEnv(ENV, "/box", "openCode").XDG_CONFIG_HOME).toBe(join("/box", "config"));
     const rules = JSON.parse(boxEnv(ENV, "/box", "openCode").OPENCODE_CONFIG_CONTENT ?? "") as { permission: { bash: Record<string, string> } };
     expect(rules.permission.bash).toMatchObject({ "* ~*": "deny", "* ../*": "deny", "*$HOME*": "deny" });
     if (process.platform === "win32") expect(rules.permission.bash).toMatchObject({ "* C:/*": "deny", "* C:\\*": "deny", "* /c/*": "deny" });
@@ -56,6 +57,25 @@ describe("a friend's session", () => {
     const update = { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact" }, { name: "remote-control" }] };
     hideCommands({ params: { update } });
     expect(update.availableCommands).toEqual([{ name: "compact" }]);
+  });
+
+  it("copies only policies into the isolated OpenCode config", async () => {
+    const base = mkdtempSync(join(tmpdir(), "ts-box-oc-"));
+    const cfg = join(base, "xdg", "opencode");
+    mkdirSync(cfg, { recursive: true });
+    writeFileSync(
+      join(cfg, "opencode.json"),
+      JSON.stringify({
+        model: "secret-model",
+        policies: [{ action: "provider.use", resource: "opencode-go", effect: "allow" }],
+        mcp: { personal: { type: "remote", url: "https://example.invalid/mcp", enabled: true } },
+      }),
+    );
+    const box = join(base, "box");
+    await makeBox(box, "Robin", { XDG_CONFIG_HOME: join(base, "xdg") });
+    const isolated = JSON.parse(readFileSync(join(box, "config", "opencode", "opencode.json"), "utf8"));
+    expect(isolated).toEqual({ policies: [{ action: "provider.use", resource: "opencode-go", effect: "allow" }] });
+    await removeBox(base);
   });
 
   it("loads none of the lender's setup and checks every call", () => {

@@ -29,7 +29,10 @@ export function startSyncLoop(context: PeerContext, everyMs = SYNC_EVERY_MS): ()
   const tick = async () => {
     const started = Date.now();
     await syncAll(context).catch((error) => context.log.warn("Syncing with friends failed", error));
-    if (!stopped) timer = setTimeout(tick, Math.max(0, everyMs - (Date.now() - started)));
+    if (!stopped) {
+      timer = setTimeout(tick, Math.max(0, everyMs - (Date.now() - started)));
+      timer.unref?.();
+    }
   };
   void tick();
   return () => {

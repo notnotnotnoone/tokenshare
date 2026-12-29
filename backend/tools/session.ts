@@ -387,6 +387,7 @@ async function openSession(
   const child = spawn(launch.program, launch.args, {
     cwd: folder,
     env,
+    detached: process.platform !== "win32",
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });

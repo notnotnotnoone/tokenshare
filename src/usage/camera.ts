@@ -69,7 +69,7 @@ export function fitCamera(frame: Frame, tilt: [number, number], pose = POSE): Ca
       }
     }
   }
-  const zoom = Math.max((hi[0] - lo[0]) / (frame.width - 34), (hi[1] - lo[1]) / Math.max(40, frame.bottom - frame.top));
+  const zoom = Math.max((hi[0] - lo[0]) / Math.max(40, frame.width - 34), (hi[1] - lo[1]) / Math.max(40, frame.bottom - frame.top));
   const camera = view(tilt[0], tilt[1], pose);
   camera.zoom = zoom;
   camera.sx = ((lo[0] + hi[0]) / 2 - frame.width / 2) / zoom;

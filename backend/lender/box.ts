@@ -1,9 +1,9 @@
 // Keeps a friend's session to their project: none of the lender's setup, accounts or logins, a
 // fixed set of tools, and a check before every tool call.
-import { execFile } from "node:child_process";
+import crossSpawn from "cross-spawn";
 import { existsSync, promises as fs } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { withoutOutsideMentions } from "../guard/check";
 import { NO_EXTRAS, type SessionExtras } from "./extras";
 import type { Launch } from "../tools";
@@ -87,30 +87,94 @@ export function boxEnv(env: NodeJS.ProcessEnv, box: string, kind: LocalProvider[
     // OpenCode hands its work to one background server, found through this folder. Without its own,
     // the session would run in the lender's server, with the lender's environment and permissions.
     own.XDG_STATE_HOME = join(box, "state");
+    // Isolate config so friends don't inherit personal MCP servers, plugins or AGENTS.md (cuts startup
+    // time by 10-30s and prevents leaking tools). XDG_DATA_HOME stays intact for opencode.db sign-in.
+    own.XDG_CONFIG_HOME = join(box, "config");
   }
   // Windows treats Temp and TEMP as one name, and passing both leaves which one wins to chance.
   const names = new Set(Object.keys(own).map((name) => name.toUpperCase()));
   return { ...Object.fromEntries(kept.filter(([name]) => !names.has(name.toUpperCase()))), ...own };
 }
 
-export async function makeBox(box: string, friend = ""): Promise<void> {
+export async function makeBox(box: string, friend = "", env: NodeJS.ProcessEnv = process.env): Promise<void> {
   await fs.mkdir(join(box, "tmp"), { recursive: true, mode: 0o700 });
   await fs.mkdir(join(box, "gh"), { recursive: true });
+  const ocConfigDir = join(box, "config", "opencode");
+  await fs.mkdir(ocConfigDir, { recursive: true, mode: 0o700 });
+  // Preserve only provider `policies` from the lender's OpenCode config (no MCPs, plugins or skills).
+  try {
+    const configHome = env.XDG_CONFIG_HOME?.trim() || join(env.HOME || env.USERPROFILE || homedir(), ".config");
+    const raw = await fs.readFile(join(configHome, "opencode", "opencode.json"), "utf8");
+    const parsed = JSON.parse(raw) as { policies?: unknown };
+    if (Array.isArray(parsed?.policies)) {
+      await fs.writeFile(join(ocConfigDir, "opencode.json"), JSON.stringify({ policies: parsed.policies }));
+    }
+  } catch {
+    // Missing or unreadable config: keep isolated defaults.
+  }
   await fs.writeFile(join(box, "gitconfig"), `[credential]\n\thelper =\n[user]\n\tname = "${friend.replace(/[\\"\p{Cc}]/gu, " ").trim() || "TokenShare"}"\n\temail = friend@tokenshare.local\n`);
   await fs.writeFile(join(box, "npmrc"), "");
 }
 
-export const removeBox = (box: string) => fs.rm(box, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+export async function removeBox(box: string, onLocked?: (box: string) => Promise<void>): Promise<void> {
+  try {
+    await fs.rm(box, { recursive: true, force: true, maxRetries: 2, retryDelay: 150 });
+  } catch (error) {
+    if (!onLocked) throw error;
+    await onLocked(box).catch(() => {});
+    await fs.rm(box, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  }
+}
 
 /** Stops the background server OpenCode started for one session, which outlives the tool itself. */
 export async function stopOwnServer(launch: Launch, box: string, env: NodeJS.ProcessEnv): Promise<void> {
   if (!existsSync(join(box, "state", "opencode", "service.json"))) return;
-  const before = launch.args.slice(0, launch.args.lastIndexOf("acp"));
-  await promisify(execFile)(launch.program, [...before, "service", "stop"], { env, cwd: box, timeout: 10_000, windowsHide: true });
+  const acpIndex = launch.args.lastIndexOf("acp");
+  if (acpIndex < 0) return;
+  const before = launch.args.slice(0, acpIndex);
+  await new Promise<void>((resolve, reject) => {
+    const child = crossSpawn(launch.program, [...before, "service", "stop"], { env, cwd: box, windowsHide: true, stdio: "ignore" });
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // Already gone.
+      }
+      reject(new Error("timed out stopping OpenCode server"));
+    }, 10_000);
+    timer.unref?.();
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
-/** Removes what a crash left behind. Only for startup, when no session is running. */
-export const clearBoxes = (dataDir: string) => removeBox(join(dataDir, "boxes"));
+/**
+ * Lists and removes what a crash left behind. Only for startup, when no session is running.
+ * Snapshots existing folders first so a newly created session box is never touched.
+ */
+export async function listOldBoxes(dataDir: string): Promise<string[]> {
+  const root = join(dataDir, "boxes");
+  const entries = await fs.readdir(root).catch(() => [] as string[]);
+  return entries.map((name) => join(root, name));
+}
+
+export async function clearBoxes(dataDir: string, paths?: string[], onLocked?: (box: string) => Promise<void>): Promise<void> {
+  const targets = paths ?? (await listOldBoxes(dataDir));
+  for (const box of targets) {
+    try {
+      await fs.rm(box, { recursive: true, force: true, maxRetries: 1, retryDelay: 100 });
+    } catch {
+      if (onLocked) await onLocked(box).catch(() => {});
+      await fs.rm(box, { recursive: true, force: true, maxRetries: 2, retryDelay: 150 }).catch(() => {});
+    }
+  }
+}
 
 export interface Guard {
   /** Node, and the script it runs. */

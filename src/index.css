@@ -1015,9 +1015,9 @@
 
   .slab span:last-child {
     overflow: hidden;
-    font-size: 20px;
+    font-size: 16px;
     font-weight: 600;
-    letter-spacing: -0.045em;
+    letter-spacing: -0.04em;
     text-overflow: ellipsis;
     white-space: nowrap;
   }

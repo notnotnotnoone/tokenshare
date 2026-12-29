@@ -8,7 +8,7 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import { z } from "zod";
 import { buildT3QuotasPayload, choiceAccounts } from "../domain/quotas";
-import { silentLog, type Log } from "../log";
+import { details, silentLog, type Log } from "../log";
 import type { Network } from "../net/channel";
 import { redact } from "../redact";
 import type { Store } from "../store";
@@ -104,26 +104,37 @@ export async function startDaemon(context: DaemonContext): Promise<Daemon> {
   };
 
   async function local(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    if (!(await hasKey(request))) return reply(response, 403, { error: "The local key is missing or wrong." });
+    if (!(await hasKey(request))) {
+      log.warn("Rejected /local request: bad or missing key");
+      return reply(response, 403, { error: "The local key is missing or wrong." });
+    }
     const body = await readBody(request);
-    if (body === null) return reply(response, 413, { error: "That request is too large." });
+    if (body === null) {
+      log.warn("Rejected /local request: body too large");
+      return reply(response, 413, { error: "That request is too large." });
+    }
     let asked: z.infer<typeof localRequest>;
     try {
       asked = localRequest.parse(JSON.parse(body));
     } catch {
+      log.warn("Rejected /local request: invalid JSON");
       return reply(response, 400, { error: "TokenShare didn't understand that request." });
     }
     const { do: command, ...args } = asked;
+    const started = Date.now();
     try {
       reply(response, 200, { ok: (await context.localCommand(command, args)) ?? null });
+      const ms = Date.now() - started;
+      if (command !== "squadFind" || ms >= 100) log.info("Local request ok" + details({ command, ms }));
     } catch (error) {
-      log.warn("A local request failed", error);
+      log.warn("A local request failed" + details({ command, ms: Date.now() - started }), error);
       reply(response, 400, { error: redact(errorText(error)) });
     }
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     if (!fromThisComputer(request)) {
+      log.warn("Rejected non-local HTTP request" + details({ method: request.method, url: request.url?.slice(0, 64), hasOrigin: request.headers.origin !== undefined }));
       return reply(response, 403, { error: "TokenShare only answers programs on this computer." });
     }
     const route = `${request.method} ${request.url?.split("?")[0]}`;
@@ -131,13 +142,17 @@ export async function startDaemon(context: DaemonContext): Promise<Daemon> {
       return reply(response, 200, { ok: true, nodeId: context.network.id, version: context.version });
     }
     if (route === "GET /quotas") {
+      const started = Date.now();
       const grants = context.store.state.borrowedGrants.map((borrowed) => borrowed.quota);
       const now = context.now?.() ?? Date.now();
       const payload = buildT3QuotasPayload(grants, now);
       payload.accounts.push(...choiceAccounts(context.store.state, now));
+      const ms = Date.now() - started;
+      if (ms >= 100) log.warn("GET /quotas slow" + details({ accounts: payload.accounts.length, ms }));
       return reply(response, 200, payload);
     }
     if (route === "POST /local") return local(request, response);
+    log.info("Daemon 404" + details({ route: route.slice(0, 64) }));
     reply(response, 404, { error: "Not found" });
   }
 
@@ -152,8 +167,10 @@ export async function startDaemon(context: DaemonContext): Promise<Daemon> {
   const sessions = new Set<Promise<void>>();
 
   async function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
-    const refuse = (status: string) =>
+    const refuse = (status: string) => {
+      log.warn("Rejected daemon WebSocket upgrade" + details({ status, url: request.url?.slice(0, 64) }));
       void socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    };
     if (!fromThisComputer(request) || !(await hasKey(request))) return refuse("403 Forbidden");
     const id = /^\/ws\/acp\/([A-Za-z0-9_-]{1,64})$/.exec(request.url ?? "")?.[1];
     if (!id) return refuse("404 Not Found");
@@ -191,7 +208,10 @@ export async function startDaemon(context: DaemonContext): Promise<Daemon> {
         // Once, not every few seconds: the log is small and has more to say.
         if (why !== problem) log.warn(why);
         problem = why;
-        if (!closed) retry = setTimeout(() => void listen(), context.retryMs ?? RETRY_MS);
+        if (!closed) {
+          retry = setTimeout(() => void listen(), context.retryMs ?? RETRY_MS);
+          retry.unref?.();
+        }
         done();
       };
       const listening = () => {

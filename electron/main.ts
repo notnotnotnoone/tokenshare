@@ -22,7 +22,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startBackend } from "../backend/backend";
 import type { Backend, Host, Launcher, Notice } from "../backend/host";
-import { createLog } from "../backend/log";
+import { createLog, details } from "../backend/log";
 import { defaultDataDir } from "../backend/store";
 import { errorText } from "../backend/util";
 import { createUpdates } from "./updates";
@@ -31,10 +31,16 @@ const APP_ID = "dev.tokenshare.app";
 const HIDDEN = "--hidden";
 const IPC_CHANNEL = "tokenshare:invoke";
 const NOTICE_CHANNEL = "tokenshare:notice";
+const LOG_CHANNEL = "tokenshare:client-log";
+const SLOW_IPC_MS = 200;
+const QUIET_IPC = new Set(["get_dashboard", "get_usage", "get_chats", "get_chat", "get_setup"]);
+const MAX_CLIENT_LOG_BATCH = 50;
 
 const dataDir = defaultDataDir(process.env);
 const logPath = join(dataDir, "logs", "tokenshare.log");
+const clientLogPath = join(dataDir, "logs", "client.log");
 const log = createLog(logPath, !app.isPackaged);
+const rendererLog = createLog(clientLogPath, !app.isPackaged);
 
 const CSP = [
   "default-src 'none'",
@@ -58,7 +64,9 @@ let appPageFile: string | null = null;
 let quitting = false;
 let stopped = false;
 let showRequested = false;
+let readyToShow = false;
 let windowFailureReported = false;
+let shutdownPromise: Promise<void> | null = null;
 
 process.on("uncaughtException", (error) => {
   log.error("Unexpected error", error);
@@ -115,7 +123,7 @@ function appIconPath(): string {
 }
 
 function showWindow(): void {
-  if (!mainWindow || mainWindow.isDestroyed()) {
+  if (!mainWindow || mainWindow.isDestroyed() || !readyToShow) {
     showRequested = true;
     return;
   }
@@ -140,6 +148,9 @@ function notify({ title, body, about }: Notice): void {
     notifications.delete(notification);
     showWindow();
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(NOTICE_CHANNEL, about);
+  });
+  notification.on("close", () => {
+    notifications.delete(notification);
   });
   notification.on("failed", (_event, error) => {
     notifications.delete(notification);
@@ -219,14 +230,40 @@ function isTrustedSender(event: IpcMainInvokeEvent): boolean {
   return isAppPage(frame.url);
 }
 
+function handleClientLog(event: Electron.IpcMainEvent, entries: unknown): void {
+  if (!isTrustedSender(event as unknown as IpcMainInvokeEvent)) return;
+  if (!Array.isArray(entries)) return;
+  for (const raw of entries.slice(0, MAX_CLIENT_LOG_BATCH)) {
+    if (!raw || typeof raw !== "object") continue;
+    const entry = raw as { level?: unknown; scope?: unknown; message?: unknown; at?: unknown };
+    const scope = typeof entry.scope === "string" ? entry.scope.replace(/[\r\n\t]+/g, " ").slice(0, 48) : "ui";
+    const message = typeof entry.message === "string" ? entry.message.replace(/[\r\n]+/g, " ").slice(0, 2000) : "";
+    if (!message) continue;
+    const line = `[${scope}] ${message}`;
+    if (entry.level === "ERROR") {
+      rendererLog.error(line);
+      log.error(`[client:${scope}] ${message}`);
+    } else if (entry.level === "WARN") {
+      rendererLog.warn(line);
+    } else {
+      rendererLog.info(line);
+    }
+  }
+}
+
 type InvokeReply = { ok: true; result: unknown } | { ok: false; error: string };
 
 async function handleInvoke(event: IpcMainInvokeEvent, command: unknown, args: unknown): Promise<InvokeReply> {
-  if (!isTrustedSender(event)) return { ok: false, error: "This page only works inside the TokenShare desktop app." };
+  if (!isTrustedSender(event)) {
+    log.warn("Rejected untrusted IPC sender");
+    return { ok: false, error: "This page only works inside the TokenShare desktop app." };
+  }
   if (typeof command !== "string" || command.length > 64 || !/^[a-z][a-z0-9_]*$/.test(command)) {
+    log.warn("Rejected invalid IPC command");
     return { ok: false, error: "That request isn't valid." };
   }
   if (args !== undefined && args !== null && (typeof args !== "object" || Array.isArray(args))) {
+    log.warn("Rejected invalid IPC args" + details({ command }));
     return { ok: false, error: "That request isn't valid." };
   }
   // The window's frame is Electron's, so the backend has no part in it.
@@ -234,14 +271,28 @@ async function handleInvoke(event: IpcMainInvokeEvent, command: unknown, args: u
     const theme = (args as { theme?: unknown } | null | undefined)?.theme;
     if (theme !== "system" && theme !== "light" && theme !== "dark") return { ok: false, error: "That request isn't valid." };
     nativeTheme.themeSource = theme;
+    log.info("Window theme set" + details({ theme }));
     return { ok: true, result: null };
   }
-  if (!backend) return { ok: false, error: "TokenShare is still starting. Try again in a moment." };
+  if (!backend) {
+    if (quitting || stopped) {
+      log.info("IPC called while closing" + details({ command }));
+      return { ok: false, error: "TokenShare is closing." };
+    }
+    log.warn("IPC called before backend ready" + details({ command }));
+    return { ok: false, error: "TokenShare is still starting. Try again in a moment." };
+  }
+  const started = Date.now();
   try {
     const result = await backend.invoke(command, args == null ? undefined : (args as Record<string, unknown>));
+    const ms = Date.now() - started;
+    if (ms >= SLOW_IPC_MS) log.warn("IPC slow" + details({ command, ms }));
+    else if (!QUIET_IPC.has(command)) log.info("IPC ok" + details({ command, ms }));
     return { ok: true, result: result === undefined ? null : result };
   } catch (error) {
+    const ms = Date.now() - started;
     const message = error instanceof Error ? error.message : String(error);
+    log.warn("IPC failed" + details({ command, ms, error: message }));
     return { ok: false, error: message || "TokenShare couldn't finish that request." };
   }
 }
@@ -357,18 +408,36 @@ function createWindow(preloadPath: string, indexHtml: string, startHidden: boole
     } catch (error) {
       log.warn("Couldn't tell whether TokenShare should keep running", error);
     }
+    log.info("Window close requested" + details({ keepRunning }));
     if (keepRunning) {
       event.preventDefault();
       win.hide();
     }
   });
   win.on("closed", () => {
+    log.info("Window closed");
+    readyToShow = false;
     if (mainWindow === win) mainWindow = null;
   });
+  win.on("unresponsive", () => log.warn("Renderer window became unresponsive"));
+  win.on("responsive", () => log.info("Renderer window became responsive again"));
   win.once("ready-to-show", () => {
+    readyToShow = true;
+    log.info("Window ready-to-show" + details({ startHidden, showRequested }));
     if (!startHidden || showRequested) {
       showRequested = false;
       showWindow();
+    }
+  });
+  contents.on("did-finish-load", () => log.info("Renderer finished loading"));
+  contents.on("console-message", (_event, level, message, line, sourceId) => {
+    // Capture warnings/errors from the renderer even before JS handlers load.
+    const text = `[console] ${message}` + details({ source: sourceId, line });
+    if (level >= 3) {
+      rendererLog.error(text);
+      log.error(text);
+    } else if (level === 2) {
+      rendererLog.warn(text);
     }
   });
   contents.on("did-fail-load", (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
@@ -388,18 +457,41 @@ function createWindow(preloadPath: string, indexHtml: string, startHidden: boole
   });
 }
 
+/** Single shared shutdown sequence so `before-quit` and `stopForUpdate` can never race. */
+function shutdownApp(): Promise<void> {
+  if (shutdownPromise) return shutdownPromise;
+  quitting = true;
+  const current = backend;
+  backend = null;
+  shutdownPromise = (async () => {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const done = current?.shutdown().catch((error) => log.warn("TokenShare didn't shut down cleanly", error));
+      await Promise.race([
+        done,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            log.warn("Shutdown timed out after 8s, finishing exit");
+            resolve();
+          }, 8_000);
+          timer.unref?.();
+        }),
+      ]);
+    } catch (error) {
+      log.warn("TokenShare didn't shut down cleanly", error);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    stopped = true;
+    tray?.destroy();
+    tray = null;
+  })();
+  return shutdownPromise;
+}
+
 /** Does what quitting does, ahead of the installer closing the app. */
 async function stopForUpdate(): Promise<void> {
-  quitting = true;
-  try {
-    await backend?.shutdown();
-  } catch (error) {
-    log.warn("TokenShare didn't shut down cleanly", error);
-  }
-  backend = null;
-  stopped = true;
-  tray?.destroy();
-  tray = null;
+  await shutdownApp();
 }
 
 async function startApp(): Promise<void> {
@@ -424,7 +516,8 @@ async function startApp(): Promise<void> {
         openExternal: (url) => shell.openExternal(url),
         stopApp: stopForUpdate,
         relaunch: () => {
-          app.relaunch();
+          app.releaseSingleInstanceLock();
+          app.relaunch({ args: process.argv.slice(1).filter((arg) => arg !== HIDDEN) });
           app.quit();
         },
       })
@@ -445,12 +538,19 @@ async function startApp(): Promise<void> {
     }
   }
 
-  backend = await startBackend({ host, dataDir: resolve(dataDir) });
+  const started = await startBackend({ host, dataDir: resolve(dataDir) });
+  if (quitting || stopped) {
+    await started.shutdown().catch(() => {});
+    return;
+  }
+  backend = started;
   configureSession();
   ipcMain.handle(IPC_CHANNEL, handleInvoke);
+  ipcMain.on(LOG_CHANNEL, handleClientLog);
   createApplicationMenu();
   createTray();
   createWindow(preloadPath, indexHtml, startHidden);
+  log.info("Electron shell started" + details({ version: app.getVersion(), packaged: app.isPackaged, startHidden, clientLogPath }));
 }
 
 async function runStartup(): Promise<void> {
@@ -489,21 +589,7 @@ if (!gotLock) {
   app.on("before-quit", (event) => {
     if (stopped) return;
     event.preventDefault();
-    if (quitting) return;
-    quitting = true;
-    void (async () => {
-      const current = backend;
-      backend = null;
-      try {
-        await current?.shutdown();
-      } catch (error) {
-        log.warn("TokenShare didn't shut down cleanly", error);
-      }
-      stopped = true;
-      tray?.destroy();
-      tray = null;
-      app.quit();
-    })();
+    void shutdownApp().then(() => app.quit());
   });
   void app.whenReady().then(runStartup);
 }

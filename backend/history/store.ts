@@ -9,7 +9,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { BlockedTry, PastTurn } from "../../src/types";
-import { silentLog, type Log } from "../log";
+import { details, silentLog, type Log } from "../log";
 import { windowOf, parseMs } from "../quota/readings";
 import type { QuotaReading, UsageRecord } from "../types";
 import { serial } from "../util";
@@ -138,15 +138,21 @@ export class History {
   isNew = false;
 
   async #load(): Promise<void> {
+    const started = this.#now();
     const names = await fs.readdir(this.#dir).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return [] as string[];
       throw error;
     });
     this.isNew = !names.length;
     const done = new Set<number>();
+    let rowCount = 0;
+    let readingCount = 0;
+    let turnCount = 0;
     for (const { day, ...totals } of (await this.#read(HOURS, dayTotals)).sort((a, b) => a.day - b.day)) {
       if (done.has(day)) continue;
       done.add(day);
+      rowCount += totals.rows.length;
+      readingCount += totals.readings.length;
       this.data.loadDay(day, totals);
     }
     for (const name of names.filter((one) => /^detail-\d{4}-\d{2}-\d{2}\.jsonl$/.test(one)).sort()) {
@@ -157,19 +163,43 @@ export class History {
         continue;
       }
       const lines = await this.#read(name, detailLine);
-      for (const line of lines) if ("u" in line) this.data.loadRow(line.u);
+      for (const line of lines) {
+        if ("u" in line) {
+          rowCount++;
+          this.data.loadRow(line.u);
+        }
+      }
       const readings = lines.flatMap((line) => ("r" in line ? [line.r] : []));
+      readingCount += readings.length;
       for (const reading of readings.sort((a, b) => a.at - b.at)) this.data.loadReading(reading);
     }
     for (const name of names.filter((one) => /^turns-\d{4}-\d{2}\.jsonl$/.test(one)).sort()) {
-      for (const turn of await this.#read(name, pastTurn)) this.data.loadTurn(turn);
+      for (const turn of await this.#read(name, pastTurn)) {
+        turnCount++;
+        this.data.loadTurn(turn);
+      }
     }
     for (const blocked of await this.#read(BLOCKED, blockedTry)) this.data.loadBlocked(blocked);
+    let cutOff = 0;
     for (const turn of this.data.turns.values()) {
       if (turn.end !== "running") continue;
+      cutOff++;
       Object.assign(turn, { end: "failed", why: "appClosed" });
       this.data.sink.turn(turn);
     }
+    this.#log.info(
+      "History loaded" +
+        details({
+          files: names.length,
+          rows: rowCount,
+          readings: readingCount,
+          turns: turnCount,
+          blocked: this.data.blocked.length,
+          cutOff: cutOff || undefined,
+          damaged: this.#damaged.size || undefined,
+          ms: this.#now() - started,
+        }),
+    );
     if (this.#damaged.size) this.#log.warn(`Some of the history couldn't be read and was left out: ${[...this.#damaged].join(", ")}`);
   }
 
@@ -211,6 +241,7 @@ export class History {
 
   /** Writes what is new. Whatever can't be written is tried again next time. */
   save(): Promise<void> {
+    this.data.flushReadings();
     const now = this.#now();
     for (const turn of this.data.running()) {
       if (now - (this.#savedAt.get(turn.id) ?? 0) < SAVE_RUNNING_MS) continue;
@@ -225,11 +256,12 @@ export class History {
           const start = this.#touched.has(name) ? "" : "\n";
           await fs.appendFile(join(this.#dir, name), `${start}${lines.join("\n")}\n`, { mode: 0o600 });
           this.#touched.add(name);
+          if (this.#failing) this.#log.info("History saving recovered");
           this.#failing = false;
         } catch (error) {
           // A cut-off write may have left half a line behind.
           this.#touched.delete(name);
-          this.#waiting.set(name, [...lines, ...(this.#waiting.get(name) ?? [])].slice(0, MAX_WAITING));
+          this.#waiting.set(name, [...lines, ...(this.#waiting.get(name) ?? [])].slice(-MAX_WAITING));
           if (!this.#failing) this.#log.warn("Couldn't save the history", error);
           this.#failing = true;
         }
@@ -243,12 +275,13 @@ export class History {
     await this.#queue(async () => {
       for (const day of this.data.oldDays(this.#now())) {
         // Something for that day is still waiting to be written, so it isn't whole yet.
-        if (this.#waiting.has(detailFile(day))) return;
+        if (this.#waiting.has(detailFile(day))) continue;
         const totals: DayTotals = this.data.addUp(day);
         const line = JSON.stringify({ day, ...totals, rows: totals.rows.map(lineOf) });
         await fs.mkdir(this.#dir, { recursive: true, mode: 0o700 });
         await fs.appendFile(join(this.#dir, HOURS), `\n${line}\n`, { mode: 0o600 });
         this.data.replaceDay(day, totals);
+        if (this.#waiting.has(detailFile(day))) continue;
         await this.#retire(detailFile(day)).catch((error) => this.#log.warn("Couldn't remove a day that was added up", error));
       }
     }).catch((error) => this.#log.warn("Couldn't add up old history", error));

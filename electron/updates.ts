@@ -18,6 +18,7 @@ export interface Updater {
   checkForUpdates(): Promise<{ isUpdateAvailable: boolean; updateInfo: { version: string } } | null>;
   downloadUpdate(): Promise<unknown>;
   quitAndInstall(isSilent: boolean, isForceRunAfter: boolean): void;
+  on(event: "error", listener: (error: Error) => void): unknown;
   once(event: "error", listener: (error: Error) => void): unknown;
 }
 
@@ -50,6 +51,12 @@ function installer({ log, updater: load, stopApp, relaunch }: UpdateDeps): Updat
     warn: (message: unknown) => log.warn(String(message)),
     error: (message: unknown) => log.warn(String(message)),
   };
+  let activeReopen: ((error: unknown) => void) | null = null;
+  // Keep a persistent listener so failed checks/downloads don't trigger uncaughtException.
+  updater.on("error", (error) => {
+    if (activeReopen) activeReopen(error);
+    else log.warn("Updater error", error);
+  });
 
   async function newer(): Promise<string | null> {
     try {
@@ -76,11 +83,11 @@ function installer({ log, updater: load, stopApp, relaunch }: UpdateDeps): Updat
     const reopen = (error: unknown) => {
       if (reopening) return;
       reopening = true;
+      activeReopen = null;
       log.warn("Couldn't start the installer", error);
       relaunch();
     };
-    // Stays on: an installer that Windows refuses to start only says so after `quitAndInstall` is back.
-    updater.once("error", reopen);
+    activeReopen = reopen;
     try {
       updater.quitAndInstall(true, true);
     } catch (error) {
@@ -91,6 +98,7 @@ function installer({ log, updater: load, stopApp, relaunch }: UpdateDeps): Updat
   let running: Promise<void> | null = null;
   return {
     async check() {
+      activeReopen = null;
       try {
         const version = await newer();
         return version ? { version, install: "app" } : null;

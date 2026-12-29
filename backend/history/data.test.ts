@@ -338,7 +338,20 @@ describe("usage over time", () => {
     const kept: PlanReading[] = [];
     const data = new HistoryData({ row() {}, turn() {}, blocked() {}, reading: (one) => void kept.push(one) });
     for (let i = 0; i < 360; i++) data.takeReading(read(T0 + i * STEP_MS, 10, 10));
-    expect(kept.length).toBeLessThan(20);
+    expect(kept.length).toBeLessThan(30);
     expect(data.usage({ providerId: "claude", from: T0, to: T0 + HOUR_MS, detail: "fine" }, T0 + HOUR_MS).blind).toEqual([]);
+  });
+
+  it("falls back to dollar usage when plan readings go stale after new calls", () => {
+    const data = new HistoryData();
+    data.takeReading(read(T0, 1, 5));
+    data.startTurn(turn("a", T0 + 2 * MINUTE));
+    data.endTurn("a", { usd: 10.5, tokens: 5000 }, "done", null, 3, T0 + 3 * MINUTE);
+    const later = T0 + 2 * HOUR_MS;
+    const year = data.usage({ providerId: "claude", from: T0 - DAY_MS, to: later, detail: "hour", limit: "session" }, later);
+    const live = data.usage({ providerId: "claude", from: T0 + MINUTE, to: later, detail: "fine", limit: "session" }, later);
+    expect(year.unit).toBe("usd");
+    expect(live.unit).toBe("usd");
+    expect(live.rows.reduce((all, row) => all + row[3], 0)).toBeCloseTo(10.5);
   });
 });

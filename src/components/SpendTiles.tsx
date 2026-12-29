@@ -27,7 +27,7 @@ export function LentTile({ friends }: { friends: Friend[] }) {
     column.push({ name: `+${rest.length}`, spent: rest.reduce((sum, s) => sum + s.spent, 0) });
   }
   const columnTotal = total - (first?.spent ?? 0);
-  const firstPct = total > 0 && first ? Math.min(72, Math.max(30, (first.spent / total) * 100)) : 100;
+  const firstPct = total > 0 && first ? Math.min(60, Math.max(38, (first.spent / total) * 100)) : 100;
 
   // Only comparable when every code counted here has a dollar limit.
   const counted = friends.filter((f) => !f.revoked || f.spent > 0);
@@ -46,11 +46,11 @@ export function LentTile({ friends }: { friends: Friend[] }) {
       </div>
       {first ? (
         <div className="treemap">
-          <div style={column.length > 0 ? { flex: `0 0 ${firstPct}%` } : { flex: 1 }}>
+          <div style={column.length > 0 ? { flex: `1 1 ${firstPct}%`, minWidth: "74px" } : { flex: 1 }}>
             <Block share={first} />
           </div>
           {column.length > 0 && (
-            <div style={{ flex: "1 1 0" }}>
+            <div style={{ flex: "1 1 0", minWidth: "74px" }}>
               {column.map((s) => (
                 <Block key={s.name} share={s} small={column.length > 2 || s.spent / Math.max(0.01, columnTotal) < 0.35} />
               ))}

@@ -6,7 +6,7 @@ import { isLive } from "../domain/grant";
 import { KEEP_DAYS } from "../chats/store";
 import { chatSharing } from "../peer/choices";
 import { growsBy } from "../peer/more";
-import { parseMs } from "../quota/readings";
+import { coversWholePlan, parseMs } from "../quota/readings";
 import { defaultT3SettingsPath } from "../t3/config";
 import type { QuotaReading } from "../types";
 import type { Runtime } from "./context";
@@ -14,11 +14,15 @@ import type { Runtime } from "./context";
 /** What is left on the tightest limit T3 Code or the CLI reported, like `ProviderQuota.remainingPct`. */
 export function readingRemaining(reading: QuotaReading, now: number): number {
   let used = 0;
+  let current = 0;
   for (const window of reading.windows) {
+    if (!coversWholePlan(window.id)) continue;
     const reset = parseMs(window.resetsAt);
     if (reset !== null && reset <= now) continue;
+    current++;
     used = Math.max(used, Number.isFinite(window.usedPercent) ? window.usedPercent : 100);
   }
+  if (current === 0) return 0;
   return Math.min(100, Math.max(0, 100 - used));
 }
 
