@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CHUNK, MAX_PACK, MAX_REFS, MAX_SHALLOW } from "./git/pack";
 import { REF_NAME } from "./git/remote";
 import { MAX_REF_CHANGES } from "./git/workspace";
-import { borrowedQuota, grantTicket, isoTime, MAX_SECS, memberRecord, plainId, planLeft, usageRecord } from "./types";
+import { borrowedQuota, grantTicket, isoTime, MAX_SECS, memberRecord, memberRemoval, plainId, planLeft, usageRecord } from "./types";
 
 export const ALPN_ACP = "tokenshare/acp/2";
 export const ALPN_CONTROL = "tokenshare/control/2";
@@ -146,6 +146,7 @@ export const controlRequest = z.discriminatedUnion("type", [
     squadId: plainId,
     secret: plainId,
     members: z.record(z.string(), memberRecord),
+    removed: z.record(z.string(), memberRemoval).optional(),
     sentAt: isoTime.optional(),
     plans: ownPlans,
   }),
@@ -170,7 +171,7 @@ export const controlError = z.enum(["unknownGrant", "notMember", "badRequest", "
 export const controlResponse = z.discriminatedUnion("type", [
   z.object({ type: z.literal("quota"), quota: borrowedQuota }),
   z.object({ type: z.literal("gossipAck"), records: z.array(usageRecord).max(5000) }),
-  z.object({ type: z.literal("squad"), members: z.record(z.string(), memberRecord), plans: ownPlans }),
+  z.object({ type: z.literal("squad"), members: z.record(z.string(), memberRecord), removed: z.record(z.string(), memberRemoval).optional(), plans: ownPlans }),
   z.object({ type: z.literal("offerAnswer"), answer: z.enum(["asked", "accepted", "declined"]) }),
   z.object({ type: z.literal("noted") }),
   z.object({ type: z.literal("moreAnswer"), answer: z.enum(["asked", "given", "declined"]) }),

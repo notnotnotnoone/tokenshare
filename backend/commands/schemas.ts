@@ -96,6 +96,7 @@ export const schemas = {
     .strict(),
   answer_offer: z.object({ offerId: z.string().min(1).max(64), accept: z.boolean(), shareChats }).strict(),
   leave_squad: z.object({ squadId: z.string().min(1).max(64) }).strict(),
+  remove_squad_member: z.object({ squadId: z.string().min(1).max(64), peerId: z.string().min(1).max(128) }).strict(),
   remove_borrowed_grant: z.object({ grantId: z.string().min(1).max(64) }).strict(),
   sync_all_peers: noArgs,
   get_setup: noArgs,

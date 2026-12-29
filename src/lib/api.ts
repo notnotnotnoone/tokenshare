@@ -160,6 +160,7 @@ export const api = {
   /** `shareChats` is null when they weren't asked, which leaves it as it was. */
   answerOffer: (offerId: string, accept: boolean, shareChats: boolean | null) => call<void>("answer_offer", { offerId, accept, shareChats }),
   leaveSquad: (squadId: string) => call<void>("leave_squad", { squadId }),
+  removeSquadMember: (squadId: string, peerId: string) => call<void>("remove_squad_member", { squadId, peerId }),
   removeBorrowed: (grantId: string) => call<void>("remove_borrowed_grant", { grantId }),
   syncPeers: () => call<void>("sync_all_peers"),
   setup: () => call<Setup>("get_setup"),

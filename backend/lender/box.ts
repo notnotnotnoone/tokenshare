@@ -1,7 +1,7 @@
 // Keeps a friend's session to their project: none of the lender's setup, accounts or logins, a
 // fixed set of tools, and a check before every tool call.
 import crossSpawn from "cross-spawn";
-import { existsSync, promises as fs } from "node:fs";
+import { existsSync, promises as fs, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { withoutOutsideMentions } from "../guard/check";
@@ -34,6 +34,21 @@ export const blockedFile = (box: string) => join(box, "blocked.jsonl");
 
 export const boxDir = (dataDir: string, sessionId: string) => join(dataDir, "boxes", sessionId);
 
+function openCodeAuthPath(env: NodeJS.ProcessEnv): string {
+  const dataHome = env.XDG_DATA_HOME?.trim() || join(env.HOME || env.USERPROFILE || homedir(), ".local", "share");
+  return join(dataHome, "opencode", "auth.json");
+}
+
+function readOpenCodeAuth(env: NodeJS.ProcessEnv): string | null {
+  try {
+    const raw = readFileSync(openCodeAuthPath(env), "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.keys(parsed).length > 0) return raw;
+  } catch {
+    // Missing or invalid auth.json: fall back to shared XDG_DATA_HOME for OAuth-only logins.
+  }
+  return null;
+}
 /** Names that carry a login. The tool's own are kept, or it couldn't sign in. */
 const LOGIN = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|ACCESS_KEY|PRIVATE_KEY|SSH_AUTH_SOCK|SSH_ASKPASS/i;
 const TOOLS_OWN = /^(?:ANTHROPIC|CLAUDE|AWS|GOOGLE|VERTEX|CLOUD_ML|OPENCODE|OPENAI|OPENROUTER)_/i;
@@ -88,8 +103,13 @@ export function boxEnv(env: NodeJS.ProcessEnv, box: string, kind: LocalProvider[
     // the session would run in the lender's server, with the lender's environment and permissions.
     own.XDG_STATE_HOME = join(box, "state");
     // Isolate config so friends don't inherit personal MCP servers, plugins or AGENTS.md (cuts startup
-    // time by 10-30s and prevents leaking tools). XDG_DATA_HOME stays intact for opencode.db sign-in.
+    // time by 10-30s and prevents leaking tools).
     own.XDG_CONFIG_HOME = join(box, "config");
+    // When API-key auth lives in auth.json, give each session its own opencode.db so concurrent sessions
+    // never hit SQLite "database is locked" on the lender's main DB or see OAuth tokens stored inside it.
+    if (existsSync(join(box, "data", "opencode", "auth.json"))) {
+      own.XDG_DATA_HOME = join(box, "data");
+    }
   }
   // Windows treats Temp and TEMP as one name, and passing both leaves which one wins to chance.
   const names = new Set(Object.keys(own).map((name) => name.toUpperCase()));
@@ -111,6 +131,13 @@ export async function makeBox(box: string, friend = "", env: NodeJS.ProcessEnv =
     }
   } catch {
     // Missing or unreadable config: keep isolated defaults.
+  }
+  // Copy API-key auth.json into an isolated XDG_DATA_HOME when present so each session gets a fresh opencode.db.
+  const auth = readOpenCodeAuth(env);
+  if (auth) {
+    const ocDataDir = join(box, "data", "opencode");
+    await fs.mkdir(ocDataDir, { recursive: true, mode: 0o700 });
+    await fs.writeFile(join(ocDataDir, "auth.json"), auth, { mode: 0o600 });
   }
   await fs.writeFile(join(box, "gitconfig"), `[credential]\n\thelper =\n[user]\n\tname = "${friend.replace(/[\\"\p{Cc}]/gu, " ").trim() || "TokenShare"}"\n\temail = friend@tokenshare.local\n`);
   await fs.writeFile(join(box, "npmrc"), "");

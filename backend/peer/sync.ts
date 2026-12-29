@@ -1,8 +1,8 @@
 // Keeps borrowed quotas, the ledger and squads in step with friends. Each friend is asked on their
 // own, so a slow or offline one never holds up the others.
-import { mergeSquad, presentMembers } from "../domain/squad";
+import { mergeRemovals, mergeSquad, presentMembers } from "../domain/squad";
 import type { PeerAddr } from "../net/channel";
-import type { BorrowedQuota, GrantTicket, MemberRecord, PlanLeft, Squad } from "../types";
+import type { BorrowedQuota, GrantTicket, MemberRecord, MemberRemoval, PlanLeft, Squad } from "../types";
 import type { GossipAuth } from "../wire";
 import { gossipSync, memberAddr, PeerError, pingQuota, squadSwap, ticketAddr } from "./client";
 import { clock, connectT3, trySave, type PeerContext } from "./context";
@@ -136,9 +136,10 @@ async function exchange(context: PeerContext, squadId: string, peerId: string): 
   if (!squad || !member) return false;
   const addr = memberAddr(peerId, member);
   let members: Record<string, MemberRecord>;
+  let removed: Record<string, MemberRemoval> | undefined;
   let plans: PlanLeft[];
   try {
-    ({ members, plans } = await squadSwap(network, addr, squad, ownPlans(store, clock(context))));
+    ({ members, removed, plans } = await squadSwap(network, addr, squad, ownPlans(store, clock(context))));
   } catch (error) {
     // Only silence means offline. A refusal in one squad says nothing about the others.
     if (!(error instanceof PeerError)) {
@@ -153,12 +154,14 @@ async function exchange(context: PeerContext, squadId: string, peerId: string): 
   const current = find();
   // Left the squad while waiting.
   if (!current) return false;
-  const changed = mergeSquad(current, network.id, members, clock(context));
+  const now = clock(context);
+  const changed = mergeSquad(current, network.id, members, now);
+  const removalsChanged = mergeRemovals(current, network.id, removed, now, undefined, network.sign);
   store.reached.set(peerId, true);
-  notePlans(store, peerId, plans, clock(context));
+  notePlans(store, peerId, plans, now);
   const auth = { kind: "squad", squadId, secret: current.secret } as const;
   const added = await swapLedger(context, addr, auth, current).catch(() => false);
-  return changed || added;
+  return changed || removalsChanged || added;
 }
 
 /** Every member of one squad, including ones first heard about from another along the way. */

@@ -16,6 +16,7 @@ export function PersonSheet({
   onExtras,
   onShare,
   onStop,
+  onRemove,
   onChats,
   onOpenBorrowed,
   onClose,
@@ -30,11 +31,15 @@ export function PersonSheet({
   onExtras: () => Promise<unknown>;
   onShare?: () => void;
   onStop: (id: string) => Promise<void>;
+  /** Offered only for offline squad members so dead/ghost entries can be cleared across the squad. */
+  onRemove?: () => Promise<void>;
   onChats: (chatId: string) => void;
   onOpenBorrowed: (id: string) => void;
   onClose: () => void;
 }) {
   const [problem, setProblem] = useState("");
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const { name, gives, gets } = person;
   // The newest one is where to start.
   const [chatId, setChatId] = useState<string | null>(null);
@@ -127,7 +132,37 @@ export function PersonSheet({
       <Problem agentGoal="share" onError={setProblem}>
         {problem}
       </Problem>
+      {onRemove && confirmRemove && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <p className="grow text-[13px] whitespace-normal!">
+            Remove {name} from the squad? They come back automatically if they reconnect later.
+          </p>
+          <button type="button" className="btn" disabled={removing} onClick={() => setConfirmRemove(false)}>
+            Keep
+          </button>
+          <button
+            type="button"
+            className="btn danger"
+            disabled={removing}
+            onClick={() => {
+              setRemoving(true);
+              setProblem("");
+              void onRemove().catch((error) => {
+                setProblem(explain(error));
+                setRemoving(false);
+              });
+            }}
+          >
+            Remove
+          </button>
+        </div>
+      )}
       <div className="actions">
+        {onRemove && !confirmRemove && (
+          <button type="button" className="btn danger" onClick={() => setConfirmRemove(true)}>
+            Remove
+          </button>
+        )}
         <button type="button" className="btn" data-first={onShare ? undefined : ""} onClick={onClose}>
           Done
         </button>

@@ -157,6 +157,21 @@ export function isLive(grant: Grant, now: number): boolean {
   return !grant.revoked && !isExpired(grant, now);
 }
 
+/** Whether a grant's fixed dollar/token cap is used up and will never refill. */
+export function isPermanentlySpent(grant: Grant, all: readonly Grant[] = [], now = Date.now()): boolean {
+  const { policy } = grant;
+  if (policy.windowSecs != null || policy.planShare != null) return false;
+  if (policy.mode !== "perFriendBudget" && policy.mode !== "combined") return false;
+  const whole = withCodeUsage(grant, all, now);
+  if (policy.maxCostUsd != null && (policy.maxCostUsd <= 0 || whole.usage.usedCostUsd >= policy.maxCostUsd)) {
+    return true;
+  }
+  if (policy.maxTokens != null && (policy.maxTokens <= 0 || whole.usage.usedTokens >= policy.maxTokens)) {
+    return true;
+  }
+  return false;
+}
+
 /** Whether two grants came from the same code. */
 export function sameCode(a: Grant, b: Grant): boolean {
   return a.id === b.id || (a.codeId != null && a.codeId === b.codeId);

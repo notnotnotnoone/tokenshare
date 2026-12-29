@@ -78,6 +78,25 @@ describe("a friend's session", () => {
     await removeBox(base);
   });
 
+  it("isolates XDG_DATA_HOME with auth.json when API-key auth is present", async () => {
+    const base = mkdtempSync(join(tmpdir(), "ts-box-oc-auth-"));
+    const dataDir = join(base, "xdg-data", "opencode");
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, "auth.json"), JSON.stringify({ "opencode-go": { type: "api", key: "test-key" } }));
+    const box = join(base, "box");
+    await makeBox(box, "Robin", { XDG_DATA_HOME: join(base, "xdg-data"), XDG_CONFIG_HOME: join(base, "missing-cfg") });
+    expect(JSON.parse(readFileSync(join(box, "data", "opencode", "auth.json"), "utf8"))).toEqual({
+      "opencode-go": { type: "api", key: "test-key" },
+    });
+    expect(boxEnv(ENV, box, "openCode").XDG_DATA_HOME).toBe(join(box, "data"));
+    await removeBox(base);
+
+    const emptyBox = join(base, "empty-box");
+    await makeBox(emptyBox, "Robin", { XDG_DATA_HOME: join(base, "missing-data"), XDG_CONFIG_HOME: join(base, "missing-cfg") });
+    expect(boxEnv(ENV, emptyBox, "openCode").XDG_DATA_HOME).toBeUndefined();
+    await removeBox(base);
+  });
+
   it("loads none of the lender's setup and checks every call", () => {
     const meta = claudeMeta({ node: "node", script: "guard.cjs" }, "/copy", "/box");
     expect(meta).toMatchObject({

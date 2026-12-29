@@ -3,7 +3,7 @@
 import type { Squad as SquadView } from "../../src/types";
 import { groupKey } from "../lender/extras";
 import { endOrphans } from "../peer/direct";
-import { leaveSquad as markLeft, newSquad, presentMembers } from "../domain/squad";
+import { leaveSquad as markLeft, newSquad, presentMembers, removeMember as markRemoved } from "../domain/squad";
 import { encodeSquadInvite } from "../domain/ticket";
 import { memberAddr, squadSync } from "../peer/client";
 import type { PeerContext } from "../peer/context";
@@ -190,6 +190,19 @@ export async function joinSquad(
     }
   }
   return viewOf(context, invite.squadId);
+}
+
+/** Removes an offline or dead member from a squad; they rejoin automatically if they return with a newer record. */
+export async function removeSquadMember(context: AppContext, squadId: string, peerId: string): Promise<void> {
+  const { store, network } = context;
+  const squad = store.state.squads.find((one) => one.id === squadId);
+  if (!squad) throw new Error(GONE);
+  if (peerId === network.id) throw new Error("Use Leave squad to remove yourself.");
+  if (!markRemoved(squad, network.id, peerId, clock(context), network.sign)) return;
+  await store.save();
+  void syncSquad(peerContextFor(context), squadId).catch((error) =>
+    context.log.warn("Couldn't share squad member removal yet", error),
+  );
 }
 
 export async function leaveSquad(context: AppContext, squadId: string): Promise<void> {

@@ -6,7 +6,7 @@ import { details } from "../log";
 import { answerOffer, shareWith } from "../app/direct";
 import { choose, setChatSharing, tellChoices } from "../peer/choices";
 import { answerAsk, startAsking } from "../peer/more";
-import { createSquad, getSquadCode, leaveSquad } from "../app/squads";
+import { createSquad, getSquadCode, leaveSquad, removeSquadMember } from "../app/squads";
 import type { Runtime } from "./context";
 import { dashboardSnapshot } from "./dashboard";
 import { getAgentPrompt, getChecks } from "./doctor";
@@ -116,6 +116,10 @@ async function dispatchCommand(
     }
     case "leave_squad":
       return leaveSquad(runtime, argsFor("leave_squad", rawArgs).squadId);
+    case "remove_squad_member": {
+      const { squadId, peerId } = argsFor("remove_squad_member", rawArgs);
+      return removeSquadMember(runtime, squadId, peerId);
+    }
     case "remove_borrowed_grant":
       return removeBorrowedGrant(runtime, argsFor("remove_borrowed_grant", rawArgs).grantId);
     case "sync_all_peers":

@@ -530,6 +530,17 @@ export default function App() {
             onExtras={refresh}
             group={squad && person.peerId && squad.members.length > 2 ? { key: everyoneKey(squad), name: squad.name || "the squad" } : null}
             onShare={canShare ? () => openSheet({ sheet: "share", to: { squadId: squad.id, peerId: person.peerId, name: person.name } }) : undefined}
+            onRemove={
+              squad && !person.key.startsWith("everyone:") && person.online === false && person.peerId
+                ? async () => {
+                    const peerId = person.peerId!;
+                    await api.removeSquadMember(squad.id, peerId);
+                    await refresh();
+                    close();
+                    showNotice(`Removed ${person.name} from the squad.`);
+                  }
+                : undefined
+            }
             onStop={revoke}
             onChats={(chatId) => openSheet({ sheet: "chats", start: { chatId } })}
             onOpenBorrowed={(id) => openSheet({ sheet: "borrowed", id })}

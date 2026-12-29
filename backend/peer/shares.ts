@@ -1,6 +1,6 @@
 // What this computer says about what it lends, and about itself in each of its groups.
 import { judgeGrant, type JudgedGrant } from "../domain/grant";
-import { isSignedBy, updateOwn } from "../domain/squad";
+import { isRemoved, isSignedBy, updateOwn } from "../domain/squad";
 import { isReadingCurrent, remainingNow } from "../quota/readings";
 import type { Store } from "../store";
 import type { Grant, MemberRecord, Squad } from "../types";
@@ -26,7 +26,7 @@ export const memberOf = (squad: Squad, peerId: string): MemberRecord | undefined
 /** In the squad by their own signed word. */
 export function isMember(squad: Squad, peerId: string): boolean {
   const record = memberOf(squad, peerId);
-  return !!record && !record.left && isSignedBy(squad.id, peerId, record);
+  return !!record && !record.left && !isRemoved(squad, peerId, record) && isSignedBy(squad.id, peerId, record);
 }
 
 /** Writes down and signs what this computer has to say in each squad now. True if it changed. */

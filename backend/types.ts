@@ -211,12 +211,21 @@ export const memberRecord = z.object({
   sig: z.string().max(256).default(""),
 });
 
+/** Signed note saying a dead or offline member was removed. If they return with a newer record, they rejoin. */
+export const memberRemoval = z.object({
+  at: isoTime,
+  by: plainId,
+  sig: z.string().max(256),
+});
+
 export const squad = z.object({
   id: plainId,
   name: text(80),
   secret: plainId,
   /** By peer id. People who left stay, so nobody's old copy brings them back. */
   members: z.record(z.string(), memberRecord),
+  /** Signed removals of dead/offline members, by removed peer id. */
+  removed: z.record(z.string(), memberRemoval).optional(),
   /** Pools already added to T3 Code, by tool name. */
   t3Tools: z.array(z.string()).default(() => []),
   /** Joined with "add it to T3 Code for me" unticked. */
@@ -345,6 +354,7 @@ export type PoolUser = z.infer<typeof poolUser>;
 export type ShareStop = z.infer<typeof shareStop>;
 export type SharedSlice = z.infer<typeof sharedSlice>;
 export type MemberRecord = z.infer<typeof memberRecord>;
+export type MemberRemoval = z.infer<typeof memberRemoval>;
 export type Squad = z.infer<typeof squad>;
 export type SquadInvite = z.infer<typeof squadInvite>;
 export type ToolStatus = z.infer<typeof toolStatus>;

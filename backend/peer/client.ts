@@ -2,7 +2,7 @@
 import { isIP } from "node:net";
 import type { z } from "zod";
 import { receiveAs, type Channel, type Network, type PeerAddr } from "../net/channel";
-import type { BorrowedQuota, GrantTicket, MemberRecord, Offer, PlanLeft, Squad, UsageRecord } from "../types";
+import type { BorrowedQuota, GrantTicket, MemberRecord, MemberRemoval, Offer, PlanLeft, Squad, UsageRecord } from "../types";
 import { withTimeout } from "../util";
 import {
   ALPN_CONTROL,
@@ -166,9 +166,16 @@ export async function squadSwap(
   squad: Squad,
   plans: PlanLeft[],
   timeoutMs = PEER_TIMEOUT_MS,
-): Promise<{ members: Record<string, MemberRecord>; plans: PlanLeft[] }> {
-  const request = { type: "squadSync", squadId: squad.id, secret: squad.secret, members: squad.members, plans } as const;
+): Promise<{ members: Record<string, MemberRecord>; removed?: Record<string, MemberRemoval>; plans: PlanLeft[] }> {
+  const request = {
+    type: "squadSync",
+    squadId: squad.id,
+    secret: squad.secret,
+    members: squad.members,
+    ...(squad.removed && Object.keys(squad.removed).length > 0 ? { removed: squad.removed } : {}),
+    plans,
+  } as const;
   const answer = await ask(network, addr, request, "squad", timeoutMs);
   if (Object.keys(answer.members).length > MAX_SYNC_MEMBERS) throw new Error("That squad is too big.");
-  return { members: answer.members, plans: answer.plans };
+  return { members: answer.members, removed: answer.removed, plans: answer.plans };
 }

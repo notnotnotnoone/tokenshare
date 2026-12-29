@@ -6,9 +6,11 @@ import {
   cleanRecord,
   isSignedBy,
   leaveSquad,
+  mergeRemovals,
   mergeSquad,
   newSquad,
   presentMembers,
+  removeMember,
   signRecord,
   updateOwn,
 } from "./squad";
@@ -270,5 +272,34 @@ describe("squads", () => {
     expect(mergeSquad(squad, alice.id, { [bo.id]: boSigned }, NOW + 5_000)).toBe(false);
     expect(squad.members[bo.id].left).toBe(true);
     expect(leaveSquad(squad, bo.id, NOW + 6_000, bo.sign)).toBe(false);
+  });
+
+  it("removes offline members via signed records and heals if they return", () => {
+    const { alice, bo, carol: ghost } = peers();
+    const squad = newSquad("goon group");
+    updateOwn(squad, alice.id, record("Alice", NOW), NOW, alice.sign);
+    updateOwn(squad, bo.id, record("Bo", NOW), NOW, bo.sign);
+    updateOwn(squad, ghost.id, record("Ghost", NOW), NOW, ghost.sign);
+
+    expect(removeMember(squad, alice.id, alice.id, NOW + 1_000, alice.sign)).toBe(false);
+    expect(removeMember(squad, alice.id, ghost.id, NOW + 1_000, alice.sign)).toBe(true);
+    expect(presentMembers(squad).map(([p]) => p)).not.toContain(ghost.id);
+
+    // Bo accepts Alice's signed removal.
+    const boCopy = structuredClone({ ...squad, removed: undefined });
+    expect(mergeRemovals(boCopy, bo.id, squad.removed, NOW + 2_000)).toBe(true);
+    expect(presentMembers(boCopy).map(([p]) => p)).not.toContain(ghost.id);
+
+    // A forged removal is ignored.
+    const forged = { [bo.id]: { at: new Date(NOW + 5_000).toISOString(), by: alice.id, sig: "00".repeat(64) } };
+    expect(mergeRemovals(boCopy, bo.id, forged, NOW + 5_000)).toBe(false);
+    expect(presentMembers(boCopy).map(([p]) => p)).toContain(bo.id);
+
+    // If the removed peer actually comes back online, it automatically bumps its own record past the removal.
+    const ghostCopy = structuredClone({ ...squad, removed: undefined });
+    expect(mergeRemovals(ghostCopy, ghost.id, squad.removed, NOW + 3_000, undefined, ghost.sign)).toBe(true);
+    expect(Date.parse(ghostCopy.members[ghost.id].updatedAt)).toBeGreaterThan(Date.parse(squad.removed![ghost.id].at));
+    expect(mergeSquad(boCopy, bo.id, { [ghost.id]: ghostCopy.members[ghost.id] }, NOW + 4_000)).toBe(true);
+    expect(presentMembers(boCopy).map(([p]) => p)).toContain(ghost.id);
   });
 });

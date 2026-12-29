@@ -299,6 +299,39 @@ describe("sharing with someone in a squad", () => {
     await expect(shareWith(ana, share(squad.id, null))).rejects.toThrow("Add someone to the squad first.");
     await expect(shareWith(ana, share(squad.id, "peer-nobody"))).rejects.toThrow("aren't in that squad");
   });
+
+  it("retires a permanently used-up dollar share when sharing more of the same tool to the same person", async () => {
+    const { people: [ana, bo], squadId } = await group("Ana", "Bo");
+    const dollarShare = (maxCostUsd: number) =>
+      share(squadId, bo.network.id, { planShare: null, maxCostUsd, mode: "combined", lenderMinRemainingPct: 30 });
+
+    await shareWith(ana, dollarShare(25));
+    await answerOffer(bo, bo.store.state.offers[0].id, true);
+
+    // Also give a repeating plan share that must NOT be retired (it refills on reset).
+    await shareWith(ana, share(squadId, bo.network.id, { planShare: { window: "weekly", percent: 20 } }));
+    await sync(bo);
+
+    // Exhaust the fixed $25 share (past cap, no windowSecs) and the weekly plan share.
+    ana.store.state.issuedGrants[0].usage.usedCostUsd = 27.49;
+    ana.store.state.issuedGrants[1].usage.planUsedPct = 20;
+    await ana.store.save();
+
+    // Share $15 more of the same tool to Bo.
+    await shareWith(ana, dollarShare(15));
+    await sync(bo);
+
+    expect(ana.store.state.issuedGrants[0].revoked).toBe(true);
+    expect(ana.store.state.issuedGrants[1].revoked).toBe(false);
+    expect(ana.store.state.issuedGrants[2].revoked).toBe(false);
+    // Auto-accepted without prompting again, and Bo drops the old dead share while keeping T3 configured.
+    expect(bo.store.state.offers).toEqual([]);
+    const byId = new Map(bo.store.state.borrowedGrants.map((g) => [g.ticket.grantId, g]));
+    expect(byId.has(ana.store.state.issuedGrants[0].id)).toBe(false);
+    expect(byId.get(ana.store.state.issuedGrants[1].id)!.quota.revoked).toBe(false);
+    expect(byId.get(ana.store.state.issuedGrants[2].id)!.quota.revoked).toBe(false);
+    expect(await t3Names(bo)).toEqual(["Ana's Claude Code", "Squad's Claude Code"]);
+  });
 });
 
 describe("what people in a squad have left", () => {

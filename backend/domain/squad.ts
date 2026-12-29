@@ -2,7 +2,7 @@
 // There is no server: each member keeps a copy of the squad and swaps it with the others.
 import { isIP } from "node:net";
 import { verifySignature } from "../net/iroh";
-import { MAX_ADDRS, type MemberRecord, type ShareStop, type SharedSlice, type Squad } from "../types";
+import { MAX_ADDRS, type MemberRecord, type MemberRemoval, type ShareStop, type SharedSlice, type Squad } from "../types";
 import { isPlainId, newSecret, randomHex, sanitizeT3Id, shortName } from "../util";
 
 const MAX_MEMBERS = 64;
@@ -312,10 +312,108 @@ export function updateOwn(
   return true;
 }
 
+function removalBytes(squadId: string, peerId: string, at: string, by: string): Uint8Array {
+  return encoder.encode(canonicalJson({ kind: "remove", squadId, peerId, at, by }));
+}
+
+export function isValidRemoval(
+  squadId: string,
+  peerId: string,
+  removal: MemberRemoval,
+  verify: VerifyFn = verifySignature,
+): boolean {
+  if (!removal || !isPlainId(peerId) || !isPlainId(removal.by) || !removal.sig) return false;
+  if (!Number.isFinite(Date.parse(removal.at))) return false;
+  try {
+    return verify(removal.by, removalBytes(squadId, peerId, removal.at, removal.by), removal.sig);
+  } catch {
+    return false;
+  }
+}
+
+export function isRemoved(squad: Squad, peerId: string, member: MemberRecord): boolean {
+  const removal = squad.removed && Object.prototype.hasOwnProperty.call(squad.removed, peerId) ? squad.removed[peerId] : undefined;
+  if (!removal) return false;
+  const removedAt = Date.parse(removal.at);
+  const memberAt = Date.parse(member.updatedAt);
+  if (!Number.isFinite(removedAt)) return false;
+  return !Number.isFinite(memberAt) || removedAt > memberAt;
+}
+
+/** Signs a removal for a dead/offline member. They automatically reappear if they sign a newer record. */
+export function removeMember(squad: Squad, me: string, peerId: string, now: number, sign: SignFn): boolean {
+  if (peerId === me || !isPlainId(peerId)) return false;
+  const member = ownMember(squad, peerId);
+  if (!member || member.left || isRemoved(squad, peerId, member)) return false;
+  const memberAt = Date.parse(member.updatedAt);
+  const at = new Date(Math.max(now, Number.isFinite(memberAt) ? memberAt + 1 : now)).toISOString();
+  const sig = sign(removalBytes(squad.id, peerId, at, me));
+  squad.removed ??= {};
+  Object.defineProperty(squad.removed, peerId, {
+    value: { at, by: me, sig },
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  return true;
+}
+
+/**
+ * Merges signed member removals from another peer. If a removal targets `me`, bumps our own
+ * signed record past the removal timestamp so an active computer heals itself automatically.
+ */
+export function mergeRemovals(
+  squad: Squad,
+  me: string,
+  incoming: Record<string, MemberRemoval> | undefined,
+  now: number,
+  verify: VerifyFn = verifySignature,
+  sign?: SignFn,
+): boolean {
+  if (!incoming || typeof incoming !== "object") return false;
+  let changed = false;
+  for (const [peerId, removal] of Object.entries(incoming)) {
+    if (!isPlainId(peerId) || !removal || typeof removal !== "object") continue;
+    const at = Date.parse(removal.at);
+    if (!Number.isFinite(at) || at > now + DAY_MS) continue;
+    if (!isValidRemoval(squad.id, peerId, removal, verify)) continue;
+    // Only current members who haven't left may remove others.
+    const author = ownMember(squad, removal.by);
+    if (!author || author.left || isRemoved(squad, removal.by, author)) continue;
+    if (peerId === me) {
+      const own = ownMember(squad, me);
+      const ownAt = own ? Date.parse(own.updatedAt) : -Infinity;
+      if (own && sign && (!Number.isFinite(ownAt) || at >= ownAt)) {
+        const healed = signRecord(
+          squad.id,
+          me,
+          { ...cleanRecord(own), updatedAt: new Date(Math.max(now, at + 1)).toISOString() },
+          sign,
+        );
+        setMember(squad, me, healed);
+        changed = true;
+      }
+      continue;
+    }
+    const existing = squad.removed && Object.prototype.hasOwnProperty.call(squad.removed, peerId) ? squad.removed[peerId] : undefined;
+    const existingAt = existing ? Date.parse(existing.at) : -Infinity;
+    if (Number.isFinite(existingAt) && at <= existingAt) continue;
+    squad.removed ??= {};
+    Object.defineProperty(squad.removed, peerId, {
+      value: { at: removal.at, by: removal.by, sig: removal.sig },
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    changed = true;
+  }
+  return changed;
+}
+
 /** Everyone still in the squad, ordered by peer id like the Rust BTreeMap. */
 export function presentMembers(squad: Squad): Array<[string, MemberRecord]> {
   return Object.entries(squad.members)
-    .filter(([, member]) => !member.left)
+    .filter(([peer, member]) => !member.left && !isRemoved(squad, peer, member))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 

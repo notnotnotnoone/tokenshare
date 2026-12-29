@@ -1,6 +1,11 @@
-# Status: TypeScript + Electron rewrite (1.0.2)
+# Status: TypeScript + Electron rewrite (1.0.3)
 
-`master` is what's released. v1.0.2 is built locally with reliability fixes and full client/backend logging.
+`master` is what's released. v1.0.3 adds self-healing squad member removal and isolated per-session OpenCode databases.
+
+## In 1.0.3
+
+- **Remove dead/offline squad members:** Added a signed, self-healing `removed` map on squads (`backend/domain/squad.ts`, `remove_squad_member`, and a **Remove** button for offline squad members in `PersonSheet`). Removals propagate across peers without changing `MemberRecord` signatures (staying compatible with 1.0.2), and if a real friend reconnects later with a newer signed record they automatically rejoin.
+- **OpenCode `database is locked` fix:** When API-key credentials live in `auth.json` (like `opencode-go`), each borrowed OpenCode session now gets its own isolated `XDG_DATA_HOME` with a copy of `auth.json` and a fresh tiny `opencode.db` instead of sharing the lender's main database. Eliminates `SQLiteError: database is locked` and stops exposing personal OAuth tokens stored inside `opencode.db`. OAuth-only installs without `auth.json` keep the existing shared `XDG_DATA_HOME` fallback.
 
 ## In 1.0.2
 

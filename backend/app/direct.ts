@@ -2,6 +2,7 @@
 // Code's sessions on it.
 import type { ShareWithInput } from "../../src/lib/api";
 import { directEntries, ENTRY_PREFIX, pickDirect } from "../domain/direct";
+import { isPermanentlySpent, sameCode } from "../domain/grant";
 import { presentMembers } from "../domain/squad";
 import { answerOffer as answer, deliverOffers } from "../peer/direct";
 import type { GrantTicket } from "../types";
@@ -38,8 +39,36 @@ export async function shareWith(context: AppContext, input: ShareWithInput) {
       to: chosen.map(([peerId, member]) => ({ peerId, name: member.name, answer: "waiting" as const })),
     };
   }
+  const now = clock(context);
+  const providers = new Set(grants.map((grant) => grant.localProviderId));
+  const sameRecipient = (existing: (typeof store.state.issuedGrants)[number]) => {
+    const d = existing.direct;
+    if (!d || d.everyone !== (input.to === null)) return false;
+    return input.to === null
+      ? d.squadId === squadId
+      : d.to.length === 1 && d.to[0].peerId === input.to;
+  };
+  const retired: (typeof store.state.issuedGrants)[number][] = [];
+  const allBefore = store.state.issuedGrants;
+  for (const existing of allBefore) {
+    if (existing.revoked || !sameRecipient(existing) || !providers.has(existing.localProviderId)) continue;
+    if (!isPermanentlySpent(existing, allBefore, now)) continue;
+    for (const sibling of allBefore) {
+      if (!sibling.revoked && sameCode(sibling, existing) && isPermanentlySpent(sibling, allBefore, now)) {
+        sibling.revoked = true;
+        retired.push(sibling);
+      }
+    }
+  }
+  const added = new Set(grants.map((grant) => grant.id));
   store.state.issuedGrants.push(...grants);
-  await store.save();
+  try {
+    await store.save();
+  } catch (error) {
+    store.state.issuedGrants = store.state.issuedGrants.filter((grant) => !added.has(grant.id));
+    for (const grant of retired) grant.revoked = false;
+    throw error;
+  }
   const sent = deliverOffers(peerContextFor(context), grants[0].codeId!).catch((error) =>
     log.warn("Couldn't send a share right away", error),
   );

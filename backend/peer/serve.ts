@@ -1,6 +1,6 @@
 // Answers what other computers ask outside a coding session: quotas, the ledger and squads.
 import { mayUseGrant } from "../domain/direct";
-import { isSignedBy, mergeSquad } from "../domain/squad";
+import { isSignedBy, mergeRemovals, mergeSquad } from "../domain/squad";
 import type { Channel } from "../net/channel";
 import type { Grant, PersistedState, Squad } from "../types";
 import { safeEqual, withTimeout } from "../util";
@@ -126,7 +126,7 @@ async function answerGossip(
 async function answerSquad(
   context: PeerContext,
   peerId: string,
-  { squadId, secret, members, plans }: Request<"squadSync">,
+  { squadId, secret, members, removed, plans }: Request<"squadSync">,
   now: number,
 ): Promise<ControlResponse> {
   const { store, network } = context;
@@ -155,6 +155,7 @@ async function answerSquad(
   }
   let changed = refreshOwn(context, now, [squad]);
   changed = mergeSquad(squad, network.id, members, now) || changed;
+  changed = mergeRemovals(squad, network.id, removed, now, undefined, network.sign) || changed;
   const gone = memberOf(squad, peerId)?.left === true;
   if (!gone && !isMember(squad, peerId)) {
     if (previousKnown) squad.members[peerId] = previousKnown;
@@ -166,7 +167,14 @@ async function answerSquad(
   }
   if (changed) await trySave(context);
   // Someone saying goodbye needs nothing back.
-  return gone ? { type: "squad", members: {}, plans: [] } : { type: "squad", members: squad.members, plans: ownPlans(store, now) };
+  return gone
+    ? { type: "squad", members: {}, plans: [] }
+    : {
+        type: "squad",
+        members: squad.members,
+        ...(squad.removed && Object.keys(squad.removed).length > 0 ? { removed: squad.removed } : {}),
+        plans: ownPlans(store, now),
+      };
 }
 
 /** Shares from someone in a group. Only people both computers know are in it can offer any. */
