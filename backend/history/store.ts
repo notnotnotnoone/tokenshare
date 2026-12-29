@@ -13,7 +13,7 @@ import { silentLog, type Log } from "../log";
 import { windowOf, parseMs } from "../quota/readings";
 import type { QuotaReading, UsageRecord } from "../types";
 import { serial } from "../util";
-import { DAY_MS, dayOf, HistoryData, type Amounts, type DayTotals, type LimitReading, type PlanReading, type UsageRow } from "./data";
+import { DAY_MS, dayOf, HistoryData, type Amounts, type DayTotals, type LimitReading, type OwnUses, type PlanReading, type UsageRow } from "./data";
 
 const SAVE_EVERY_MS = 5_000;
 /** A turn that is cut off by a crash keeps what it had come to this long before. */
@@ -59,7 +59,7 @@ const blockedTry = z.object({
 });
 
 const limit = z.object({ used: z.number().min(0).max(100), resetsAt: when.nullable() }).nullable();
-const planReading = z.object({ at: when, provider: text, session: limit, weekly: limit });
+const planReading = z.object({ at: when, provider: text, session: limit, weekly: limit, own: z.boolean().optional() });
 const usageLine = z.tuple([when, z.number().positive(), text, text, z.number(), z.number(), z.number(), z.number()]);
 const usageRow = usageLine.transform(([at, ms, provider, who, usd, tokens, session, weekly]): UsageRow => ({ at, ms, provider, who, usd, tokens, session, weekly }));
 const dayTotals = z.object({
@@ -295,7 +295,8 @@ export class History {
     this.#safely(() => this.data.addBlocked(blocked));
   }
 
-  takeReading(provider: string, reading: QuotaReading): void {
+  /** `ownUses` is what you spent yourself between two moments, or null when that can't be told. */
+  takeReading(provider: string, reading: QuotaReading, ownUses?: OwnUses): void {
     this.#safely(() => {
       const at = parseMs(reading.checkedAt);
       if (at === null) return;
@@ -304,7 +305,7 @@ export class History {
         return window && Number.isFinite(window.usedPercent) ? { used: Math.min(100, Math.max(0, window.usedPercent)), resetsAt: parseMs(window.resetsAt) } : null;
       };
       const taken: PlanReading = { at, provider, session: limitOf("session"), weekly: limitOf("weekly") };
-      if (taken.session || taken.weekly) this.data.takeReading(taken);
+      if (taken.session || taken.weekly) this.data.takeReading(taken, ownUses);
     });
   }
 

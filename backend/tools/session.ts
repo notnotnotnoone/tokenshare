@@ -244,6 +244,9 @@ class Talk {
   async openAndDiscard(folder: string, signal?: AbortSignal): Promise<boolean> {
     const hello = await this.ask("initialize", { protocolVersion: 1, clientCapabilities: {} }, signal);
     if (!this.signedIn) return false;
+    const version = (hello.result as { protocolVersion?: unknown } | undefined)?.protocolVersion;
+    // Newer ones answer a prompt before the work is done, which would end every friend's turn at once.
+    if (typeof version === "number" && version !== 1) throw new Error("It needs a newer TokenShare.");
     const session = await this.ask("session/new", { cwd: folder, mcpServers: [] }, signal);
     if (!this.signedIn) return false;
     const sessionId = sessionIdOf(session);

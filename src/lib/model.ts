@@ -211,7 +211,14 @@ function budgetOf(policy: GrantPolicy, spent: number, tokens: number): Limit {
 }
 
 export const STALE_QUOTA_MS = 15 * 60_000;
-export const isQuotaStale = (quota: ProviderQuota, now: number) => now - Date.parse(quota.checkedAt) > STALE_QUOTA_MS;
+/** A reading with plenty left on every limit can't turn into an empty plan quickly, so it stays fresh longer. */
+const PLENTY_LEFT_PERCENT = 25;
+const PLENTY_STALE_QUOTA_MS = 60 * 60_000;
+
+export function isQuotaStale(quota: ProviderQuota, now: number): boolean {
+  const plenty = quota.windows.every((w) => w.usedPercent <= 100 - PLENTY_LEFT_PERCENT);
+  return now - Date.parse(quota.checkedAt) > (plenty ? PLENTY_STALE_QUOTA_MS : STALE_QUOTA_MS);
+}
 
 const past = (at: string | null | undefined, now: number) => !!at && Date.parse(at) <= now;
 

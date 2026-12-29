@@ -1,10 +1,10 @@
 // Turns what is on screen into sheets: which bars stand where, how tall each person's part is, and which
 // quiet stretches fold to a sliver. Values ease toward their targets, so call `step` until it is still.
 import { HEIGHT } from "./camera";
-import { position, WEEK_LEVEL, type Axis } from "./levels";
+import { position, type Axis } from "./levels";
 import type { Slot } from "./people";
 import { bin, usedAround, type Rows } from "./rows";
-import { makeBar, type Bar } from "./report";
+import { makeBar, wholeWeeks, type Bar } from "./report";
 import type { Usage } from "./store";
 
 export const MAX_SHEETS = 160;
@@ -89,7 +89,7 @@ export interface SceneInput {
 }
 
 export function niceScale(max: number, unit: Usage["unit"]): number {
-  if (unit === "percent") return NICE_PERCENT.find((v) => v >= max * 1.03) ?? 100;
+  if (unit === "percent") return NICE_PERCENT.find((v) => v >= max * 1.03) ?? Math.ceil((max * 1.03) / 100) * 100;
   const want = Math.max(0.01, max * 1.03);
   const power = 10 ** Math.floor(Math.log10(want));
   return [1, 2, 3, 5, 10].map((n) => n * power).find((v) => v >= want) ?? 10 * power;
@@ -165,8 +165,8 @@ export function makeScene(): Scene {
       const quiet = (i: number) => !used(i) && (bars.get(i)?.unknown ?? 1) < 0.001;
 
       // Only a week of a plan has a whole to be a part of. There the empty part is what went unused.
-      const whole = axis.level === WEEK_LEVEL && data.unit === "percent";
-      scene.scale = axis.level === WEEK_LEVEL && data.unit === "percent" ? 100 : niceScale(Math.max(0, ...[...bars.values()].map(value)), data.unit);
+      const whole = wholeWeeks(data, axis.level);
+      scene.scale = whole ? 100 : niceScale(Math.max(0, ...[...bars.values()].map(value)), data.unit);
 
       const who = slots.map((slot) => slot.key).join();
       if (who !== people) {

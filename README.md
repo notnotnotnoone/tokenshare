@@ -48,6 +48,12 @@ From 0.4.1, the installed app looks for a new release when it opens and every si
 
 0.4.0 and older can't update themselves: install the latest version by hand once, over the old version.
 
+## Upgrading to 1.0.1
+
+- **Whoever shares their plan should update.** With the newest Claude add-on, 1.0.0 thinks a friend's turn is over the moment it starts, so its cost and its changes can go missing.
+- **Friends are charged fairly.** What you spent yourself is now counted too, so your own use no longer lands on whoever was working at the same time. This week's chart is split again that way the first time it can be. What a friend was already charged stays until that limit resets.
+- How the two computers talk hasn't changed, so nobody needs a new code.
+
 ## Upgrading to 1.0.0
 
 - **Everyone should update.** It is 0.8.0 with only fixes, and one of them keeps your chats from going to the wrong person in a squad.
@@ -123,7 +129,7 @@ Only tools that pass the test can be shared. You can rerun tests, add or remove 
 Any agent that can use a terminal can install TokenShare and T3 Code, set them up and find out why something stopped working. If you have nothing installed yet, paste this:
 
 ```text
-Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read https://github.com/notnotnotnoone/tokenshare/blob/v1.0.0/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
+Set up TokenShare on this computer so I can use a friend's AI coding plan in T3 Code. Read https://github.com/notnotnotnoone/tokenshare/blob/v1.0.1/AGENT_SETUP.md first; it explains how the pieces connect and what is mine to decide. My goal is "borrow".
 
 Ask me before you install anything. When everything is ready, tell me to open TokenShare and enter my friend's code there. Never ask me to paste the code here.
 ```
@@ -202,7 +208,7 @@ Everything about your quota in one place:
 - **The people tile** lists everyone in your squad: how much they have left on their own plan, what you get from them, what they get from you, and anything waiting for an answer. Click someone for the details, or to stop sharing.
 - **Live** shows who is running on your plan right now, with turns, tokens and estimated spend.
 - **Used by friends** and **Next resets** show your total and when each friend's limit resets.
-- **Usage** shows who used your plan over time, from a year down to 2 minutes. Click a bar for the turns behind it.
+- **Usage** shows who used your 5-hour or weekly limit over time, from a year down to 2 minutes. Click a bar for the turns behind it.
 - **Activity** lists every turn friends ran on your computer, also after TokenShare was closed: who, which project, when, how long, what it cost and how it ended. Failed and stopped turns are added up apart, with a plain reason for each. It also shows when something tried to leave the shared project and was blocked.
 - **Squad ledger** ranks the group by what they lent and took. It is the one place the app lets its hair down.
 
@@ -220,18 +226,18 @@ Limits are set per share in the Share sheet:
 Your quota is measured, not typed in.
 
 1. **T3 Code first.** TokenShare reads the provider snapshots T3 Code saves in `~/.t3/caches/` (or `$T3CODE_HOME/caches/`) for Claude Code and OpenCode. It refreshes its reading every minute.
-2. **Claude Code backup.** If T3 Code's copy is more than five minutes old (30 seconds after you press Refresh), TokenShare asks the official `claude` CLI the same `get_usage` question T3 Code asks. No prompt runs, and TokenShare never sees your login token. A failed check waits five minutes before asking again.
+2. **Claude Code backup.** If T3 Code's copy is more than five minutes old (30 seconds after you press Refresh), TokenShare asks the official `claude` CLI the same `get_usage` question T3 Code asks. No prompt runs, and TokenShare never sees your login token. A failed check waits a minute before asking again.
 3. **Typed in by hand.** A tool neither route can read uses the percentage you enter, and the board says it was set by you.
 
-Remaining quota is 100 minus the most-used whole-plan window. Limits for a single model are ignored, a window past its reset counts as unused, and a failed check keeps the last known reading until it is too old (15 minutes) to trust.
+Remaining quota is 100 minus the most-used whole-plan window. Limits for a single model are ignored, a window past its reset counts as unused, and a failed check keeps the last known reading until it is too old to trust: 15 minutes, or an hour while at least a quarter of every limit is left.
 
 A plan with nothing left on either limit stops every share of it until that limit resets, so a weekly share also waits while your 5-hour limit is used up.
 
 The safety floor for a friend is checked against this number for the tool you are sharing with them. If the remaining plan can't be read and you haven't typed one in, the safety floor refuses use rather than guess.
 
-**How percent shares are counted.** Tools don't report what one turn costs as a percentage of your plan, so TokenShare watches your limit move. Whatever it rises by while a friend is running counts as theirs. If you use the same tool at the same moment, some of your use is counted as theirs, so a friend can get a little less than you offered. A turn already running is allowed to finish, so the last one can go over.
+**How percent shares are counted.** Tools don't report what one turn costs as a percentage of your plan, so TokenShare watches your limit move. In Claude Code, each rise is split between you and your friends by what everyone spent since the last one. What you spent comes from the token counts Claude Code keeps in `~/.claude/projects`, the same ones its own `/cost` adds up. TokenShare reads only those, the model and the time, and sends none of it anywhere. Use on another device or on claude.ai isn't in there, and neither is your own use of OpenCode, so while a friend is running that can still count as theirs. A turn already running is allowed to finish, so the last one can go over.
 
-**Who used what is partly worked out.** TokenShare knows what each friend's turn cost, and sees your limits move. "You" is what is left over, so it is an estimate. What was used while TokenShare was closed, or before it kept a record, is shown apart, because nobody can tell whose it was.
+**Who used what is partly worked out.** TokenShare knows what each friend's turn cost, and sees your limits move. "You" is what is left over, so it is an estimate. What was used while TokenShare wasn't watching is worked out the same way in Claude Code. For other tools it is shown as "Unknown", because nobody can tell whose it was.
 
 ## What you're agreeing to
 
@@ -318,7 +324,7 @@ To try things without touching your real data, set `TOKENSHARE_HOME` to a tempor
 
 ## Status
 
-TokenShare is **1.0.0** and still early. What has been checked and what hasn't:
+TokenShare is **1.0.1** and still early. What has been checked and what hasn't:
 
 - **In-app updating hasn't yet installed a real published release.** It is covered by tests and by the packaged Windows app finding a stand-in release.
 

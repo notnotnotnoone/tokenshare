@@ -669,6 +669,7 @@ class Shim {
     const sent = objectOf(message.params);
     if (sent) {
       delete sent._meta;
+      if (method === "initialize") acp.useFirstProtocol(sent);
       if (acp.opensSession(method)) {
         sent.mcpServers = [];
         delete sent.additionalDirectories;

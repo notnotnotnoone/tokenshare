@@ -28,6 +28,8 @@ export const KEEP_DETAIL_MS = 31 * DAY_MS;
 export const BLIND_MS = 15 * MINUTE;
 /** A friend's cost this long before a reading can still be behind a rise it shows. */
 const PENDING_MS = 15 * MINUTE;
+/** Your own answers are kept to the minute. There are many, and nobody looks at them closer than that. */
+const OWN_STEP_MS = MINUTE;
 /** The same limit on what a dollar can account for as `quota/turns.ts`, so both say the same. */
 const MAX_POINTS_PER_USD = 100;
 /** How often a reading that changes nothing is kept, to show somebody was watching. */
@@ -62,6 +64,8 @@ export interface PlanReading {
   provider: string;
   session: LimitReading | null;
   weekly: LimitReading | null;
+  /** What you spent yourself was known, so what went on since the reading before is accounted for. */
+  own?: boolean;
 }
 
 export interface BlindSpot {
@@ -93,8 +97,8 @@ interface Provider {
   from: Record<PlanWindow, LimitReading | null>;
   /** When each limit was last seen to move. */
   moved: Record<PlanWindow, number>;
-  /** The first use of the weekly limit and the first cost, and the last cost. */
-  first: { weekly: number; usd: number };
+  /** The first use of each limit and the first cost, and the last cost. */
+  first: Record<PlanWindow | "usd", number>;
   lastCost: number;
 }
 
@@ -108,6 +112,9 @@ interface Running {
   soFar: Amounts;
   steps: Map<number, Amounts>;
 }
+
+/** What you spent yourself after `from`, up to `to`. Null when that can't be told. */
+export type OwnUses = (from: number, to: number) => { at: number; usd: number }[] | null;
 
 /** Where part of a rise belongs. Weights are parts of the whole rise, so they add up to 1 at most. */
 interface Place {
@@ -135,7 +142,7 @@ export class HistoryData {
   readonly blocked: BlockedTry[] = [];
   readonly #names = new Map<Who, string>([
     [YOU, "You"],
-    [CLOSED, "While closed"],
+    [CLOSED, "Unknown"],
   ]);
   /** Exact rows, by day and then by what they are about. */
   readonly #days = new Map<number, Map<string, UsageRow>>();
@@ -171,14 +178,18 @@ export class HistoryData {
 
   #seen(row: UsageRow): void {
     const provider = this.#provider(row.provider);
-    for (const field of ["weekly", "usd"] as const) if (row[field] > 0) provider.first[field] = Math.min(provider.first[field], row.at);
+    for (const field of ["session", "weekly", "usd"] as const) if (row[field] > 0) provider.first[field] = Math.min(provider.first[field], row.at);
     if (row.usd > 0) provider.lastCost = Math.max(provider.lastCost, row.at);
   }
 
   loadReading(reading: PlanReading): void {
     const provider = this.#provider(reading.provider);
     const last = provider.readings.at(-1);
-    if (last && reading.at <= last.at) return;
+    if (last && reading.at <= last.at) {
+      // It was split again later, once what you spent was known.
+      if (reading.own && reading.at === last.at) last.own = true;
+      return;
+    }
     for (const kind of KINDS) {
       const [was, is] = [provider.from[kind], reading[kind]];
       // A limit without a reset time can really go down.
@@ -203,7 +214,7 @@ export class HistoryData {
 
   #provider(id: string): Provider {
     let provider = this.#providers.get(id);
-    if (!provider) this.#providers.set(id, (provider = { readings: [], from: { session: null, weekly: null }, moved: { session: 0, weekly: 0 }, first: { weekly: Infinity, usd: Infinity }, lastCost: 0 }));
+    if (!provider) this.#providers.set(id, (provider = { readings: [], from: { session: null, weekly: null }, moved: { session: 0, weekly: 0 }, first: { session: Infinity, weekly: Infinity, usd: Infinity }, lastCost: 0 }));
     return provider;
   }
 
@@ -288,10 +299,40 @@ export class HistoryData {
   /* Plan readings */
 
   /** Takes a new reading, and works out who used what was used since the last one. */
-  takeReading(reading: PlanReading): void {
+  takeReading(reading: PlanReading, ownUses: OwnUses = () => null): void {
+    const last = this.latest(reading.provider);
+    if (last && reading.at <= last.at) return;
+    const own = ownUses(reading.at, reading.at) !== null;
+    if (own) this.#splitAgain(reading.provider, ownUses);
+    this.#split(reading, ownUses);
+    this.#keepReading(own ? { ...reading, own } : reading, this.#provider(reading.provider).readings);
+  }
+
+  /** Splits this week's readings again if some were split without knowing what you spent. */
+  #splitAgain(id: string, ownUses: OwnUses): void {
+    const provider = this.#provider(id);
+    const latest = provider.readings.at(-1);
+    if (!latest) return;
+    const from = stepOf(this.#windowStart("weekly", latest)) - 5 * MINUTE;
+    const [before, week] = [provider.readings.filter((one) => one.at < from), provider.readings.filter((one) => one.at >= from)];
+    if (week.every((one) => one.own)) return;
+    // Rows only ever add up, so what was wrong is taken off again.
+    for (const row of this.#rows(id, from, latest.at + DAY_MS)) {
+      if (row.at >= from && (row.session || row.weekly)) this.#add({ ...row, usd: 0, tokens: 0, session: -row.session, weekly: -row.weekly });
+    }
+    Object.assign(provider, { readings: [], from: { session: null, weekly: null }, moved: { session: 0, weekly: 0 } });
+    for (const one of before) this.loadReading(one);
+    for (const one of week) {
+      const known = { ...one, own: true };
+      this.#split(known, ownUses);
+      this.loadReading(known);
+      this.sink.reading(known);
+    }
+  }
+
+  #split(reading: PlanReading, ownUses: OwnUses): void {
     const { readings, from: countedFrom, moved: movedAt } = this.#provider(reading.provider);
     const last = readings.at(-1);
-    if (last && reading.at <= last.at) return;
     const blind = !last || reading.at - last.at > BLIND_MS;
     for (const kind of KINDS) {
       const is = reading[kind];
@@ -305,16 +346,23 @@ export class HistoryData {
       // Nothing that counts here was used before this limit started.
       if ((!was || over) && began !== null && began < reading.at) from = Math.max(from, began);
       let places: Place[] = [];
-      if (!blind) {
+      let rest = blind ? CLOSED : YOU;
+      // The plan's own number says nothing about who. What everyone spent since it last went up does,
+      // also while nobody was watching.
+      const since = Math.max(over || !was ? 0 : movedAt[kind], from - (over || !was ? 0 : WINDOW_MS[kind]), began ?? 0);
+      const own = ownUses(since, reading.at);
+      if (own) {
+        rest = YOU;
+        places = this.#byCost(reading, since, rise, own);
+      } else if (!blind) {
         // What a friend used before the last reading may only show up in this one.
         const pending = Math.max(movedAt[kind], over ? from : last.at - PENDING_MS);
         // The 5-hour limit's use from before this week says nothing about this week's.
         const thisWeek = over ? from : Math.max(movedAt.weekly, began ?? 0, reading.at - WINDOW_MS.weekly);
         places = (kind === "weekly" && this.#sameAsSession(reading, thisWeek)) || this.#byCost(reading, pending, rise);
       }
-      this.#place(reading, kind, rise, places, from, blind ? CLOSED : YOU);
+      this.#place(reading, kind, rise, places, from, rest);
     }
-    this.#keepReading(reading, readings);
   }
 
   #keepReading(reading: PlanReading, readings: PlanReading[]): void {
@@ -340,8 +388,8 @@ export class HistoryData {
     add(at, Math.max(STEP_MS, stepOf(reading.at) + STEP_MS - at), rest, rise * left);
   }
 
-  /** Friends' parts of a rise by what they cost since `since`, the way `quota/turns.ts` charges them. */
-  #byCost(reading: PlanReading, since: number, rise: number): Place[] {
+  /** Parts of a rise by what everyone spent since `since`, the way `quota/turns.ts` charges friends. */
+  #byCost(reading: PlanReading, since: number, rise: number, own: { at: number; usd: number }[] = []): Place[] {
     const start = stepOf(since);
     const end = stepOf(reading.at) + STEP_MS;
     const costs: Place[] = [];
@@ -352,7 +400,17 @@ export class HistoryData {
         costs.push({ at, ms: Math.min(row.at + row.ms, end) - at, who: row.who, weight: row.usd * inside });
       }
     }
-    const silent = this.running().filter((turn) => turn.providerId === reading.provider && !turn.usd && turn.at <= reading.at);
+    const yours = new Map<number, number>();
+    for (const { at, usd } of own) {
+      const step = Math.floor(at / OWN_STEP_MS) * OWN_STEP_MS;
+      yours.set(step, (yours.get(step) ?? 0) + usd);
+    }
+    for (const [step, usd] of yours) {
+      const at = Math.max(step, start);
+      costs.push({ at, ms: Math.max(STEP_MS, Math.min(step + OWN_STEP_MS, end) - at), who: YOU, weight: usd });
+    }
+    // If you spent something yourself, that is likelier behind it than a turn that hasn't said anything.
+    const silent = yours.size ? [] : this.running().filter((turn) => turn.providerId === reading.provider && !turn.usd && turn.at <= reading.at);
     if (!costs.length && !silent.length) return [];
     const cost = sum(costs.map((one) => one.weight));
     // A tool that hasn't said anything yet is taken to use as much as the average friend.
@@ -530,13 +588,14 @@ export class HistoryData {
     return rate;
   }
 
-  /** What was used over time: weekly points where the plan can be read, otherwise what friends cost. */
-  usage({ providerId, from, to, detail }: UsageQuery, now: number): UsageRows {
+  /** What was used over time: points of a limit where the plan can be read, otherwise what friends cost. */
+  usage({ providerId, from, to, detail, limit: wanted = "weekly" }: UsageQuery, now: number): UsageRows {
     const provider = this.#providers.get(providerId);
     const readings = provider?.readings ?? [];
     const latest = readings.at(-1) ?? null;
-    const unit = readings.some((one) => one.weekly) ? "percent" : "usd";
-    const field = unit === "percent" ? "weekly" : "usd";
+    const limit = [wanted, ...KINDS].find((kind) => readings.some((one) => one[kind]));
+    const unit = limit ? "percent" : "usd";
+    const field = limit ?? "usd";
     const people = new Map<Who, number>([[YOU, 0]]);
     const found = new Map<string, UsageRows["rows"][number]>();
     const add = (at: number, ms: number, who: Who, value: number) => {
@@ -563,7 +622,7 @@ export class HistoryData {
     // The weekly limit only moves in whole points. What came after the last one is worked out from cost.
     let estimatedFrom: number | null = null;
     const movedAt = provider?.moved.weekly ?? 0;
-    if (unit === "percent" && to > movedAt) {
+    if (limit === "weekly" && to > movedAt) {
       const { perUsd, perSession } = this.#rateOf(providerId, now);
       for (const row of this.#rows(providerId, movedAt, now + STEP_MS)) {
         const value = row.who === YOU || row.who === CLOSED ? row.session * perSession : row.usd * perUsd;
@@ -575,6 +634,7 @@ export class HistoryData {
     return {
       providerId,
       unit,
+      limit: limit ?? wanted,
       people: [...people.keys()].map((who) => this.person(who)),
       rows: [...found.values()].filter((row) => row[3] > 1e-9).sort((a, b) => a[0] - b[0]),
       blind: unit === "percent" ? this.#blindBetween(providerId, since, from, Math.min(to, now), now) : [],
@@ -596,7 +656,7 @@ export class HistoryData {
     if (since !== null && since < readings[0].at) spots.push([since, readings[0].at]);
     readings.forEach((one, i) => {
       const next = readings[i + 1]?.at ?? now;
-      if (dayOf(next) >= this.#exactDay && next - one.at > BLIND_MS) spots.push([one.at, next]);
+      if (!readings[i + 1]?.own && dayOf(next) >= this.#exactDay && next - one.at > BLIND_MS) spots.push([one.at, next]);
     });
     return spots.filter((one) => one[1] > from && one[0] < to).sort((a, b) => a[0] - b[0]);
   }
@@ -628,7 +688,7 @@ export class HistoryData {
         if (i === 0) hours.set(-1, one);
         hours.set(Math.floor(one.at / HOUR_MS), one);
         const before = provider.readings[i - 1];
-        if (before && one.at - before.at > BLIND_MS) blind.push({ provider: one.provider, from: before.at, to: one.at });
+        if (before && !one.own && one.at - before.at > BLIND_MS) blind.push({ provider: one.provider, from: before.at, to: one.at });
       });
       readings.push(...new Set(hours.values()));
     }

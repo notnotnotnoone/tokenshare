@@ -138,6 +138,31 @@ describe("createGrant", () => {
     spy.mockRestore();
   });
 
+  it("shares a limit from an old T3 Code snapshot while its window is still running", async () => {
+    const ana = await computers.computer("Ana");
+    const hour = 3600_000;
+    ana.setReading(
+      "opencode",
+      [
+        { id: "go_rolling", label: "Go · Session", usedPercent: 0, resetsAt: ana.time + hour },
+        { id: "go_weekly", label: "Go · Weekly", usedPercent: 0, resetsAt: ana.time + 4 * 24 * hour },
+        { id: "go_monthly", label: "Go · Monthly", usedPercent: 56, resetsAt: ana.time + 14 * 24 * hour },
+      ],
+      ana.time - 2 * hour,
+    );
+    const made = await createGrant(
+      ana,
+      base({
+        localProviderIds: ["opencode"],
+        planShare: { window: "session", percent: 50 },
+        maxCostUsd: null,
+        ends: { kind: "reset", window: "session" },
+      }),
+    );
+    expect(made.grants).toHaveLength(1);
+    expect(made.grants[0].policy.expiresAt).toBe(new Date(ana.time + hour).toISOString());
+  });
+
   it("refuses a plan share on any unreadable tool and invents no reset time", async () => {
     const ana = await computers.computer("Ana");
     claudeReading(ana);

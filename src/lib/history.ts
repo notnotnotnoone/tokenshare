@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import type { BlockedTry, HistoryPerson, PastTurn, TurnReason, Who } from "../types";
 import { friendColor, YOUR_COLOR } from "./model";
 
-/** Nobody's color: what was used while TokenShare was closed, so there is no telling by whom. */
+/** Nobody's color: what was used while nobody was watching, so there is no telling by whom. */
 export const CLOSED_COLOR = { "--a": "var(--dim)", "--b": "var(--dim)" } as CSSProperties;
 
 export const isFriend = (who: Who) => who !== "you" && who !== "closed";

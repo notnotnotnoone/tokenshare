@@ -12,9 +12,9 @@ const VIEW_KEY = "tokenshare.usage-tile";
 
 function savedFlat(): boolean {
   try {
-    return localStorage.getItem(VIEW_KEY) === "2d";
+    return localStorage.getItem(VIEW_KEY) !== "3d";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -43,7 +43,7 @@ export function UsageTile({ data, onOpen }: { data: DashboardSnapshot; now: numb
       busy = true;
       try {
         const now = Date.now();
-        const replies: UsageRows[] = await Promise.all(ids.map((providerId) => api.usage({ providerId, from: now - DAY, to: now, detail: "fine" })));
+        const replies: UsageRows[] = await Promise.all(ids.map((providerId) => api.usage({ providerId, from: now - DAY, to: now, detail: "fine", limit: "session" })));
         loaded = now;
         // The plan that was used most.
         const [best] = replies.map((reply) => ({ ...summarize(reply, now), id: reply.providerId, name: "", since: reply.since })).sort((a, b) => b.used - a.used);

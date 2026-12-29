@@ -138,6 +138,21 @@ rl.on("line", (line) => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("turns down a tool that only speaks a newer protocol", async () => {
+    const dir = tempDir();
+    const script = writeAgent(
+      dir,
+      `
+require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  const result = m.method === "initialize" ? { protocolVersion: 2 } : { sessionId: "s" };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+});
+`,
+    );
+    expect(await checkTool(tool(process.execPath, [script]), options(dir))).toMatchObject({ status: "failed", detail: "It needs a newer TokenShare." });
+  });
+
   it("does not turn a failed session/delete into signedOut", async () => {
     const dir = tempDir();
     const marker = join(dir, "delete-sent");

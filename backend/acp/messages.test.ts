@@ -79,6 +79,12 @@ describe("ACP messages", () => {
     expect(message.params._meta).toBeUndefined();
   });
 
+  it("asks a tool for the protocol where an answered prompt is a finished turn", () => {
+    const message = { method: "initialize", params: { protocolVersion: 2, info: { name: "t3" }, clientInfo: { name: "t3" } } };
+    new PathMap("/lender/worktrees/s1").toLender(message);
+    expect(message.params).toEqual({ protocolVersion: 1, info: { name: "t3" }, clientInfo: { name: "t3" } });
+  });
+
   it("strips _meta from prompts too", () => {
     const paths = new PathMap("/lender/worktrees/s1");
     const message = { method: "session/prompt", params: { sessionId: "s", prompt: [], _meta: { x: 1 } } };

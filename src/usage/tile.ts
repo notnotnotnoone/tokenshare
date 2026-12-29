@@ -38,9 +38,9 @@ export function summarize(reply: UsageRows, now: number): Summary {
     .map((slot, k) => ({ slot, value: each[k] }))
     .filter(({ value }) => value >= (reply.unit === "usd" ? 0.005 : 0.05))
     .sort((a, b) => b.value - a.value);
-  const nameIn = (slot: Slot) => (slot.key === "you" ? "you" : slot.key === "closed" ? "while closed" : slot.key === OTHERS ? "others" : slot.name);
+  const nameIn = (slot: Slot) => (slot.key === "you" ? "you" : slot.key === "closed" ? "unknown" : slot.key === OTHERS ? "others" : slot.name);
   const list = named.slice(0, 3).map(({ slot, value }) => `${nameIn(slot)} ${amountText(value, reply.unit)}`);
-  const line = !list.length ? "Nothing used in the last day." : `${list.join(", ")}${reply.unit === "usd" ? " used" : " of the week"} in the last day`;
+  const line = !list.length ? "Nothing used in the last day." : `${list.join(", ")}${reply.unit === "usd" ? " used" : reply.limit === "session" ? " of a 5-hour limit" : " of the week"} in the last day`;
   return {
     slots,
     bars,

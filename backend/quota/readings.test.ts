@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { QuotaReading, QuotaWindow } from "../types";
 import {
   coversWholePlan,
+  currentWindowOf,
   emptyUntil,
+  isReadingCurrent,
   parseClaudeUsage,
   parseT3Snapshot,
   parseTime,
@@ -55,6 +57,26 @@ describe("readings", () => {
     expect(remainingPct(result, at("2026-01-01T11:59:00Z"))).toBe(5);
     expect(remainingPct(result, at("2026-01-01T12:00:01Z"))).toBe(80);
     expect(usedNow(result.windows[0], at("2026-01-01T12:00:01Z"))).toBe(0);
+  });
+
+  it("counts for longer while there is plenty left", () => {
+    const read = (used: number) => reading("cli", "2026-01-01T10:00:00Z", [window("five_hour", used, "2026-01-01T14:00:00Z"), window("seven_day", 20, null)]);
+    expect(isReadingCurrent(read(75), at("2026-01-01T10:59:00Z"))).toBe(true);
+    expect(isReadingCurrent(read(75), at("2026-01-01T11:01:00Z"))).toBe(false);
+    expect(isReadingCurrent(read(76), at("2026-01-01T10:14:00Z"))).toBe(true);
+    expect(isReadingCurrent(read(76), at("2026-01-01T10:16:00Z"))).toBe(false);
+  });
+
+  it("still reads a limit whose window has not reset from an old snapshot", () => {
+    const old = reading("t3Code", "2026-01-01T10:00:00Z", [
+      window("go_rolling", 0, "2026-01-01T14:00:00Z"),
+      window("go_weekly", 0, "2026-01-08T00:00:00Z"),
+      window("go_monthly", 56, "2026-02-01T00:00:00Z"),
+    ]);
+    expect(currentWindowOf(old, "session", at("2026-01-01T12:00:00Z"))?.id).toBe("go_rolling");
+    expect(currentWindowOf(old, "session", at("2026-01-01T14:01:00Z"))).toBeUndefined();
+    const resetless = reading("t3Code", "2026-01-01T10:00:00Z", [window("go_rolling", 0, null)]);
+    expect(currentWindowOf(resetless, "session", at("2026-01-01T12:00:00Z"))).toBeUndefined();
   });
 
   it("a snapshot without a reading is not a full plan", () => {

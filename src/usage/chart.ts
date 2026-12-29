@@ -7,7 +7,7 @@ import { drawFlat, drawOverlay, flatX, FLAT_LEFT, FLAT_RIGHT, printFloor, type S
 import { DAY, HOUR, HOUR_LEVEL, makeAxis, pickLevel, WEEK_LEVEL, YEAR, type Axis } from "./levels";
 import { makeSlots, OTHERS, slotLookup, type Slot } from "./people";
 import { createRenderer, SAMPLES, type Renderer } from "./renderer";
-import { barAt as loadBar, card, headline, isStale, shares, status, type Card, type Headline } from "./report";
+import { wholeWeeks, barAt as loadBar, card, headline, isStale, shares, status, type Card, type Headline } from "./report";
 import { sums } from "./rows";
 import { makeScene, MAX_SHEETS } from "./scene";
 import type { Usage } from "./store";
@@ -97,7 +97,8 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
   const axes = new Map<string, Axis>();
   let only: string | null = null;
   let fold = true;
-  let flat = false;
+  // Flat is easier to read. The glass one is there for who wants it.
+  let flat = true;
   /** The bar under the pointer or picked with the keys, and the person in it. */
   let hot: number | null = null;
   let part = -1;
@@ -186,7 +187,7 @@ export function createChart({ host, card: cardElement, insets, watch, onState, o
 
   function shownNow(now: number): Shown {
     const v = view!;
-    return { scene, axis: axisFor(levelNow(), now), frame: frameBox, theme: theme!, unit: data!.unit, end: v.end, span: v.span, follow: v.follow, now };
+    return { scene, axis: axisFor(levelNow(), now), frame: frameBox, theme: theme!, unit: data!.unit, whole: wholeWeeks(data!, levelNow()), end: v.end, span: v.span, follow: v.follow, now };
   }
 
   /** Moves everything on by `dt` seconds and says how much is still moving. */

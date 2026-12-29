@@ -265,6 +265,14 @@ function mapStrings(value: unknown, map: (text: string) => string): unknown {
   return value;
 }
 
+/**
+ * Asks a tool for the first version of the protocol. Newer ones answer a prompt as soon as they have
+ * read it, and TokenShare counts a turn as over once its prompt is answered.
+ */
+export function useFirstProtocol(params: JsonObject): void {
+  if (typeof params.protocolVersion === "number" && params.protocolVersion > 1) params.protocolVersion = 1;
+}
+
 /** Swaps the borrower's project folder for the lender's copy of it, and back. */
 export class PathMap {
   readonly lender: string;
@@ -327,6 +335,7 @@ export class PathMap {
     if (params) {
       if (name) delete params._meta;
       if (name === "initialize") {
+        useFirstProtocol(params);
         // The tool must use the lender's copy, not ask the borrower's computer to read files.
         const caps = objectOf(params.clientCapabilities);
         if (caps) {

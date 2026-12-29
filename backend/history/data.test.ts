@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TurnQuery } from "../../src/types";
-import { CLOSED, DAY_MS, HistoryData, HOUR_MS, NO_SINK, STEP_MS, YOU, type PlanReading } from "./data";
+import { CLOSED, DAY_MS, HistoryData, HOUR_MS, NO_SINK, STEP_MS, YOU, type PlanReading, type UsageRow } from "./data";
 
 const MINUTE = 60_000;
 const T0 = Date.UTC(2026, 5, 10, 12);
@@ -114,6 +114,68 @@ describe("who used the plan", () => {
     expect(points(data, T0 + HOUR_MS)).toEqual({ [CLOSED]: expect.closeTo(30) });
     const usage = data.usage({ providerId: "claude", from: T0, to: T0 + HOUR_MS, detail: "fine" }, T0 + HOUR_MS);
     expect(usage.blind).toContainEqual([T0, T0 + HOUR_MS]);
+  });
+
+  it("splits a rise between you and a friend by what both spent", () => {
+    const data = new HistoryData();
+    const own = [{ at: T0 + 2 * MINUTE, usd: 1 }, { at: T0 + 12 * MINUTE, usd: 3 }];
+    const uses = (from: number, to: number) => own.filter((one) => one.at > from && one.at <= to);
+    data.takeReading(read(T0, 0, 0), uses);
+    data.startTurn(turn("a", T0 + MINUTE));
+    data.progress("a", { usd: 1, tokens: 1 }, T0 + 3 * MINUTE);
+    data.takeReading(read(T0 + 5 * MINUTE, 4, 0), uses);
+    expect(points(data, T0 + 5 * MINUTE)).toEqual({ sam: expect.closeTo(2), [YOU]: expect.closeTo(2) });
+    // The weekly limit didn't move then, so both parts still count towards it.
+    data.takeReading(read(T0 + 15 * MINUTE, 10, 5), uses);
+    expect(points(data, T0 + 15 * MINUTE)).toEqual({ sam: expect.closeTo(2), [YOU]: expect.closeTo(8) });
+    expect(points(data, T0 + 15 * MINUTE, "weekly")).toEqual({ sam: expect.closeTo(1), [YOU]: expect.closeTo(4) });
+  });
+
+  it("puts what you used while nobody was watching at the time you used it", () => {
+    const data = new HistoryData();
+    const at = T0 + 20 * MINUTE;
+    data.takeReading(read(T0, 4, 10), () => []);
+    data.takeReading(read(T0 + HOUR_MS, 30, 14), () => [{ at, usd: 2 }]);
+    expect(points(data, T0 + HOUR_MS)).toEqual({ [YOU]: expect.closeTo(30) });
+    const { rows } = data.usage({ providerId: "claude", from: T0 + STEP_MS, to: T0 + HOUR_MS, detail: "fine" }, T0 + HOUR_MS);
+    expect(rows).toEqual([[at, MINUTE, 0, expect.closeTo(4)]]);
+  });
+
+  it("splits this week again once it knows what you spent, and only once", () => {
+    const saved: { rows: UsageRow[]; readings: PlanReading[] } = { rows: [], readings: [] };
+    const data = new HistoryData({ ...NO_SINK, row: (one) => saved.rows.push({ ...one }), reading: (one) => saved.readings.push({ ...one }) });
+    data.takeReading(read(T0, 0, 10));
+    data.startTurn(turn("a", T0 + MINUTE));
+    data.endTurn("a", { usd: 1, tokens: 1 }, "done", null, 1, T0 + 2 * MINUTE);
+    data.takeReading(read(T0 + 5 * MINUTE, 4, 10));
+    data.takeReading(read(T0 + HOUR_MS, 10, 14));
+    expect(points(data, T0 + HOUR_MS)).toEqual({ sam: expect.closeTo(4), [CLOSED]: expect.closeTo(6) });
+
+    const own = [{ at: T0 + 3 * MINUTE, usd: 1 }, { at: T0 + 30 * MINUTE, usd: 2 }];
+    const uses = (from: number, to: number) => own.filter((one) => one.at > from && one.at <= to);
+    data.takeReading(read(T0 + HOUR_MS + MINUTE, 10, 14), uses);
+    const fair = { sam: expect.closeTo(2), [YOU]: expect.closeTo(8) };
+    expect(points(data, T0 + HOUR_MS + MINUTE)).toEqual(fair);
+    const written = saved.rows.length;
+    data.takeReading(read(T0 + HOUR_MS + 2 * MINUTE, 10, 14), uses);
+    expect(saved.rows).toHaveLength(written);
+
+    // What was saved comes to the same.
+    const again = new HistoryData();
+    for (const one of saved.rows) again.loadRow(one);
+    for (const one of saved.readings.sort((a, b) => a.at - b.at)) again.loadReading(one);
+    expect(points(again, T0 + HOUR_MS + MINUTE)).toEqual(fair);
+    expect(again.usage({ providerId: "claude", from: T0, to: T0 + HOUR_MS, detail: "fine" }, T0 + HOUR_MS + MINUTE).blind).toEqual([]);
+  });
+
+  it("counts in the 5-hour limit when asked", () => {
+    const data = new HistoryData();
+    data.takeReading(read(T0, 0, 10));
+    data.takeReading(read(T0 + 5 * MINUTE, 6, 11));
+    const query = { providerId: "claude", from: T0 + STEP_MS, to: T0 + HOUR_MS, detail: "fine" as const };
+    const total = (limit?: "session") => data.usage({ ...query, limit }, T0 + 6 * MINUTE).rows.reduce((sum, row) => sum + row[3], 0);
+    expect(total("session")).toBeCloseTo(6, 0);
+    expect(total()).toBeCloseTo(1, 0);
   });
 
   it("starts again after a reset", () => {

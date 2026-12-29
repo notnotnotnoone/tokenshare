@@ -8,6 +8,7 @@ const NOW = 100 * DAY + 10 * HOUR + 30 * MIN;
 const reply = (query: UsageQuery, rows: UsageRows["rows"], more: Partial<UsageRows> = {}): UsageRows => ({
   providerId: query.providerId,
   unit: "percent",
+  limit: query.limit ?? "weekly",
   people: [
     { who: "you", name: "You" },
     { who: "maya", name: "Maya" },

@@ -43,6 +43,9 @@ export function weekKnown(bar: Bar, unknown: Span[], now: number): boolean {
   return !unknown.some(([a, b]) => a < bar.to - 12 * HOUR && b >= bar.to);
 }
 
+/** A week of the weekly limit is one whole limit, so what is left of it means something. */
+export const wholeWeeks = (data: Usage, level: number) => level === WEEK_LEVEL && data.unit === "percent" && data.limit === "weekly";
+
 export interface Headline {
   num: string;
   first: string;
@@ -52,6 +55,11 @@ export interface Headline {
 export function headline(data: Usage, slots: Slot[], slotOf: (who: string) => number, weeks: Axis, level: number, from: number, to: number, now: number): Headline {
   const used = sums(data.rows, from, Math.min(to, now), slotOf, slots.length).reduce((a, b) => a + b, 0);
   if (data.unit === "usd") return { num: money(used), first: "used in", second: "this time" };
+  const share = used >= 1 || used <= 0 ? percent(used) : `${used.toFixed(used >= 0.1 ? 1 : 2)}%`;
+  if (data.limit === "session") {
+    if (used > 100) return { num: (used / 100).toFixed(1), first: "5-hour limits", second: "used" };
+    return { num: share, first: "of a 5-hour", second: "limit used" };
+  }
   if (level === WEEK_LEVEL) {
     let unused = 0;
     let known = 0;
@@ -70,7 +78,7 @@ export function headline(data: Usage, slots: Slot[], slotOf: (who: string) => nu
     }
   }
   if (to - from > 8 * DAY) return { num: (used / 100).toFixed(1), first: "weeks of AI", second: "used" };
-  return { num: used >= 1 || used <= 0 ? percent(used) : `${used.toFixed(used >= 0.1 ? 1 : 2)}%`, first: "of a week's", second: "limit used" };
+  return { num: share, first: "of a week's", second: "limit used" };
 }
 
 /** Each slot's percent of everything used between two moments. */
@@ -119,8 +127,7 @@ export function card(data: Usage, bar: Bar, level: number, slots: Slot[], hidden
   if (bar.noData) return { title, people: [], sum: { label: "No data", value: "" }, note: "TokenShare wasn't watching then." };
   const about = data.estimatedFrom !== null && bar.to > data.estimatedFrom ? "about " : "";
   const open = bar.to > now;
-  // A week of a plan is one whole limit, so it can be shown as parts of 100.
-  const week = level === WEEK_LEVEL && data.unit === "percent" && bar.total <= 100 && (open || weekKnown(bar, data.unknown, now));
+  const week = wholeWeeks(data, level) && bar.total <= 100 && (open || weekKnown(bar, data.unknown, now));
   const whole = week ? apportion([...bar.amounts, 100 - bar.total]) : null;
   const people = slots.flatMap((slot, k) =>
     bar.amounts[k] > NOTHING && !hidden(k)

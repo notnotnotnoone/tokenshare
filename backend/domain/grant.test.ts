@@ -406,7 +406,8 @@ describe("grant", () => {
       now: NOW,
     });
     expect(noReading.decision).toMatchObject({ allowed: false, reason: { kind: "planUnreadable" } });
-    expect(noReading.quota.usedPercent).toBe(100);
+    // It is refused, but it isn't used up: only what they really used counts.
+    expect(noReading.quota.usedPercent).toBe(50);
   });
 
   it("judgeGrant denies with planEmpty when any plan limit is used up", () => {

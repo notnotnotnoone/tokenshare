@@ -55,7 +55,7 @@ export const schemas = {
   answer_more: z.object({ grantId: z.string().min(1).max(64), peerId: z.string().min(1).max(128), size: moment.nullable() }).strict(),
   set_notify: z.object({ on: z.boolean() }).strict(),
   get_split: z.object({ providerId: z.string().min(1).max(64) }).strict(),
-  get_usage: z.object({ providerId: z.string().min(1).max(64), from: moment, to: moment, detail: z.enum(["fine", "hour"]) }).strict(),
+  get_usage: z.object({ providerId: z.string().min(1).max(64), from: moment, to: moment, detail: z.enum(["fine", "hour"]), limit: z.enum(["session", "weekly"]).optional() }).strict(),
   get_dashboard: noArgs,
   set_profile: z
     .object({

@@ -1,4 +1,4 @@
-# Status: TypeScript + Electron rewrite (1.0.0)
+# Status: TypeScript + Electron rewrite (1.0.1)
 
 `master` is what's released. v1.0.0 is the latest release on GitHub.
 
@@ -6,6 +6,23 @@ In 0.4.2 squads became the people you share with, instead of a pool (`docs/squad
 everyone in a squad sees how much the others have left. Tested on Windows with sample data and two
 local copies. Not tried between two real computers or in a real T3 Code. Everyone in a squad has to
 update together.
+
+## In 1.0.1 (not released yet)
+
+Fixes only, from the first real session between two computers.
+
+- **Turns end when they end.** Claude's add-on 0.120 answers a prompt as soon as it has read it, unless it is asked for
+  version 1 of the protocol. TokenShare took that for the end, so cost, live status and sending changes back all broke.
+  It now always asks for version 1, and an add-on that can't speak it is never switched to.
+- **Fair splitting.** `backend/quota/mine.ts` adds up what the lender spent from Claude Code's own token counts. Each
+  rise is split by cost between everyone, for the share and for the chart. The current week's history is split again once.
+- **"Can't read your plan" is rare, and isn't "used up".** The check gets a minute instead of 20 seconds, is tried again
+  after a minute, and a reading counts for an hour while there is plenty left. A friend sees what they really used.
+- **OpenCode's 5-hour limit** can be shared from an older T3 Code snapshot while that window is still running.
+- **Chart:** opens flat and on the 5-hour limit, with a switch to the weekly one.
+
+Checked on Windows: all tests, a copy of real history before and after, and the real add-on answering T3 Code's own
+greeting. Not tried: a whole real session between two computers on this version.
 
 ## In 1.0.0
 
@@ -112,7 +129,7 @@ reader or the packaged app.
 
 ## Next
 
-1. Use 1.0.0 between two real computers for a few days, ideally one Windows and one Mac.
+1. Use 1.0.1 between two real computers for a few days, ideally one Windows and one Mac.
 2. Check that an installed 0.6.0, 0.7.0 or 0.8.0 updates itself. 0.4.0 and older install it by hand.
 3. The low-priority review findings left over are in the local audit notes.
 

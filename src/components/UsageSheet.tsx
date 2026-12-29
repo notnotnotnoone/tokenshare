@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ActivityFilter } from "../lib/history";
-import type { DashboardSnapshot } from "../types";
+import type { DashboardSnapshot, PlanWindow } from "../types";
 import { plansOf } from "../usage/plans";
 import { UsageChart } from "../usage/UsageChart";
 import { useUsage } from "../usage/useUsage";
@@ -15,17 +15,18 @@ export function UsageSheet({ data, providerId, onTurns, onClose }: {
   onTurns: (filter: ActivityFilter) => void;
   onClose: () => void;
 }) {
+  const [limit, setLimit] = useState<PlanWindow>("session");
   const plans = plansOf(data);
   const [picked, setPicked] = useState(providerId);
   const plan = plans.find((one) => one.id === picked)?.id ?? plans[0]?.id ?? null;
-  const { usage, version, failed, want, retry } = useUsage(plan);
+  const { usage, version, failed, want, retry } = useUsage(plan, limit);
   const empty = plan === null || (!!usage && usage.since === null && !usage.running.length);
 
   return (
     <Sheet title="Usage" onClose={onClose}>
       <div className="usage">
         {usage && !empty ? (
-          <UsageChart key={plan} usage={usage} version={version} onWant={want} onOpen={(filter) => onTurns({ ...filter, providerId: plan })} />
+          <UsageChart key={`${plan}|${limit}`} usage={usage} version={version} onWant={want} onOpen={(filter) => onTurns({ ...filter, providerId: plan })} />
         ) : (
           <div className="usage-blank" role="status">
             {failed ? (
@@ -46,6 +47,18 @@ export function UsageSheet({ data, providerId, onTurns, onClose }: {
           </div>
         )}
         <div className="usage-corner">
+          {!empty && usage?.unit !== "usd" && (
+            <Options
+              label="Limit"
+              className="usage-plans"
+              value={limit}
+              options={[
+                { value: "session", label: "5-hour" },
+                { value: "weekly", label: "Weekly" },
+              ]}
+              onChange={setLimit}
+            />
+          )}
           {plans.length > 1 && <Options label="Plan" className="usage-plans" value={plan ?? ""} options={plans.map((one) => ({ value: one.id, label: one.name }))} onChange={setPicked} />}
           <button type="button" className="usage-btn" data-first onClick={onClose}>
             Close

@@ -473,13 +473,17 @@ export interface UsageQuery {
   to: number;
   /** "fine" is exact to 10 seconds and only kept for about a month. "hour" goes back as far as there is anything. */
   detail: "fine" | "hour";
+  /** The limit to count in. The weekly one if it doesn't say. */
+  limit?: PlanWindow;
 }
 
 /** What was used over time, for the chart. */
 export interface UsageRows {
   providerId: string;
-  /** Points of the weekly limit, or dollars for a plan whose limits can't be read. */
+  /** Points of `limit`, or dollars for a plan whose limits can't be read. */
   unit: "percent" | "usd";
+  /** The other one than was asked for, when only that can be read. */
+  limit: PlanWindow;
   /** People in `rows`, by index. "you" is always the first. */
   people: HistoryPerson[];
   /** [start, length in ms, index into people, amount], with the amount spread evenly over the length. */

@@ -15,6 +15,8 @@ import type { PlanWindow } from "../types";
 export const DEFAULT_MAX_PERCENT_PER_USD = 100;
 /** Finished turns whose rise has not shown up yet are kept this long, then dropped. */
 export const PENDING_TURN_KEEP_MS = 15 * 60_000;
+/** The same when what you spent yourself is known too, so your use can't end up on them by accident. */
+export const PENDING_TURN_KEEP_KNOWN_MS = 24 * 60 * 60_000;
 /** Bounds memory when readings stall or a tool never closes its turns. */
 export const MAX_PENDING_TURNS = 500;
 
@@ -25,7 +27,13 @@ interface Turn {
   started: number;
   ended: number | null;
   cost: number;
+  /** How much of the cost each limit has already gone up for. */
+  counted: Record<PlanWindow, number>;
+  /** Limits that went up after it ended. It has nothing to do with later rises of those. */
+  settled: Set<PlanWindow>;
 }
+
+const KINDS: PlanWindow[] = ["session", "weekly"];
 
 export interface TurnsOptions {
   /** Share the store's reading map so both see the same last readings. */
@@ -34,6 +42,8 @@ export interface TurnsOptions {
   pendingKeepMs?: number;
   maxTurns?: number;
   readingMaxAgeMs?: number;
+  /** What you spent on a plan yourself after `from`, up to `to`. Null when that can't be told. */
+  ownCost?: (providerId: string, from: number, to: number) => number | null;
 }
 
 interface GrantPlanState {
@@ -135,6 +145,11 @@ export class Turns {
   readonly #pendingKeepMs: number;
   readonly #maxTurns: number;
   readonly #readingMaxAgeMs: number;
+  readonly #ownCost: NonNullable<TurnsOptions["ownCost"]>;
+  /** When each limit last went up, by provider and limit. What was spent before that is behind it. */
+  readonly #movedAt = new Map<string, number>();
+  /** Plans on which what you spent yourself is known. */
+  readonly #ownKnown = new Set<string>();
 
   constructor(options: TurnsOptions = {}) {
     this.readings = options.readings ?? new Map();
@@ -158,6 +173,7 @@ export class Turns {
       options.readingMaxAgeMs > 0
         ? options.readingMaxAgeMs
         : READING_MAX_AGE_MS;
+    this.#ownCost = options.ownCost ?? (() => null);
   }
 
   get size(): number {
@@ -175,8 +191,10 @@ export class Turns {
   }
 
   #prune(now: number): void {
-    const cutoff = now - this.#pendingKeepMs;
-    this.#turns = this.#turns.filter((t) => t.ended === null || t.ended > cutoff);
+    this.#turns = this.#turns.filter((t) => {
+      const keepMs = this.#ownKnown.has(t.providerId) ? PENDING_TURN_KEEP_KNOWN_MS : this.#pendingKeepMs;
+      return t.ended === null || (t.settled.size < KINDS.length && t.ended > now - keepMs);
+    });
     this.#trim();
   }
 
@@ -191,9 +209,17 @@ export class Turns {
       started: now,
       ended: null,
       cost: 0,
+      counted: { session: 0, weekly: 0 },
+      settled: new Set(),
     });
     this.#trim();
     return id;
+  }
+
+  /** What a running turn has cost so far, in all. */
+  progress(id: number, cost: number): void {
+    const turn = this.#turns.find((t) => t.id === id);
+    if (turn && turn.ended === null) turn.cost = Math.max(turn.cost, safeNonNegative(cost));
   }
 
   endTurn(id: number, cost: number, now = Date.now()): void {
@@ -204,34 +230,37 @@ export class Turns {
     turn.cost = safeNonNegative(cost);
   }
 
-  #eligible(providerId: string, readAt: number, excludeEndedBefore: number | null): Turn[] {
-    return this.#turns.filter(
+  /**
+   * Each turn's part of what one limit went up by until `readAt`, by what it cost since the last time
+   * that limit went up. They add up to less than 1 when you spent some of it yourself.
+   */
+  #parts(providerId: string, kind: PlanWindow, readAt: number, notBefore: number | null): { turn: Turn; part: number; cost: number }[] {
+    const turns = this.#turns.filter(
       (t) =>
         t.providerId === providerId &&
         t.started <= readAt &&
-        (excludeEndedBefore === null || t.ended === null || t.ended >= excludeEndedBefore),
+        !t.settled.has(kind) &&
+        (notBefore === null || t.ended === null || t.ended >= notBefore),
     );
+    if (!turns.length) return [];
+    const since = Math.max(this.#movedAt.get(`${providerId}|${kind}`) ?? parseMs(this.readings.get(providerId)?.checkedAt) ?? 0, notBefore ?? 0);
+    const own = safeNonNegative(this.#ownCost(providerId, since, readAt) ?? 0);
+    const costs = turns.map((t) => Math.max(0, t.cost - t.counted[kind]));
+    const known = costs.filter((cost) => cost > 0);
+    // One that hasn't said what it cost is taken to be like the others. If you spent something
+    // yourself, that is the likelier reason, and the turn still counts once it does say.
+    const silent = own > 0 ? 0 : known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1;
+    const weights = costs.map((cost) => (cost > 0 ? cost : silent));
+    const total = own + weights.reduce((a, b) => a + b, 0);
+    if (!Number.isFinite(total) || total <= 0) return [];
+    return turns.map((turn, i) => ({ turn, part: weights[i] / total, cost: costs[i] }));
   }
 
-  #weights(turns: Turn[]): { weights: number[]; total: number } {
-    const known: number[] = [];
-    for (const turn of turns) {
-      if (turn.cost > 0 && Number.isFinite(turn.cost)) known.push(turn.cost);
-    }
-    const average = known.length === 0 ? 1 : known.reduce((a, b) => a + b, 0) / known.length;
-    const weights = turns.map((t) => (t.cost > 0 && Number.isFinite(t.cost) ? t.cost : average));
-    const sum = weights.reduce((a, b) => a + b, 0);
-    return { weights, total: Number.isFinite(sum) && sum > 0 ? sum : 1 };
-  }
-
-  /** Each grant's part of what was used up to `readAt`, adding up to 1, by cost. */
-  countTurns(providerId: string, readAt: number, excludeEndedBefore: number | null = null): Map<string, number> {
-    const turns = this.#eligible(providerId, readAt, excludeEndedBefore);
-    const { weights, total } = this.#weights(turns);
+  /** Each grant's part of what a limit went up by until `readAt`. */
+  countTurns(providerId: string, readAt: number, excludeEndedBefore: number | null = null, kind: PlanWindow = "session"): Map<string, number> {
     const parts = new Map<string, number>();
-    for (let i = 0; i < turns.length; i++) {
-      const grantId = turns[i].grantId;
-      parts.set(grantId, (parts.get(grantId) ?? 0) + weights[i] / total);
+    for (const { turn, part } of this.#parts(providerId, kind, readAt, excludeEndedBefore)) {
+      if (part > 0) parts.set(turn.grantId, (parts.get(turn.grantId) ?? 0) + part);
     }
     return parts;
   }
@@ -254,9 +283,9 @@ export class Turns {
       if (lastAt !== null && lastAt >= readAt) return false;
     }
     const before = last && (this.#countFrom.get(last) ?? last);
+    if (this.#ownCost(providerId, readAt, readAt) === null) this.#ownKnown.delete(providerId);
+    else this.#ownKnown.add(providerId);
     this.#prune(now);
-    const base = this.#eligible(providerId, readAt, null);
-    let observedRise = false;
     let changed = false;
     for (const grant of grants) {
       if (grant.localProviderId !== providerId) continue;
@@ -264,40 +293,36 @@ export class Turns {
       if (!share) continue;
       const state = grantPlanState(grant, before, reading, share.window);
       if (!state) continue;
-      if (state.rise > 0) observedRise = true;
       let part = 0;
       if (state.rise > 0) {
-        const turns =
-          state.reset && state.resetAtMs !== null
-            ? base.filter((t) => t.ended === null || t.ended >= state.resetAtMs!)
-            : base;
-        if (turns.length > 0) {
-          const { weights, total } = this.#weights(turns);
-          let charged = 0;
-          for (let i = 0; i < turns.length; i++) {
-            if (turns[i].grantId !== grant.id) continue;
-            const raw = state.rise * (weights[i] / total);
-            // A tiny turn near a reading can't plausibly have used a huge part of the plan:
-            // the rest is the lender's own use, not the friend's.
-            const cap = turns[i].cost > 0 ? turns[i].cost * this.#maxPercentPerUsd : Infinity;
-            const amount = Math.min(raw, cap);
-            if (Number.isFinite(amount) && amount > 0) charged += amount;
-          }
-          part = Math.min(1, Math.max(0, charged / state.rise));
+        let charged = 0;
+        for (const one of this.#parts(providerId, share.window, readAt, state.reset ? state.resetAtMs : null)) {
+          if (one.turn.grantId !== grant.id) continue;
+          // A tiny turn near a reading can't plausibly have used a huge part of the plan:
+          // the rest is the lender's own use, not the friend's.
+          const cap = one.cost > 0 ? one.cost * this.#maxPercentPerUsd : Infinity;
+          const amount = Math.min(state.rise * one.part, cap);
+          if (Number.isFinite(amount) && amount > 0) charged += amount;
         }
+        part = Math.min(1, Math.max(0, charged / state.rise));
       }
       if (chargePlan(grant, before, reading, part)) changed = true;
     }
+    if (before) for (const kind of KINDS) if (riseSince(reading, before, kind) > 0) this.#settle(providerId, kind, readAt);
     this.readings.set(providerId, reading);
     this.#countFrom.set(reading, toCountFrom(reading, before, readAt));
-    if (observedRise) {
-      // Finished turns from before this reading were absorbed; don't bill them again.
-      this.#turns = this.#turns.filter(
-        (t) => !(t.providerId === providerId && t.ended !== null && t.ended <= readAt),
-      );
-    }
     this.#prune(now);
     return changed;
+  }
+
+  /** What was spent up to a reading that went up is behind that rise, and isn't charged again. */
+  #settle(providerId: string, kind: PlanWindow, readAt: number): void {
+    this.#movedAt.set(`${providerId}|${kind}`, readAt);
+    for (const turn of this.#turns) {
+      if (turn.providerId !== providerId || turn.started > readAt) continue;
+      turn.counted[kind] = turn.cost;
+      if (turn.ended !== null && turn.ended <= readAt) turn.settled.add(kind);
+    }
   }
 
   /**

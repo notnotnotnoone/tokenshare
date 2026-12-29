@@ -1,6 +1,6 @@
 // Fetches one plan's usage: a year by the hour once, then exact rows for the last hours and the days
 // being looked at. There is never more than one request out at a time.
-import type { UsageQuery, UsageRows, Who } from "../types";
+import type { PlanWindow, UsageQuery, UsageRows, Who } from "../types";
 import { DAY, HOUR, YEAR, WEEK } from "./levels";
 import { cut, joined, makeRows, type Row, type Rows, type Span } from "./rows";
 
@@ -15,6 +15,7 @@ export interface Usage {
   /** Stretches nothing is known about, including all the time before recording started. */
   unknown: Span[];
   unit: UsageRows["unit"];
+  limit: PlanWindow;
   since: number | null;
   estimatedFrom: number | null;
   readAt: number | null;
@@ -47,12 +48,14 @@ export class UsageStore {
   #busy = false;
   #closed = false;
   readonly #providerId: string;
+  readonly #limit: PlanWindow;
   readonly #load: (query: UsageQuery) => Promise<UsageRows>;
   readonly #onChange: () => void;
   readonly #now: () => number;
 
-  constructor(providerId: string, load: (query: UsageQuery) => Promise<UsageRows>, onChange: () => void, now: () => number = Date.now) {
+  constructor(providerId: string, load: (query: UsageQuery) => Promise<UsageRows>, onChange: () => void, now: () => number = Date.now, limit: PlanWindow = "session") {
     this.#providerId = providerId;
+    this.#limit = limit;
     this.#load = load;
     this.#onChange = onChange;
     this.#now = now;
@@ -121,13 +124,13 @@ export class UsageStore {
   }
 
   #query(from: number, to: number, detail: UsageQuery["detail"]): Promise<UsageRows> {
-    return this.#load({ providerId: this.#providerId, from, to, detail });
+    return this.#load({ providerId: this.#providerId, from, to, detail, limit: this.#limit });
   }
 
   #take(reply: UsageRows): void {
     for (const { who, name } of reply.people) this.#names.set(who, name);
-    const { unit, since, estimatedFrom, readAt, callAt, weekEndsAt, running } = reply;
-    this.#meta = { unit, since, estimatedFrom, readAt, callAt, weekEndsAt, running };
+    const { unit, limit, since, estimatedFrom, readAt, callAt, weekEndsAt, running } = reply;
+    this.#meta = { unit, limit, since, estimatedFrom, readAt, callAt, weekEndsAt, running };
   }
 
   async #loadYear(now: number): Promise<void> {

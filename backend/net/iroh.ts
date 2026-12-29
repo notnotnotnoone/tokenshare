@@ -1,7 +1,7 @@
 // The network over iroh: direct connections between friends' computers, with a relay as fallback.
 import { Endpoint, EndpointAddr, EndpointId, SecretKey, Signature, type BiStream, type Connection } from "@number0/iroh";
 import type { Log } from "../log";
-import { sleep, withTimeout } from "../util";
+import { errorText, sleep, withTimeout } from "../util";
 import type { Channel, Network, PeerAddr } from "./channel";
 import { LineBuffer } from "./lines";
 
@@ -9,6 +9,7 @@ const CHUNK = 64 * 1024;
 const MAX_INCOMING = 48;
 const HANDSHAKE_MS = 20_000;
 const ONLINE_MS = 10_000;
+const SAME_FAILURE_MS = 60 * 60_000;
 
 /** Whether `peerId` signed `data`. False for anything malformed. */
 export function verifySignature(peerId: string, data: Uint8Array, signatureHex: string): boolean {
@@ -138,6 +139,7 @@ export async function startIroh({ secretKey, protocols, log }: IrohOptions): Pro
       }
     },
     listen(handlers) {
+      const failed = new Map<string, number>();
       void (async () => {
         while (!closed) {
           const next = await endpoint.acceptNext();
@@ -154,7 +156,14 @@ export async function startIroh({ secretKey, protocols, log }: IrohOptions): Pro
             .then((addr) => (from = JSON.stringify(addr)))
             .catch(() => {})
             .then(() => answer(next, handlers))
-            .catch((error) => log.warn(`A connection from a peer failed (from ${from})`, error))
+            .catch((error) => {
+              // Strangers and relays try over and over. Saying it once an hour is enough.
+              const why = errorText(error);
+              if (Date.now() - (failed.get(why) ?? -Infinity) < SAME_FAILURE_MS) return;
+              if (failed.size >= MAX_INCOMING) failed.clear();
+              failed.set(why, Date.now());
+              log.warn(`A connection from a peer failed (from ${from})`, error);
+            })
             .finally(() => (incoming -= 1));
         }
       })().catch((error) => closed || log.error("Stopped answering peers", error));

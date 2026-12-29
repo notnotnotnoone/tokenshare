@@ -20,6 +20,7 @@ const usage = (rows: Row[], more: Partial<Usage> = {}): Usage => ({
   names,
   unknown: [],
   unit: "percent",
+  limit: "weekly",
   since: 0,
   estimatedFrom: null,
   readAt: NOW,
@@ -31,7 +32,7 @@ const usage = (rows: Row[], more: Partial<Usage> = {}): Usage => ({
 
 describe("people", () => {
   it("puts you first and the smallest friends together past six", () => {
-    const many = new Map([["you", "You"], ["closed", "While closed"], ...Array.from({ length: 8 }, (_, i): [string, string] => [`f${i}`, `Friend ${i}`])]);
+    const many = new Map([["you", "You"], ["closed", "Unknown"], ...Array.from({ length: 8 }, (_, i): [string, string] => [`f${i}`, `Friend ${i}`])]);
     const totals = new Map([["closed", 1], ...Array.from({ length: 8 }, (_, i): [string, number] => [`f${i}`, i + 1])]);
     const made = makeSlots(many, totals);
     expect(made.map((slot) => slot.key)).toEqual(["you", "f7", "f6", "f5", "f4", "f3", "others", "closed"]);
@@ -66,6 +67,16 @@ describe("words", () => {
     expect(headline(data, slots, slotOf, weeks, 6, NOW - 10 * WEEK, NOW, NOW).num).toBe("$2.50");
     const bar = makeBar(199, weeks, [0, 2.5], [], NOW);
     expect(card(data, bar, 6, slots, () => false, -1, NOW).sum).toEqual({ label: "Total", value: "$2.50" });
+  });
+
+  it("counts in 5-hour limits, which can be used many times over", () => {
+    const data = (amount: number) => usage([{ at: NOW - HOUR, ms: MIN, who: "maya", amount }], { limit: "session" });
+    const say = (amount: number) => headline(data(amount), slots, slotOf, weeks, 6, NOW - 10 * WEEK, NOW, NOW);
+    expect(say(64)).toEqual({ num: "64%", first: "of a 5-hour", second: "limit used" });
+    expect(say(230)).toEqual({ num: "2.3", first: "5-hour limits", second: "used" });
+    // Nothing is left over from a week of them.
+    const bar = makeBar(198, weeks, [0, 60], [], NOW);
+    expect(card(data(60), bar, 6, slots, () => false, -1, NOW).sum).toEqual({ label: "Total", value: "60%" });
   });
 
   it("splits a week into whole parts of 100, and says about once worked out from cost", () => {

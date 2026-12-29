@@ -18,6 +18,8 @@ export interface Shown {
   frame: Frame;
   theme: Theme;
   unit: "percent" | "usd";
+  /** Each bar is one whole limit, so what is left of it is drawn too. */
+  whole: boolean;
   end: number;
   span: number;
   follow: boolean;
@@ -213,7 +215,7 @@ export function flatX(frame: Frame, x: number): number {
 }
 
 export function drawFlat(g: CanvasRenderingContext2D, shown: Shown, hot: number | null): void {
-  const { scene, axis, frame, theme, unit, follow, span, now } = shown;
+  const { scene, axis, frame, theme, unit, whole, follow, span, now } = shown;
   const w = frame.width - FLAT_LEFT - FLAT_RIGHT;
   const base = frame.bottom - 26;
   const plot = base - frame.top;
@@ -267,7 +269,7 @@ export function drawFlat(g: CanvasRenderingContext2D, shown: Shown, hot: number 
       g.fillStyle = theme.people[k];
       g.fillRect(x - bw / 2, y, bw, Math.max(0.6, h - (h > 4 ? 1 : 0)));
     });
-    if (axis.level === WEEK_LEVEL && unit === "percent") {
+    if (whole) {
       g.globalAlpha *= 0.09;
       g.fillStyle = theme.fg;
       g.fillRect(x - bw / 2, base - plot, bw, y - base + plot);

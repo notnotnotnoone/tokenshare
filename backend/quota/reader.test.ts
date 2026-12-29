@@ -391,6 +391,5 @@ describe("QuotaReader", () => {
     const laterReader = makeReader(run, { now: () => later });
     await laterReader.refresh([provider()], sink, { now: later, mayProbe: false });
     expect(grant.usage.planUsedPct).toBe(22);
-    expect(turns.size).toBe(0);
   });
 });

@@ -18,9 +18,10 @@ export const AFTER_TURN_GAP_MS = 30_000;
 export const REFRESH_SOON_MS = 2_000;
 /** A post-turn check only waits this long for a fresh snapshot before asking the CLI. */
 export const REFRESH_SOON_STALE_MS = 5_000;
-export const PROBE_TIMEOUT_MS = 20_000;
-/** A CLI that is missing or signed out is not tried again for this long. */
-export const PROBE_BACKOFF_MS = 5 * 60_000;
+/** A busy computer can take most of a minute to start the CLI, and giving up stops friends from working. */
+export const PROBE_TIMEOUT_MS = 60_000;
+/** After it failed, the CLI is not asked again for this long. */
+export const PROBE_BACKOFF_MS = 60_000;
 
 /** The settings T3 Code's own get_usage request passes to the CLI. */
 const SETTINGS_JSON = JSON.stringify({ disableAllHooks: true });

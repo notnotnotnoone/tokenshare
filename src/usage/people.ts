@@ -1,4 +1,4 @@
-// Who gets a color and a tile: you, each friend (the smallest together past six), then "While closed".
+// Who gets a color and a tile: you, each friend (the smallest together past six), then what nobody can tell.
 import { isFriend, namesOf, whoColor } from "../lib/history";
 import type { Who } from "../types";
 

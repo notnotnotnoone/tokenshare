@@ -98,7 +98,7 @@ describe("admit", () => {
     w.store.state.issuedGrants.push(grant);
     w.turns.readings.set("fake", {
       source: "t3Code",
-      checkedAt: nowIso(NOW - 20 * 60_000),
+      checkedAt: nowIso(NOW - 61 * 60_000),
       windows: [{ id: "five_hour", label: "Session", usedPercent: 10, resetsAt: null }],
     });
     const judged = judgeNow({ store: w.store, turns: w.turns }, grant, NOW);

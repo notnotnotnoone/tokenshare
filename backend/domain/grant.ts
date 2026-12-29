@@ -425,6 +425,8 @@ export function judgeGrant(input: JudgeGrantInput): JudgedGrant {
 
   let finalDecision = decision;
   let usedPercent = decision.effectiveUsedPercent;
+  // Not knowing what is left isn't the same as nothing being left. The turn is still refused.
+  if (!decision.allowed && decision.reason.kind === "planUnreadable") usedPercent = borrowedPercent(whole, now);
   let resets = quotaResetsAt(whole, planWindow, now);
   if (decision.allowed && empty != null) {
     usedPercent = 100;

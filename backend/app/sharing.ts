@@ -1,6 +1,6 @@
 // Checking that a share of a plan can be measured, and turning how long it lasts into a time.
 import { planWindowName } from "../domain/grant";
-import { isReadingCurrent, parseMs, windowOf } from "../quota/readings";
+import { currentWindowOf, parseMs } from "../quota/readings";
 import type { Ends, LocalProvider, PlanShare, QuotaWindow } from "../types";
 import { clock, type AppContext } from "./context";
 
@@ -14,8 +14,8 @@ function currentWindow(
   now: number,
 ): QuotaWindow | null {
   const reading = context.store.quotaReadings.get(providerId);
-  if (!reading || !isReadingCurrent(reading, now)) return null;
-  return windowOf(reading, window) ?? null;
+  if (!reading) return null;
+  return currentWindowOf(reading, window, now) ?? null;
 }
 
 /** Checks that a percentage of one of a provider's own plan limits can be shared. */

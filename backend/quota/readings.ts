@@ -12,6 +12,9 @@ export { parseMs, startedOver, type ResetState } from "./resets";
 
 /** Past this age a reading no longer tells us what is left; unknown must stay unknown. */
 export const READING_MAX_AGE_MS = 15 * 60_000;
+/** One with this much left on every limit can't turn into an empty plan quickly, so it counts for longer. */
+const PLENTY_LEFT_PERCENT = 25;
+const PLENTY_MAX_AGE_MS = 60 * 60_000;
 const MAX_WINDOWS = 100;
 const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 
@@ -122,11 +125,27 @@ export function remainingPct(reading: QuotaReading, nowMs: number): number | nul
   return Math.min(100, Math.max(0, 100 - used));
 }
 
+function maxAgeOf(reading: QuotaReading): number {
+  const plenty = reading.windows.every((w) => !coversWholePlan(w.id) || clampUsed(w.usedPercent) <= 100 - PLENTY_LEFT_PERCENT);
+  return plenty ? PLENTY_MAX_AGE_MS : READING_MAX_AGE_MS;
+}
+
+/** A whole-plan limit whose window hasn't reset yet, even when the snapshot is old. */
+export function currentWindowOf(reading: QuotaReading, kind: PlanWindow, nowMs: number): QuotaWindow | undefined {
+  const checked = parseMs(reading.checkedAt);
+  if (checked === null || checked - nowMs > MAX_CLOCK_SKEW_MS) return undefined;
+  const window = windowOf(reading, kind);
+  if (!window) return undefined;
+  if (isReadingCurrent(reading, nowMs)) return window;
+  const reset = parseMs(window.resetsAt);
+  return reset !== null && reset > nowMs ? window : undefined;
+}
+
 /** Whether a reading is fresh enough and describes the window that is running now. */
 export function isReadingCurrent(
   reading: QuotaReading,
   nowMs: number,
-  maxAgeMs = READING_MAX_AGE_MS,
+  maxAgeMs = maxAgeOf(reading),
 ): boolean {
   const checked = parseMs(reading.checkedAt);
   if (checked === null) return false;

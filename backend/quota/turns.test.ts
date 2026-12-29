@@ -300,6 +300,61 @@ describe("Turns", () => {
     expect(turns.countTurns("claude", 10_000).size).toBe(1);
   });
 
+  describe("when what you spent yourself is known", () => {
+    /** Your own spending, as [minute, dollars]. */
+    const withOwn = (...spent: [number, number][]) =>
+      new Turns({ ownCost: (_, from, to) => spent.filter(([m]) => at(m) > from && at(m) <= to).reduce((sum, [, usd]) => sum + usd, 0) });
+    const resets = at(120);
+
+    it("splits a rise between you and a friend by cost", () => {
+      const turns = withOwn([5, 6]);
+      const bo = makeGrant("bo", 30);
+      turns.takeReading("claude", reading(at(0), 10, resets), [bo], at(0));
+      const turn = turns.startTurn(bo, at(1));
+      turns.endTurn(turn, 2, at(8));
+      turns.takeReading("claude", reading(at(10), 22, resets), [bo], at(10));
+      expect(bo.usage.planUsedPct).toBeCloseTo(3);
+    });
+
+    it("charges a running turn only for what it cost since the limit last went up", () => {
+      const turns = withOwn([5, 1], [15, 3]);
+      const bo = makeGrant("bo", 30);
+      turns.takeReading("claude", reading(at(0), 10, resets), [bo], at(0));
+      const turn = turns.startTurn(bo, at(1));
+      turns.progress(turn, 3);
+      turns.takeReading("claude", reading(at(10), 14, resets), [bo], at(10));
+      expect(bo.usage.planUsedPct).toBeCloseTo(3);
+      turns.progress(turn, 4);
+      turns.takeReading("claude", reading(at(20), 22, resets), [bo], at(20));
+      expect(bo.usage.planUsedPct).toBeCloseTo(3 + 2);
+    });
+
+    it("waits for a turn that hasn't said what it cost when you were working too", () => {
+      const turns = withOwn([5, 4], [15, 1]);
+      const bo = makeGrant("bo", 30);
+      turns.takeReading("claude", reading(at(0), 10, resets), [bo], at(0));
+      const turn = turns.startTurn(bo, at(1));
+      turns.takeReading("claude", reading(at(10), 14, resets), [bo], at(10));
+      expect(bo.usage.planUsedPct).toBe(0);
+      turns.endTurn(turn, 1, at(16));
+      turns.takeReading("claude", reading(at(20), 18, resets), [bo], at(20));
+      expect(bo.usage.planUsedPct).toBeCloseTo(2);
+    });
+
+    it("counts a turn towards the weekly limit long after it ended, but once", () => {
+      const turns = withOwn([200, 1]);
+      const bo = makeGrant("bo", 30, "claude", "weekly");
+      const week = (minute: number, session: number, weekly: number) => reading(at(minute), session, at(300), [window("seven_day", weekly, at(5000))]);
+      turns.takeReading("claude", week(0, 10, 5), [bo], at(0));
+      turns.endTurn(turns.startTurn(bo, at(1)), 3, at(5));
+      turns.takeReading("claude", week(10, 14, 5), [bo], at(10));
+      turns.takeReading("claude", week(210, 20, 7), [bo], at(210));
+      expect(bo.usage.planUsedPct).toBeCloseTo(1.5);
+      turns.takeReading("claude", week(220, 20, 9), [bo], at(220));
+      expect(bo.usage.planUsedPct).toBeCloseTo(1.5);
+    });
+  });
+
   it("counts each grant's share of turns by cost", () => {
     const turns = new Turns();
     const bo = makeGrant("bo", 30);

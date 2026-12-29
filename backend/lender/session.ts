@@ -1238,6 +1238,7 @@ class LenderSession {
     const soFar = this.#meter.soFar(thread, prompt.tally);
     if (prompt.past) this.#context.history?.progress(prompt.past, soFar);
     this.#context.live?.progress(prompt.live, soFar.usd);
+    this.#turns.progress(prompt.turnId, soFar.usd);
     prompt.chat?.usd(soFar.usd);
   }
 

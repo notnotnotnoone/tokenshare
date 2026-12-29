@@ -135,8 +135,8 @@ function Part({ part }: { part: SplitPart & { color: CSSProperties } }) {
         <span className="limit-name" title={name}>
           {who === "you" ? "You, an estimate" : name}
         </span>
-        {who === "you" && <span className="muted">The total minus your friends.</span>}
-        {who === "closed" && <span className="muted">Used while TokenShare was closed or before it kept a record, so nobody can tell who.</span>}
+        {who === "you" && <span className="muted">Everything your friends didn't use.</span>}
+        {who === "closed" && <span className="muted">Used while TokenShare wasn't watching, so nobody can tell who.</span>}
         {isFriend(who) && <span className="muted">{plural(turns, "turn")}</span>}
       </span>
       <span className="fig limit-share">{pointsText(points)}</span>
