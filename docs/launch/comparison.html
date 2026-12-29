@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TokenShare vs. the alternatives</title>
+<style>
+  @font-face {
+    font-family: "Geist Variable";
+    font-weight: 100 900;
+    src: url("../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2-variations");
+  }
+  :root {
+    --ground: #070708;
+    --tile: #151517;
+    --raised: #242427;
+    --text: #f7f7f8;
+    --muted: #a4a4ad;
+    --you: oklch(0.81 0.155 65);
+    --you-end: oklch(0.7 0.19 42);
+    --ink: oklch(0.19 0.03 280);
+    --mine: color-mix(in oklab, var(--you-end) 9%, var(--tile));
+    --lift: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--ground); }
+  #chart {
+    width: 1400px;
+    padding: 56px 36px 44px;
+    background: var(--ground);
+    color: var(--text);
+    font-family: "Geist Variable", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  .cell, .label, footer p { text-wrap: pretty; }
+  .cell:not(.key), .label { text-wrap: balance; }
+  header { padding: 0 8px 40px; }
+  h1 { font-size: 76px; font-weight: 600; line-height: 1; letter-spacing: -0.05em; }
+  header p { margin-top: 20px; font-size: 27px; line-height: 1.35; letter-spacing: -0.012em; color: var(--muted); }
+
+  .grid { display: grid; grid-template-columns: 236px 1fr 1fr 390px; gap: 10px; }
+  .head, .cell {
+    border-radius: 18px;
+    box-shadow: var(--lift);
+    padding: 24px 24px 26px;
+  }
+  .head { background: var(--tile); display: flex; flex-direction: column; gap: 12px; }
+  .head h2 { font-size: 32px; font-weight: 600; line-height: 1.12; letter-spacing: -0.035em; text-wrap: balance; }
+  .head p { font-size: 22px; line-height: 1.4; color: var(--muted); }
+  .head.mine {
+    background: linear-gradient(165deg, var(--you), var(--you-end));
+    color: var(--ink);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35);
+    justify-content: flex-end;
+  }
+  .head.mine h2 { font-size: 50px; letter-spacing: -0.05em; line-height: 1; }
+
+  .label {
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.22;
+    letter-spacing: -0.025em;
+  }
+  .cell {
+    display: flex;
+    align-items: center;
+    background: var(--raised);
+    color: var(--muted);
+    font-size: 25px;
+    line-height: 1.36;
+    letter-spacing: -0.008em;
+    min-height: 128px;
+  }
+  .cell.mine { background: var(--mine); color: var(--text); font-weight: 500; }
+
+  .label.key { font-size: 33px; line-height: 1.14; letter-spacing: -0.04em; }
+  .cell.key {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 22px;
+    padding: 28px 24px 30px;
+    color: var(--text);
+  }
+  .cell.key svg { display: block; flex: none; }
+  .cell.key strong { display: block; font-weight: 600; font-size: 33px; line-height: 1.16; letter-spacing: -0.038em; }
+  .cell.key strong.big { font-size: 66px; line-height: 0.95; letter-spacing: -0.055em; }
+  .cell.key span { display: block; margin-top: 8px; font-size: 25px; line-height: 1.36; color: var(--muted); }
+  .cell.key.mine {
+    background: linear-gradient(165deg, var(--you), var(--you-end));
+    color: var(--ink);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35);
+  }
+  .cell.key.mine strong { font-size: 43px; line-height: 1.08; letter-spacing: -0.048em; }
+
+  footer { padding: 34px 8px 0; font-size: 22px; line-height: 1.45; color: var(--muted); }
+  footer p + p { margin-top: 8px; }
+  footer .lead { color: var(--text); font-weight: 550; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- A key stands for the OAuth token. Drawn in a 76 x 36 box. -->
+    <g id="key" fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="18" cy="18" r="13"/>
+      <path d="M31 18 H72 M58 18 V30 M70 18 V27"/>
+    </g>
+  </defs>
+</svg>
+
+<main id="chart">
+  <header>
+    <h1>TokenShare vs. the alternatives</h1>
+    <p>Everyone keeps their own plan and their own login. The difference is where a friend's request runs.</p>
+  </header>
+
+  <div class="grid" role="table">
+    <div></div>
+    <div class="head">
+      <h2>OAuth-token proxies</h2>
+      <p>ccproxypal, maxmux, claude&#8209;proxy, cc&#8209;gateway</p>
+    </div>
+    <div class="head">
+      <h2>Paid capacity marketplaces</h2>
+    </div>
+    <div class="head mine">
+      <h2>TokenShare</h2>
+    </div>
+
+    <div class="label">What runs the turn</div>
+    <div class="cell">A proxy or gateway holding the account's OAuth credential</div>
+    <div class="cell">A seller's computer, with requests relayed through it</div>
+    <div class="cell mine">The lender's own computer, in Claude&nbsp;Code or OpenCode, signed in to their own account</div>
+
+    <div class="label key">OAuth token copied, refreshed or proxied?</div>
+    <div class="cell key">
+      <!-- the same key, twice -->
+      <svg width="132" height="72" viewBox="0 0 132 72" aria-hidden="true">
+        <rect x="2" y="2" width="96" height="46" rx="12" fill="none" stroke="#a4a4ad" stroke-width="3" stroke-dasharray="7 6"/>
+        <rect x="32" y="22" width="98" height="48" rx="12" fill="#37373d" stroke="#f7f7f8" stroke-width="3"/>
+        <use href="#key" stroke="#f7f7f8" transform="translate(52 32.5) scale(0.78)"/>
+      </svg>
+      <div><strong class="big">Yes</strong></div>
+    </div>
+    <div class="cell key">
+      <!-- a request passing through a relay to the key, which stays put -->
+      <svg width="216" height="72" viewBox="0 0 216 72" aria-hidden="true">
+        <path d="M4 36 H104" fill="none" stroke="#a4a4ad" stroke-width="4" stroke-linecap="round"/>
+        <path d="M92 26 L104 36 L92 46" fill="none" stroke="#a4a4ad" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="37" y="23" width="26" height="26" rx="8" fill="#242427" stroke="#a4a4ad" stroke-width="4"/>
+        <rect x="116" y="12" width="98" height="48" rx="12" fill="#37373d" stroke="#f7f7f8" stroke-width="3"/>
+        <use href="#key" stroke="#f7f7f8" transform="translate(136 22.5) scale(0.78)"/>
+      </svg>
+      <div>
+        <strong>Not copied</strong>
+        <span>but requests run on the seller's account through their relay</span>
+      </div>
+    </div>
+    <div class="cell key mine">
+      <!-- the key, struck through -->
+      <svg width="132" height="72" viewBox="0 0 132 72" aria-hidden="true">
+        <use href="#key" style="stroke: var(--ink)" transform="translate(4 9) scale(1.5)"/>
+        <path d="M34 68 L86 4" fill="none" stroke="#ffa04a" stroke-width="18"/>
+        <path d="M34 68 L86 4" fill="none" style="stroke: var(--ink)" stroke-width="7" stroke-linecap="round"/>
+      </svg>
+      <div><strong>Never read, copied or forwarded</strong></div>
+    </div>
+
+    <div class="label">Anything in the middle</div>
+    <div class="cell">A proxy you host; some add a public tunnel</div>
+    <div class="cell">The marketplace's relay and payments</div>
+    <div class="cell mine">No TokenShare server; encrypted peer&#8209;to&#8209;peer (Iroh)</div>
+
+    <div class="label">Who it's for</div>
+    <div class="cell">Your other machines, tools or team</div>
+    <div class="cell">Strangers buying and selling capacity</div>
+    <div class="cell mine">A few friends you invite</div>
+
+    <div class="label">Cost</div>
+    <div class="cell">Free code</div>
+    <div class="cell">Paid per session, plus a fee</div>
+    <div class="cell mine">Free and MIT&#8209;licensed; no money changes hands</div>
+  </div>
+
+  <footer>
+    <p class="lead">TokenShare is not a marketplace or reseller.</p>
+    <p>Proxy tools and paid marketplaces are not affiliated with TokenShare. Proxy examples and details come from each project's own README or site, December&nbsp;2026.</p>
+  </footer>
+</main>
+
+</body>
+</html>
