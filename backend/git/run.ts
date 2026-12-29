@@ -282,15 +282,42 @@ export async function addAll(git: Git, extraEnv: Record<string, string>): Promis
   } catch (error) {
     if (!(error instanceof GitError) || !error.stderr.includes(nested)) throw error;
     await git(["add", "-A", "--ignore-errors"], { extraEnv }).catch((again: unknown) => {
-      const errors = (again as GitError).stderr?.split(/\r?\n/).filter((line) => line.startsWith("error:"));
-      const empty = errors?.filter((line) => line.includes(nested)).map((line) => /'(.*)'/.exec(line)?.[1]);
+      if (!(again instanceof GitError) || again.why !== "failed" || /^fatal:/m.test(again.stderr)) throw again;
+      const errors = again.stderr.split(/\r?\n/).filter((line) => line.startsWith("error:"));
+      if (!errors.length) throw again;
+      const empty = errors.filter((line) => line.includes(nested)).map((line) => /'(.*)'/.exec(line)?.[1]);
       // Git 2.56 adds a second line about the same folder.
-      const others = errors?.filter(
-        (line) => !line.includes(nested) && !empty?.some((path) => path && line.includes(`unable to index file '${path}'`)),
+      const others = errors.filter(
+        (line) => !line.includes(nested) && !empty.some((path) => path && line.includes(`unable to index file '${path}'`)),
       );
-      if (!others || others.length) throw again;
+      if (others.length) throw again;
     });
   }
+}
+
+// The folder arrives through the environment, so nothing in it is read as script. The boundary keeps
+// `sess-1` from matching `sess-1-2`, `sess-1.log`, or `sess-1 (copy)`.
+const STOP_IN_FOLDER = String.raw`$inside = [regex]::Escape($env:TOKENSHARE_FOLDER.Replace('/', '\').TrimEnd('\')) + '(?=[\\/]|$|\s|"|'')'
+Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Replace('/', '\') -match $inside } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+
+/**
+ * Stops what still runs from a folder. taskkill only follows parents, so on Windows a server started
+ * in the background outlives the tool.
+ */
+export async function stopProcessesIn(folder: string): Promise<void> {
+  if (process.platform !== "win32") return;
+  const shell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  await new Promise<void>((resolve) => {
+    const child = spawn(shell, ["-NoProfile", "-NonInteractive", "-Command", STOP_IN_FOLDER], {
+      env: { ...process.env, TOKENSHARE_FOLDER: folder },
+      windowsHide: true,
+      stdio: "ignore",
+      timeout: 8_000,
+    });
+    child.on("error", () => resolve());
+    child.on("close", () => resolve());
+  });
 }
 
 /** Deletes a folder, waiting a little for Windows to let go of it. Links are removed, not followed. */
