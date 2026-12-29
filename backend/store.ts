@@ -178,14 +178,18 @@ const answers = (address: string) =>
     socket.once("error", () => finish(false));
   });
 
+/** Resolves symlinks and Windows 8.3 short names so lock names match across callers. */
+const canonicalDir = (dataDir: string) => fs.realpath(dataDir).catch(() => resolve(dataDir));
+
 /** Whether the app (or a command changing things) has this folder open. */
-export const isHeld = (dataDir: string) => answers(lockAddress(dataDir));
+export async function isHeld(dataDir: string): Promise<boolean> {
+  return answers(lockAddress(await canonicalDir(dataDir)));
+}
 
 /** Claims the folder, so the app and the command never overwrite each other's saved state. */
 export async function holdFolder(dataDir: string): Promise<() => Promise<void>> {
   await fs.mkdir(dataDir, { recursive: true, mode: 0o700 });
-  const canonical = await fs.realpath(dataDir).catch(() => resolve(dataDir));
-  const address = lockAddress(canonical);
+  const address = lockAddress(await canonicalDir(dataDir));
   const server = net.createServer((socket) => socket.end());
   const listen = () =>
     new Promise<void>((done, failed) => {
