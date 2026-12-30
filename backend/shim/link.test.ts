@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BorrowerFrame } from "../wire";
 import { DirectLink } from "./link";
 
@@ -72,6 +72,29 @@ describe("sending a project straight there", () => {
     expect(await link.arrived()).toBeNull();
     link.handle({ type: "pack", total: 2, data: Buffer.from("abc").toString("base64") });
     await expect(link.arrived()).rejects.toThrow("damaged");
+    await link.close();
+  });
+
+  it("rejects and clears a pending ask wait when sending projectAsk fails", async () => {
+    let calls = 0;
+    const link = new DirectLink(async (frame) => {
+      calls += 1;
+      if (calls === 1) throw new Error("socket closed");
+      if (frame.type === "projectAsk") link.handle({ type: "projectHave", id: frame.id, oids: ["2".repeat(40)] });
+    });
+    await expect(link.ask("a".repeat(32), false)).rejects.toThrow("socket closed");
+    expect(await link.ask("a".repeat(32), false)).toEqual(["2".repeat(40)]);
+    await link.close();
+  });
+
+  it("clears the ask timeout timer when sending projectAsk fails", async () => {
+    const clearSpy = vi.spyOn(globalThis, "clearTimeout");
+    const link = new DirectLink(async () => {
+      throw new Error("socket closed");
+    });
+    await expect(link.ask("a".repeat(32), false)).rejects.toThrow("socket closed");
+    expect(clearSpy).toHaveBeenCalled();
+    clearSpy.mockRestore();
     await link.close();
   });
 });

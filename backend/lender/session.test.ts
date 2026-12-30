@@ -847,6 +847,42 @@ process.stdin.on("end", () => process.exit(0));
     expect(w.past()).toMatchObject([{ end: "stopped", why: "shareEnded" }]);
   });
 
+  it("stops a running turn when sharing is paused, the grant expires, or the provider is disabled", async () => {
+    const w = await world();
+    const paused = await hanging(w, "sess-pause-turn");
+    await paused.prompt(2);
+    expect(await recv(paused.channel)).toMatchObject({ type: "acpJsonRpc" });
+    w.store.state.lendingEnabled = false;
+    expect(await recv(paused.channel, 5_000)).toMatchObject({
+      type: "denied",
+      message: "Your friend has paused sharing. Try again later.",
+    });
+    await withTimeout(w.sessions[paused.index], 10_000, "paused session didn't stop");
+    expect(w.store.activeSessions).toEqual([]);
+    expect(paused.grant.usage.turns).toBe(1);
+
+    w.store.state.lendingEnabled = true;
+    const expired = await hanging(w, "sess-expire-turn");
+    await expired.prompt(2);
+    expect(await recv(expired.channel)).toMatchObject({ type: "acpJsonRpc" });
+    expired.grant.policy.expiresAt = new Date(NOW - 1000).toISOString();
+    expect(await recv(expired.channel, 5_000)).toMatchObject({
+      type: "denied",
+      message: "This code has expired. Ask your friend for a new one.",
+    });
+    await withTimeout(w.sessions[expired.index], 10_000, "expired session didn't stop");
+
+    const disabled = await hanging(w, "sess-disable-turn");
+    await disabled.prompt(2);
+    expect(await recv(disabled.channel)).toMatchObject({ type: "acpJsonRpc" });
+    w.store.state.localProviders[0].enabled = false;
+    expect(await recv(disabled.channel, 5_000)).toMatchObject({
+      type: "error",
+      message: expect.stringContaining("disabled or missing"),
+    });
+    await withTimeout(w.sessions[disabled.index], 10_000, "disabled-provider session didn't stop");
+  });
+
   it("notes what the guard blocked, and never what it was", async () => {
     const w = await world({ provider: { kind: "claudeCode" } });
     const guard = join(w.root, "guard.cjs");

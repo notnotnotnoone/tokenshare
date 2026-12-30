@@ -193,8 +193,10 @@ export class Meter {
     if (event.type === "content_block_delta") call.streamed += lengthOf(delta?.text) + lengthOf(delta?.thinking) + lengthOf(delta?.partial_json);
     if (event.type === "message_delta") {
       takeUsage(call, event.usage);
-      // Now the count is the real one. A message that was stopped gives a placeholder instead.
-      if (typeof delta?.stop_reason === "string") call.streamed = call.said = -Infinity;
+      // Only discard the streamed char estimate once a real output_tokens count arrives.
+      if (typeof delta?.stop_reason === "string" && countOf(objectOf(event.usage)?.output_tokens) > 0) {
+        call.streamed = call.said = -Infinity;
+      }
     }
   }
 
@@ -202,7 +204,13 @@ export class Meter {
   soFar(thread: string, tally: Tally): { usd: number; tokens: number } {
     const usage = usageOfCalls(tally) ?? tally.streamed;
     const [total, billed] = [this.#total.get(thread), this.#billed.get(thread)];
-    const rise = total === undefined || billed === undefined || total < billed ? 0 : total - billed;
+    const ahead = this.#ahead.get(thread) ?? 0;
+    const rise =
+      total === undefined || billed === undefined
+        ? 0
+        : total >= billed
+          ? Math.max(0, total - billed - ahead)
+          : total;
     return { usd: usage?.estimatedUsd || rise, tokens: usage ? totalTokens(usage) : 0 };
   }
 
@@ -214,10 +222,11 @@ export class Meter {
     const counted = cutShort(response) || !usage ? usageOfCalls(tally) : null;
     if (counted && (!usage || totalTokens(counted) > totalTokens(usage))) usage = counted;
     const estimate = usage?.estimatedUsd ?? 0;
-    const ahead = this.#ahead.get(thread) ?? 0;
     const hadTotal = this.#total.has(thread);
     const hadBilled = this.#billed.has(thread);
     const rise = this.#riseSinceBilled(thread);
+    // Read after #riseSinceBilled so a cumulative counter reset clears stale ahead cost first.
+    const ahead = this.#ahead.get(thread) ?? 0;
     const estimatedUsd = rise === null ? estimate : Math.max(0, rise - ahead);
     if (rise !== null) {
       const left = ahead - rise;
@@ -244,7 +253,12 @@ export class Meter {
     this.#billed.set(thread, total);
     // On a reloaded thread without a prior baseline, the cumulative total may include old sessions.
     if (billed === undefined) return null;
-    const since = total >= billed ? total - billed : total;
+    if (total < billed) {
+      // The cumulative counter reset; discard any fallback cost carried from the old counter.
+      this.#ahead.delete(thread);
+      return total > 0 ? total : null;
+    }
+    const since = total - billed;
     return since > 0 ? since : null;
   }
 }

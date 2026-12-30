@@ -22,7 +22,7 @@ export class DirectLink implements ProjectLink {
   #receiving: Promise<unknown> = Promise.resolve();
   #problem: unknown = null;
   #id = 0;
-  #waiting: { on: "have" | "ack" | "done"; resolve: (value: string[]) => void; reject: (error: Error) => void } | null = null;
+  #waiting: { on: "have" | "ack" | "done"; resolve: (value: string[]) => void; reject: (error: Error) => void; clear: () => void } | null = null;
   #acked = 0;
   #finished: { error: string | null } | null = null;
   #closed = false;
@@ -67,7 +67,15 @@ export class DirectLink implements ProjectLink {
     resolve(value);
   }
 
+  #cancelWait(): void {
+    const waiting = this.#waiting;
+    if (!waiting) return;
+    this.#waiting = null;
+    waiting.clear();
+  }
+
   #wait(on: "have" | "ack" | "done", ms: number): Promise<string[]> {
+    this.#cancelWait();
     return new Promise<string[]>((resolve, reject) => {
       if (this.#closed) return reject(new SyncError("this session has ended"));
       const timer = setTimeout(() => {
@@ -79,7 +87,7 @@ export class DirectLink implements ProjectLink {
         clearTimeout(timer);
         done(value);
       };
-      this.#waiting = { on, resolve: settle(resolve), reject: settle(reject) };
+      this.#waiting = { on, resolve: settle(resolve), reject: settle(reject), clear: () => clearTimeout(timer) };
     });
   }
 
@@ -93,7 +101,12 @@ export class DirectLink implements ProjectLink {
     this.#finished = null;
     const answer = this.#wait("have", ANSWER_MS);
     answer.catch(() => {});
-    await this.tell({ type: "projectAsk", id: this.#id, project, sha256 });
+    try {
+      await this.tell({ type: "projectAsk", id: this.#id, project, sha256 });
+    } catch (error) {
+      this.#cancelWait();
+      throw error;
+    }
     return answer;
   }
 

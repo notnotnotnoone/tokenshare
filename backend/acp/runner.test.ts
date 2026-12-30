@@ -374,6 +374,65 @@ process.stdin.on("end", () => process.exit(0));
     }
   });
 
+  it.runIf(process.platform === "win32")("kills grandchildren on Windows even when the root exits immediately on stdin EOF", async () => {
+    const pidFile = join(dir, "eof-pids.json");
+    const handle = await AcpChildHandle.spawn(
+      script(
+        "eof-orphan.js",
+        String.raw`
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const helper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+fs.writeFileSync(process.env.PID_FILE, JSON.stringify({ tool: process.pid, helper: helper.pid }));
+process.stdin.resume();
+process.stdin.on("end", () => process.exit(0));
+`,
+      ),
+      dir,
+      { env: { ...process.env, PID_FILE: pidFile } },
+    );
+    let pids: { tool: number; helper: number } | undefined;
+    let stopped = false;
+    try {
+      await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim().endsWith("}"));
+      const parsed: { tool: number; helper: number } = JSON.parse(readFileSync(pidFile, "utf8"));
+      pids = parsed;
+      expect(alive(parsed.helper)).toBe(true);
+      await handle.stop();
+      stopped = true;
+      expect(await waitDead(parsed.tool)).toBe(true);
+      expect(await waitDead(parsed.helper)).toBe(true);
+    } finally {
+      if (!stopped) await handle.stop().catch(() => {});
+      killLeftover(pids?.tool);
+      killLeftover(pids?.helper);
+    }
+  });
+
+  it("keeps draining stdout after an oversized line when the queue was already full", async () => {
+    const handle = await AcpChildHandle.spawn(
+      script(
+        "big-full-queue.js",
+        String.raw`
+for (let i = 1; i <= 300; i++) process.stdout.write("line " + i + "\n");
+process.stdout.write("x".repeat(200) + "\n");
+for (let i = 1; i <= 200; i++) process.stdout.write("after " + i + " " + "z".repeat(1000) + "\n");
+process.stdout.write("DONE\n");
+process.exit(0);
+`,
+      ),
+      dir,
+      { maxLineBytes: 64 },
+    );
+    try {
+      await until(() => handle.readError !== null);
+      const exit = await Promise.race([handle.exited, sleep(3000).then(() => null)]);
+      expect(exit).not.toBeNull();
+    } finally {
+      await handle.stop();
+    }
+  });
+
   it("fails with a plain error when the program cannot start", async () => {
     await expect(AcpChildHandle.spawn({ program: join(dir, "no-such-tool-here") }, dir)).rejects.toThrow(
       /Couldn't start/,

@@ -154,5 +154,42 @@ describe("Meter", () => {
       meter.observe("t", cost(4.7), third);
       expect(meter.settle("t", third, reply)?.estimatedUsd).toBeCloseTo(0.2, 9);
     });
+
+    it("subtracts ahead fallback cost from soFar() during the next turn", () => {
+      const meter = new Meter();
+      meter.newThread("t");
+      const first = meter.settle("t", run(meter, [start("a", { input_tokens: 1_000_000 })]), stopped)!;
+      expect(first.estimatedUsd).toBeCloseTo(4, 9);
+      const next: Tally = { streamed: null };
+      meter.observe("t", cost(4.25), next);
+      expect(meter.soFar("t", next).usd).toBeCloseTo(0.25, 9);
+    });
+
+    it("clears ahead fallback cost when cumulative total resets below billed", () => {
+      const meter = new Meter();
+      meter.newThread("t");
+      const first: Tally = { streamed: null };
+      meter.observe("t", cost(5.0), first);
+      expect(meter.settle("t", first, { result: { stopReason: "end_turn" } })?.estimatedUsd).toBeCloseTo(5.0, 9);
+      // Cut-short turn carries 4.0 ahead while total stays at 5.0.
+      const second = meter.settle("t", run(meter, [start("a", { input_tokens: 1_000_000 })]), stopped)!;
+      expect(second.estimatedUsd).toBeCloseTo(4.0, 9);
+      // Tool restarts cumulative counter from 0 and reports 0.30 for the new turn.
+      const third: Tally = { streamed: null };
+      meter.observe("t", cost(0.3), third);
+      expect(meter.settle("t", third, { result: { stopReason: "end_turn" } })?.estimatedUsd).toBeCloseTo(0.3, 9);
+    });
+
+    it("keeps streamed output tokens when message_delta stops without output_tokens", () => {
+      const meter = new Meter();
+      meter.newThread("t");
+      const tally = run(meter, [
+        start("a", { input_tokens: 10, output_tokens: 0 }),
+        text("x".repeat(400)),
+        { type: "stream_event", parent_tool_use_id: null, event: { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: {} } },
+      ]);
+      const charge = meter.settle("t", tally, null)!;
+      expect(charge.outputTokens).toBe(100);
+    });
   });
 });

@@ -140,6 +140,7 @@ class Attempt {
   }
 
   send(message: JsonObject): void {
+    if (this.#over || this.#input.writableEnded || this.#input.destroyed) return;
     this.#input.write(`${JSON.stringify(message)}\n`);
   }
 
@@ -495,8 +496,11 @@ class SquadFront {
     }
     if (why !== null) return this.#explain(message, why);
     if (!this.#now) {
-      // They went in between. The message can still go to someone else.
-      if (attempt) this.#gaveUp(attempt, "The connection closed.");
+      // They went in between. Clear the started mark before trying someone else.
+      if (attempt) {
+        if (this.#inChat) void this.#note(attempt, false).catch(() => {});
+        this.#gaveUp(attempt, "The connection closed.");
+      }
       this.#waiting.add(key);
       return this.#sendFirst(message);
     }

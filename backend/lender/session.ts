@@ -49,7 +49,7 @@ import {
   type LenderFrame,
   type TurnTold,
 } from "../wire";
-import { admit, judgeNow, shareEnded } from "./admit";
+import { admit, judgeNow, shareEnded, stopReason } from "./admit";
 import { blockedFile, boxDir, boxEnv, claudeMeta, guardPrompt, guardWorks, hideCommands, makeBox, removeBox, stopOwnServer, type Guard } from "./box";
 import { stopProcessesIn } from "../git/run";
 import { chosenExtras, NO_EXTRAS, prepareExtras, type SessionExtras } from "./extras";
@@ -446,17 +446,16 @@ class LenderSession {
   }
 
   /**
-   * Revoking a code or taking a share back also stops a turn that is already running. An idle
-   * connection stays up, so its next prompt is answered with the reason.
+   * Revoking a code, pausing sharing, expiring a grant, or disabling the provider also stops a turn
+   * that is already running. An idle connection stays up, so its next prompt is answered with the reason.
    */
   #stopIfRevoked(): void {
     if (this.#promptByThread.size === 0) return;
-    if (!shareEnded(this.#store.state, this.#liveGrant(), this.#peerId)) return;
+    const stop = stopReason(this.#judgeContext(), this.#liveGrant(), this.#peerId, this.#provider.id, this.#clock());
+    if (!stop) return;
     clearInterval(this.#revokeCheck);
-    this.#endBecause("the share was taken back during a turn", "shareEnded");
-    const message = "Your friend has stopped sharing this with you.";
-    const quota = this.#currentQuota();
-    void this.#send(quota ? { type: "denied", message, quota } : { type: "error", message }).catch(() => {});
+    this.#endBecause(stop.why, "shareEnded");
+    void this.#send(stop.frame).catch(() => {});
     this.#stopLoop();
   }
 
@@ -551,6 +550,7 @@ class LenderSession {
       for (const past of this.#unreturned.values()) this.#context.history?.amendTurn(past, "notSentBack");
     }
     await this.#readingBlocked;
+    await within(this.#sendChain, 2_000, "Pending sends didn't finish").catch(() => {});
     await closingCopies;
     await removeBox(this.#box, stopProcessesIn).catch((error) => this.#log.warn("Couldn't remove a session's temporary files", error));
     for (const name of this.#ownedNames) this.#store.foldersInUse.delete(name);
@@ -838,6 +838,7 @@ class LenderSession {
 
   #releaseCopy(name: string): void {
     this.#copies.delete(name);
+    this.#ownedNames.delete(name);
     this.#store.foldersInUse.delete(name);
   }
 
@@ -1030,6 +1031,7 @@ class LenderSession {
             return { type: "syncAck", ok: true, newCommitOid: oid, error: `your friend's Claude's commits and pushes couldn't be sent back (${errorText(error)})` };
           }
         }
+        if (past) this.#context.history?.amendTurn(past, "notSentBack");
         return { type: "syncAck", ok: false, newCommitOid: null, error: `your friend's changes couldn't be sent back (${errorText(error)})` };
       }
       if (git) this.#log.info(this.#note("Sending what was done in git", { branches: git.branches.length, tags: git.tags.length, pushes: git.pushes.length, unfinished: git.head === null }));
@@ -1369,11 +1371,13 @@ class LenderSession {
           this.#meter.newThread(sid);
           this.#meter.readModel(sid, result);
           if (pending.key) await this.#rememberNewThread(pending.key, sid);
-        } else if (pending.key) {
-          this.#forgetOpening(pending.key);
+        } else {
+          if (pending.key) this.#forgetOpening(pending.key);
+          if (pending.name && !this.#unreturned.has(pending.name)) this.#releaseCopy(pending.name);
         }
-      } else if (pending.method === "session/new" && pending.key) {
-        this.#forgetOpening(pending.key);
+      } else if (pending.method === "session/new") {
+        if (pending.key) this.#forgetOpening(pending.key);
+        if (pending.name && !this.#unreturned.has(pending.name)) this.#releaseCopy(pending.name);
       } else if ((pending.method === "session/load" || pending.method === "session/resume") && pending.thread) {
         this.#meter.readModel(pending.thread, message.result);
       } else if (pending.method === "session/set_model" && pending.thread) {
@@ -1588,6 +1592,9 @@ export async function serveSession(channel: Channel, context: LenderContext): Pr
     await sendOnce(channel, { type: "error", message: "Too many sessions are using this share. Try again later." }, log);
     await closeChannel(channel, log);
     return;
+  }
+  if (admission.answered) {
+    await store.save().catch((error) => log.warn("Couldn't save share answer", error));
   }
   // Only now that they are known to be who the share is for.
   if (hello.chats) await context.chats?.hear(channel.peerId, hello.chats);

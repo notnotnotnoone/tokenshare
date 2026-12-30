@@ -307,7 +307,7 @@ export class AcpChildHandle {
         }
         let line: string | undefined;
         while ((line = buffer.next()) !== undefined) this.#pushLine(line);
-        if (this.#queue.length >= MAX_QUEUED_LINES) stream.pause();
+        if (!this.#linesClosed && this.#queue.length >= MAX_QUEUED_LINES) stream.pause();
       }
       if (!discarding && !this.#readError) {
         try {
@@ -419,18 +419,20 @@ export class AcpChildHandle {
   async #stop(): Promise<AcpExit> {
     this.#stopping = true;
     this.#stopped = true;
-    try {
-      this.#stdin.end();
-    } catch {
-      // It may already be closed.
-    }
     // The Rust runner dropped its stdout receiver, so stop delivering lines right away.
     this.#finishLines(true);
+    // Resume stdout so a paused tool cannot block on a full pipe during teardown.
+    this.#stdoutStream.resume();
 
     if (process.platform === "win32") {
-      // taskkill /T only finds children while the root is still alive, so do it before it exits.
+      // taskkill /T only finds children while the root is still alive, so run it before ending stdin.
       const pid = this.#child.pid;
       if (pid !== undefined) await this.#taskkill(pid);
+      try {
+        this.#stdin.end();
+      } catch {
+        // It may already be closed.
+      }
       if (!this.#exit) {
         try {
           this.#child.kill();
@@ -438,9 +440,17 @@ export class AcpChildHandle {
           // It may have just exited.
         }
       }
-      return this.#exited;
+      const exited = await waitForExit(this.#exited, 5000);
+      if (exited) return exited;
+      this.#log.warn(`${this.#program} did not exit after kill (pid ${pid})`);
+      return this.#exit ?? { code: null, signal: null };
     }
 
+    try {
+      this.#stdin.end();
+    } catch {
+      // It may already be closed.
+    }
     const graceful = await waitForExit(this.#exited, this.#graceMs);
     if (graceful) {
       // A clean exit can still leave helpers in its process group.

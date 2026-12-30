@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { withoutOutsideMentions } from "../guard/check";
 import { NO_EXTRAS, type SessionExtras } from "./extras";
 import type { Launch } from "../tools";
+import { killTree } from "../tools/runner";
 import type { LocalProvider } from "../types";
 
 /** Everything a coding task needs. Anything that acts on the lender's own accounts or apps is left out. */
@@ -162,11 +163,7 @@ export async function stopOwnServer(launch: Launch, box: string, env: NodeJS.Pro
   await new Promise<void>((resolve, reject) => {
     const child = crossSpawn(launch.program, [...before, "service", "stop"], { env, cwd: box, windowsHide: true, stdio: "ignore" });
     const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-        // Already gone.
-      }
+      killTree(child);
       reject(new Error("timed out stopping OpenCode server"));
     }, 10_000);
     timer.unref?.();

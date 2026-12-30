@@ -156,6 +156,52 @@ describe("squad grants", () => {
     expect(outcome()).toHaveProperty("refuse");
   });
 
+  it("does not accept or start the grant clock when admission is refused", async () => {
+    const { store, turns, grant, borrower, squad } = await squadWorld();
+    grant.direct = {
+      squadId: squad.id,
+      everyone: false,
+      startSecs: 3600,
+      to: [{ peerId: borrower.id, name: "Friend", answer: "asked" }],
+    };
+    const outcome = () => admit({ store, turns }, borrower.id, hello(grant.id, grant.secret), NOW);
+
+    // Paused sharing must not flip "asked" -> "accepted" or start startSecs.
+    store.state.lendingEnabled = false;
+    expect(outcome()).toMatchObject({ refuse: { type: "denied" } });
+    expect(grant.direct.to[0].answer).toBe("asked");
+    expect(grant.direct.startSecs).toBe(3600);
+    expect(grant.policy.expiresAt).toBeNull();
+    store.state.lendingEnabled = true;
+
+    // Duplicate session id must not accept or start the clock either.
+    store.activeSessions.push({
+      sessionId: "sess-1",
+      grantId: grant.id,
+      borrowerName: "Friend",
+      borrowerPeerId: borrower.id,
+      providerLabel: "Fake",
+      startedAt: nowIso(NOW),
+    });
+    expect(outcome()).toMatchObject({ refuse: { type: "error" } });
+    expect(grant.direct.to[0].answer).toBe("asked");
+    expect(grant.direct.startSecs).toBe(3600);
+    store.activeSessions.length = 0;
+
+    // Missing/disabled provider must not accept or start the clock either.
+    store.state.localProviders[0].enabled = false;
+    expect(outcome()).toMatchObject({ refuse: { type: "error" } });
+    expect(grant.direct.to[0].answer).toBe("asked");
+    expect(grant.direct.startSecs).toBe(3600);
+    store.state.localProviders[0].enabled = true;
+
+    // Once actually admitted, it marks accepted and starts the clock.
+    expect(outcome()).toMatchObject({ grant: { id: grant.id }, answered: true });
+    expect(grant.direct.to[0].answer).toBe("accepted");
+    expect(grant.direct.startSecs).toBeNull();
+    expect(grant.policy.expiresAt).toBe(nowIso(NOW + 3600_000));
+  });
+
   it("no longer opens a squad pool", async () => {
     const { store, turns, grant, borrower, squad, signed } = await squadWorld();
     grant.squadId = squad.id;
