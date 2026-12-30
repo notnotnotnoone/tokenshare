@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { silentLog } from "../backend/log";
 import { createUpdates, type UpdateDeps, type Updater } from "./updates";
 
-function fakeUpdater(over: { version?: string | null; checkError?: Error; downloadError?: Error; installError?: "now" | "later"; events?: string[] } = {}) {
+function fakeUpdater(over: { version?: string | null; checkError?: Error; downloadError?: Error; installError?: "now" | "later"; percents?: number[]; events?: string[] } = {}) {
   const events = over.events ?? [];
   let onError: ((error: Error) => void) | null = null;
+  let onProgress: ((info: { percent?: number }) => void) | null = null;
   const updater: Updater = {
     autoDownload: true,
     autoInstallOnAppQuit: true,
@@ -17,6 +18,7 @@ function fakeUpdater(over: { version?: string | null; checkError?: Error; downlo
     },
     async downloadUpdate() {
       events.push("download");
+      for (const percent of over.percents ?? []) onProgress?.({ percent });
       if (over.downloadError) throw over.downloadError;
     },
     quitAndInstall(isSilent, isForceRunAfter) {
@@ -25,8 +27,9 @@ function fakeUpdater(over: { version?: string | null; checkError?: Error; downlo
       if (over.installError === "now") fail();
       if (over.installError === "later") process.nextTick(fail);
     },
-    on(_event, listener) {
-      onError = listener;
+    on(event: "error" | "download-progress", listener: ((error: Error) => void) | ((info: { percent?: number }) => void)) {
+      if (event === "error") onError = listener as (error: Error) => void;
+      if (event === "download-progress") onProgress = listener as (info: { percent?: number }) => void;
     },
     once(_event, listener) {
       onError = listener;
@@ -78,8 +81,24 @@ describe("updates on Windows", () => {
 
   it("downloads, stops TokenShare, then installs and reopens", async () => {
     const events: string[] = [];
-    await make("win32", { updater: fakeUpdater({ events }).updater }, events)!.install();
+    const seen: Array<{ stage: string; percent: number | null }> = [];
+    await make(
+      "win32",
+      {
+        updater: fakeUpdater({ events, percents: [12.4, 88.7, 100] }).updater,
+        onProgress: (p) => seen.push(p),
+      },
+      events,
+    )!.install();
     expect(events).toEqual(["check", "download", "stop", "install true true"]);
+    expect(seen).toEqual([
+      { stage: "checking", percent: null },
+      { stage: "downloading", percent: 0 },
+      { stage: "downloading", percent: 12 },
+      { stage: "downloading", percent: 89 },
+      { stage: "downloading", percent: 100 },
+      { stage: "installing", percent: null },
+    ]);
   });
 
   it("installs once however often it is asked", async () => {

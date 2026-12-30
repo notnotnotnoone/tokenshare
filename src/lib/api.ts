@@ -1,4 +1,4 @@
-import type { BlockedTry, ChatPage, ChatSummary, CodePreview, DashboardSnapshot, Ends, Extra, Goal, Grant, LimitSplit, LocalProvider, NoticeAbout, OwnTurnPage, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck, TurnPage, TurnWarning, TurnQuery, UpdateOffer, UsageQuery, UsageRows } from "../types";
+import type { BlockedTry, ChatPage, ChatSummary, CodePreview, DashboardSnapshot, Ends, Extra, Goal, Grant, LimitSplit, LocalProvider, NoticeAbout, OwnTurnPage, PlanShare, PolicyMode, ProviderKind, Redeemed, Report, Setup, Squad, ToolCheck, TurnPage, TurnWarning, TurnQuery, UpdateOffer, UpdateProgress, UsageQuery, UsageRows } from "../types";
 import { clientLog, type ClientLogEntry } from "./log";
 
 /** What the Electron preload script puts on the window. Errors come back as text, not thrown. */
@@ -8,6 +8,8 @@ export interface DesktopBridge {
   log?(entries: ClientLogEntry[]): void;
   /** Calls back when a desktop notification is clicked. Returns what stops that. */
   onNotice?(open: (about: NoticeAbout) => void): () => void;
+  /** Reports progress while downloading and starting an app update. */
+  onUpdateProgress?(onProgress: (progress: UpdateProgress) => void): () => void;
 }
 
 declare global {
@@ -21,6 +23,9 @@ const bridge = typeof window === "undefined" ? undefined : window.tokenshare;
 export const inDesktopApp = !!bridge;
 
 export const onNotice = (open: (about: NoticeAbout) => void): (() => void) => bridge?.onNotice?.(open) ?? (() => {});
+
+export const onUpdateProgress = (onProgress: (progress: UpdateProgress) => void): (() => void) =>
+  bridge?.onUpdateProgress?.(onProgress) ?? (() => {});
 
 const ipcLog = clientLog("ipc");
 const QUIET_POLLS = new Set(["get_dashboard", "get_usage", "get_chats", "get_chat", "get_setup"]);

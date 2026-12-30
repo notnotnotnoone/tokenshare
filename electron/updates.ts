@@ -1,6 +1,7 @@
 // Finds and installs new releases. Where they come from is fixed here: the window can't choose.
 import type { Updates } from "../backend/host";
 import type { Log } from "../backend/log";
+import type { UpdateProgress } from "../src/types";
 
 const REPOSITORY = "notnotnotnoone/tokenshare";
 const LATEST = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
@@ -19,6 +20,7 @@ export interface Updater {
   downloadUpdate(): Promise<unknown>;
   quitAndInstall(isSilent: boolean, isForceRunAfter: boolean): void;
   on(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "download-progress", listener: (info: { percent?: number }) => void): unknown;
   once(event: "error", listener: (error: Error) => void): unknown;
 }
 
@@ -33,6 +35,8 @@ export interface UpdateDeps {
   stopApp: () => Promise<void>;
   /** Starts TokenShare again if the installer couldn't take over. */
   relaunch: () => void;
+  /** Reports download and install progress to the window. */
+  onProgress?: (progress: UpdateProgress) => void;
 }
 
 export function createUpdates(deps: UpdateDeps): Updates | null {
@@ -42,7 +46,7 @@ export function createUpdates(deps: UpdateDeps): Updates | null {
   return null;
 }
 
-function installer({ log, updater: load, stopApp, relaunch }: UpdateDeps): Updates {
+function installer({ log, updater: load, stopApp, relaunch, onProgress }: UpdateDeps): Updates {
   const updater = load();
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
@@ -56,6 +60,10 @@ function installer({ log, updater: load, stopApp, relaunch }: UpdateDeps): Updat
   updater.on("error", (error) => {
     if (activeReopen) activeReopen(error);
     else log.warn("Updater error", error);
+  });
+  updater.on("download-progress", (info) => {
+    const raw = typeof info?.percent === "number" && Number.isFinite(info.percent) ? info.percent : 0;
+    onProgress?.({ stage: "downloading", percent: Math.max(0, Math.min(100, Math.round(raw))) });
   });
 
   async function newer(): Promise<string | null> {
@@ -71,13 +79,18 @@ function installer({ log, updater: load, stopApp, relaunch }: UpdateDeps): Updat
   async function run(): Promise<void> {
     let version: string | null;
     try {
+      onProgress?.({ stage: "checking", percent: null });
       version = await newer();
-      if (version) await updater.downloadUpdate();
+      if (version) {
+        onProgress?.({ stage: "downloading", percent: 0 });
+        await updater.downloadUpdate();
+      }
     } catch (error) {
       log.warn("Couldn't download the update", error);
       throw new Error(NOT_INSTALLED);
     }
     if (!version) throw new Error("You already have the newest version.");
+    onProgress?.({ stage: "installing", percent: null });
     await stopApp();
     let reopening = false;
     const reopen = (error: unknown) => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import type { UpdateOffer } from "../types";
-import { api, explain } from "./api";
+import type { UpdateOffer, UpdateProgress } from "../types";
+import { api, explain, onUpdateProgress } from "./api";
 import { clientLog } from "./log";
 
 const log = clientLog("update");
@@ -13,6 +13,7 @@ export function useUpdate() {
   const [checking, setChecking] = useState(false);
   const [checked, setChecked] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [problem, setProblem] = useState("");
 
   const look = useCallback(async () => {
@@ -29,6 +30,8 @@ export function useUpdate() {
     const timer = setInterval(quietly, CHECK_EVERY);
     return () => clearInterval(timer);
   }, [look]);
+
+  useEffect(() => onUpdateProgress(setProgress), []);
 
   async function check() {
     setProblem("");
@@ -50,18 +53,20 @@ export function useUpdate() {
     log.info("Installing update", { version: offer?.version });
     setProblem("");
     setInstalling(true);
+    setProgress({ stage: "checking", percent: null });
     try {
       await api.installUpdate();
     } catch (error) {
       const message = explain(error);
       log.error("Update install failed", { message }, error);
       setProblem(message);
+      setProgress(null);
     } finally {
       setInstalling(false);
     }
   }
 
-  return { offer, checking, checked, installing, problem, check, install };
+  return { offer, checking, checked, installing, progress, problem, check, install };
 }
 
 export type AppUpdate = ReturnType<typeof useUpdate>;

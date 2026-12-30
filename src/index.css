@@ -899,6 +899,33 @@
     height: 100%;
     border-radius: 3px;
     background: var(--ink);
+    transition: width 160ms ease-out;
+  }
+
+  .progress.indeterminate i {
+    width: 38%;
+    animation: progress-slide 1.15s ease-in-out infinite;
+  }
+
+  .update-progress {
+    margin-top: 14px;
+  }
+
+  .update-progress-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  @keyframes progress-slide {
+    0% {
+      transform: translateX(-110%);
+    }
+    100% {
+      transform: translateX(300%);
+    }
   }
 
   .stats {

@@ -140,6 +140,12 @@ export interface UpdateOffer {
   install: "app" | "page";
 }
 
+export interface UpdateProgress {
+  stage: "checking" | "downloading" | "installing";
+  /** 0–100 while downloading, null when indeterminate. */
+  percent: number | null;
+}
+
 export interface Setup {
   version: string;
   tools: ToolSetup[];

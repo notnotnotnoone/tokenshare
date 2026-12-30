@@ -31,6 +31,7 @@ const APP_ID = "dev.tokenshare.app";
 const HIDDEN = "--hidden";
 const IPC_CHANNEL = "tokenshare:invoke";
 const NOTICE_CHANNEL = "tokenshare:notice";
+const UPDATE_PROGRESS_CHANNEL = "tokenshare:update-progress";
 const LOG_CHANNEL = "tokenshare:client-log";
 const SLOW_IPC_MS = 200;
 const QUIET_IPC = new Set(["get_dashboard", "get_usage", "get_chats", "get_chat", "get_setup"]);
@@ -519,6 +520,11 @@ async function startApp(): Promise<void> {
           app.releaseSingleInstanceLock();
           app.relaunch({ args: process.argv.slice(1).filter((arg) => arg !== HIDDEN) });
           app.quit();
+        },
+        onProgress: (progress) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(UPDATE_PROGRESS_CHANNEL, progress);
+          }
         },
       })
     : null;
