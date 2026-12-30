@@ -1,7 +1,8 @@
 // The lender's own plan limits, in the shapes T3 Code uses for them.
 //
-// TokenShare never touches login tokens to get these. It reads the snapshot T3 Code already
-// keeps on disk, or asks the official `claude` CLI the same question T3 Code asks it.
+// TokenShare never touches OAuth login tokens to get these. It reads the snapshot T3 Code keeps
+// on disk, asks the official `claude` CLI the same question T3 Code asks it, or asks OpenCode Go's
+// usage endpoint with the API key OpenCode already keeps in auth.json (sent only in that request).
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -270,5 +271,49 @@ export function parseClaudeUsage(response: unknown, nowMs: number): QuotaReading
     });
   }
   if (windows.length === 0) return null;
+  return { source: "cli", checkedAt: new Date(nowMs).toISOString(), windows };
+}
+
+const openCodeLimit = z.object({
+  percent: finiteNumber,
+  resetsAt: z.unknown().optional(),
+});
+
+const openCodeUsage = z.object({
+  usage: z.object({
+    rolling: openCodeLimit,
+    weekly: openCodeLimit,
+    monthly: openCodeLimit.optional(),
+  }),
+});
+
+/** Reads the answer to OpenCode Go's usage request, the same one T3 Code asks it for. */
+export function parseOpenCodeUsage(response: unknown, nowMs: number): QuotaReading | null {
+  if (!Number.isFinite(nowMs) || nowMs <= 0 || nowMs > 8.64e15) return null;
+  const parsed = openCodeUsage.safeParse(response);
+  if (!parsed.success) return null;
+  const { rolling, weekly, monthly } = parsed.data.usage;
+  const windows: QuotaWindow[] = [
+    {
+      id: "go_rolling",
+      label: "Session",
+      usedPercent: clampUsed(rolling.percent),
+      resetsAt: parseTime(rolling.resetsAt),
+    },
+    {
+      id: "go_weekly",
+      label: "Weekly",
+      usedPercent: clampUsed(weekly.percent),
+      resetsAt: parseTime(weekly.resetsAt),
+    },
+  ];
+  if (monthly) {
+    windows.push({
+      id: "go_monthly",
+      label: "Monthly",
+      usedPercent: clampUsed(monthly.percent),
+      resetsAt: parseTime(monthly.resetsAt),
+    });
+  }
   return { source: "cli", checkedAt: new Date(nowMs).toISOString(), windows };
 }

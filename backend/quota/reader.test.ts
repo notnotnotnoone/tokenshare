@@ -96,7 +96,14 @@ function makeReader(
   return new QuotaReader({
     run,
     locations: { cacheDir, tempDir },
-    env: { PATH: "/fake/bin", CLAUDECODE: "1", KEEP: "yes" },
+    env: {
+      PATH: "/fake/bin",
+      CLAUDECODE: "1",
+      KEEP: "yes",
+      HOME: join(dir, "home"),
+      USERPROFILE: join(dir, "home"),
+      XDG_DATA_HOME: join(dir, "xdg"),
+    },
     findProgram: (name) => (name === "claude" ? "/fake/claude" : null),
     log: { info: () => {}, warn: () => {}, error: () => {} },
     now: () => NOW,
@@ -239,7 +246,7 @@ describe("QuotaReader", () => {
     expect(second).toEqual({ probed: false, changed: false });
     expect(takes).toHaveLength(1);
 
-    // OpenCode only comes from T3 Code; a stale snapshot is still used, and no CLI is asked.
+    // Without an OpenCode Go key, a stale snapshot is still used and no request is made.
     writeFileSync(
       join(cacheDir, "opencode.json"),
       JSON.stringify(snapshot("opencode", "opencode", "2026-01-01T09:00:00Z", 20)),
@@ -249,6 +256,81 @@ describe("QuotaReader", () => {
     expect(result).toEqual({ probed: false, changed: true });
     expect(calls).toHaveLength(0);
     expect(sink.readings.get("opencode")?.windows[0].usedPercent).toBe(20);
+  });
+
+  it("asks OpenCode Go for fresh limits when T3 Code's snapshot is stale", async () => {
+    mkdirSync(join(dir, "xdg", "opencode"), { recursive: true });
+    writeFileSync(
+      join(dir, "xdg", "opencode", "auth.json"),
+      JSON.stringify({ "opencode-go": { type: "api", key: "oc_test_key" } }),
+    );
+    writeFileSync(
+      join(cacheDir, "opencode.json"),
+      JSON.stringify(snapshot("opencode", "opencode", "2026-01-01T09:00:00Z", 20)),
+    );
+    const seen: Array<{ url: string; auth: string | undefined; accept: string | undefined }> = [];
+    const { run, calls } = runner(() => {
+      throw new Error("should not run");
+    });
+    const reader = makeReader(run, {
+      fetchOpenCodeUsage: async (url, init) => {
+        seen.push({ url, auth: init.headers.Authorization, accept: init.headers.Accept });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            usage: {
+              rolling: { percent: 12, resetsAt: "2026-01-01T14:00:00Z" },
+              weekly: { percent: 34, resetsAt: "2026-01-04T00:00:00Z" },
+              monthly: { percent: 56, resetsAt: null },
+            },
+          }),
+        };
+      },
+    });
+    const opencode = provider({ id: "opencode", displayName: "OpenCode", kind: "openCode", commandPath: "opencode" });
+    const { sink, readings } = makeSink();
+    const result = await reader.refresh([opencode], sink, { now: NOW });
+    expect(result).toEqual({ probed: true, changed: true });
+    expect(calls).toHaveLength(0);
+    expect(seen).toEqual([{ url: "https://opencode.ai/zen/go/v1/usage", auth: "Bearer oc_test_key", accept: "application/json" }]);
+    const reading = readings.get("opencode");
+    expect(reading?.source).toBe("cli");
+    expect(reading?.checkedAt).toBe(new Date(NOW).toISOString());
+    expect(reading?.windows.map((w) => [w.id, w.usedPercent, w.resetsAt])).toEqual([
+      ["go_rolling", 12, "2026-01-01T14:00:00.000Z"],
+      ["go_weekly", 34, "2026-01-04T00:00:00.000Z"],
+      ["go_monthly", 56, null],
+    ]);
+    expect(reader.health("opencode")).toEqual({ lastAttemptAt: NOW, lastSuccessAt: NOW, lastError: null });
+  });
+
+  it("keeps a fresh OpenCode snapshot without asking OpenCode Go", async () => {
+    mkdirSync(join(dir, "xdg", "opencode"), { recursive: true });
+    writeFileSync(
+      join(dir, "xdg", "opencode", "auth.json"),
+      JSON.stringify({ "opencode-go": { type: "api", key: "oc_test_key" } }),
+    );
+    writeFileSync(
+      join(cacheDir, "opencode.json"),
+      JSON.stringify(snapshot("opencode", "opencode", "2026-01-01T10:58:00Z", 20)),
+    );
+    let fetched = 0;
+    const { run } = runner(() => {
+      throw new Error("should not run");
+    });
+    const reader = makeReader(run, {
+      fetchOpenCodeUsage: async () => {
+        fetched++;
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+    });
+    const opencode = provider({ id: "opencode", displayName: "OpenCode", kind: "openCode", commandPath: "opencode" });
+    const { sink } = makeSink();
+    const result = await reader.refresh([opencode], sink, { now: NOW });
+    expect(result).toEqual({ probed: false, changed: true });
+    expect(fetched).toBe(0);
+    expect(sink.readings.get("opencode")?.source).toBe("t3Code");
   });
 
   it("skips disabled providers (HIGH-01)", async () => {

@@ -116,6 +116,15 @@ describe("who used the plan", () => {
     expect(usage.blind).toContainEqual([T0, T0 + HOUR_MS]);
   });
 
+  it("still blames the friend whose recorded turn cost explains a blind rise", () => {
+    const data = new HistoryData();
+    data.takeReading(read(T0, 0, 10));
+    data.startTurn(turn("a", T0 + 10 * MINUTE));
+    data.endTurn("a", { usd: 2, tokens: 100 }, "done", null, 1, T0 + 15 * MINUTE);
+    data.takeReading(read(T0 + HOUR_MS, 6, 10));
+    expect(points(data, T0 + HOUR_MS)).toEqual({ sam: expect.closeTo(6) });
+  });
+
   it("splits a rise between you and a friend by what both spent", () => {
     const data = new HistoryData();
     const own = [{ at: T0 + 2 * MINUTE, usd: 1 }, { at: T0 + 12 * MINUTE, usd: 3 }];
@@ -353,5 +362,30 @@ describe("usage over time", () => {
     expect(year.unit).toBe("usd");
     expect(live.unit).toBe("usd");
     expect(live.rows.reduce((all, row) => all + row[3], 0)).toBeCloseTo(10.5);
+  });
+
+  it("shows dollars when most recent calls happened without plan points to explain them", () => {
+    const data = new HistoryData();
+    data.takeReading(read(T0, 0, 10));
+    data.startTurn(turn("a", T0 + 30 * MINUTE));
+    data.endTurn("a", { usd: 10.5, tokens: 5000 }, "done", null, 3, T0 + 40 * MINUTE);
+    // The plan was checked again, but the 5-hour window reset in between so those calls left no points.
+    data.takeReading(read(T0 + 2 * HOUR_MS, 0, 10));
+    const now = T0 + 2 * HOUR_MS + MINUTE;
+    const usage = data.usage({ providerId: "claude", from: T0, to: now, detail: "fine", limit: "session" }, now);
+    expect(usage.unit).toBe("usd");
+    expect(usage.rows.reduce((all, row) => all + row[3], 0)).toBeCloseTo(10.5);
+  });
+
+  it("keeps percentages when attributed points cover calls made during a reading gap", () => {
+    const data = new HistoryData();
+    data.takeReading(read(T0, 0, 10));
+    data.startTurn(turn("a", T0 + 30 * MINUTE));
+    data.endTurn("a", { usd: 10.5, tokens: 5000 }, "done", null, 3, T0 + 40 * MINUTE);
+    data.takeReading(read(T0 + 2 * HOUR_MS, 6, 10));
+    const now = T0 + 2 * HOUR_MS + MINUTE;
+    const usage = data.usage({ providerId: "claude", from: T0, to: now, detail: "fine", limit: "session" }, now);
+    expect(usage.unit).toBe("percent");
+    expect(usage.rows.reduce((all, row) => all + row[3], 0)).toBeCloseTo(6);
   });
 });

@@ -1,6 +1,11 @@
-# Status: TypeScript + Electron rewrite (1.0.3)
+# Status: TypeScript + Electron rewrite (1.0.4)
 
-`master` is what's released. v1.0.3 adds self-healing squad member removal and isolated per-session OpenCode databases.
+`master` is what's released. v1.0.4 fixes the OpenCode usage chart and refreshes OpenCode Go limits directly.
+
+## In 1.0.4
+
+- **OpenCode usage chart works:** OpenCode Go limits are now fetched directly from its usage endpoint when T3 Code's cached snapshot is stale, using the same saved OpenCode key T3 Code uses. Readings no longer sit unchecked for hours while calls are recorded.
+- **History across reading gaps:** Rises between plan readings are attributed to the friends whose recorded turns spent the money, even when the plan was not checked for a while. When past recorded spend still has no usable plan-point history, the chart shows the recorded dollar spending per person instead of `No data` / `Unknown 100%`. The 5-hour/weekly percentage view returns once recent plan readings cover the history.
 
 ## In 1.0.3
 

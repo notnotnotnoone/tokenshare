@@ -362,6 +362,9 @@ export class HistoryData {
         // The 5-hour limit's use from before this week says nothing about this week's.
         const thisWeek = over ? from : Math.max(movedAt.weekly, began ?? 0, reading.at - WINDOW_MS.weekly);
         places = (kind === "weekly" && this.#sameAsSession(reading, thisWeek)) || this.#byCost(reading, pending, rise);
+      } else {
+        // Even when the plan wasn't checked for a while, recorded turns still say who spent what.
+        places = this.#byCost(reading, since, rise);
       }
       this.#place(reading, kind, rise, places, from, rest);
     }
@@ -604,6 +607,51 @@ export class HistoryData {
     return rate;
   }
 
+  /**
+   * Whether most recorded friend cost in the last week lies in stretches with no trustworthy
+   * plan-point attribution (the plan wasn't checked for a while and no points cover the calls).
+   * Then dollars say the truth about who spent what, while percentages would show mostly "No data".
+   */
+  #costMostlyUnwatched(providerId: string, provider: Provider | undefined, field: PlanWindow, now: number): boolean {
+    if (!provider || provider.lastCost <= 0) return false;
+    const readings = provider.readings;
+    if (!readings.length) return false;
+    const from = now - RATE_MS;
+    const first = Math.min(from, readings[0].at, provider.first[field] ?? Infinity);
+    const blind = this.#blindBetween(providerId, Number.isFinite(first) ? first : null, from, now, now);
+    if (!blind.length) return false;
+    // Stretches where the chart already has attributed points for somebody other than "closed".
+    const spans: [number, number][] = [];
+    for (const row of this.#rows(providerId, from, now + STEP_MS)) {
+      if (row[field] > 0 && row.who !== CLOSED) spans.push([row.at, row.at + row.ms]);
+    }
+    spans.sort((a, b) => a[0] - b[0]);
+    const known: [number, number][] = [];
+    for (const [a, b] of spans) {
+      const last = known.at(-1);
+      if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+      else known.push([a, b]);
+    }
+    let total = 0;
+    let hidden = 0;
+    for (const row of this.#rows(providerId, from, now)) {
+      if (!(row.usd > 0)) continue;
+      const inside = overlap(row, from, now);
+      if (inside <= 0) continue;
+      const spend = row.usd * inside;
+      total += spend;
+      let blindPart = 0;
+      for (const [a, b] of blind) blindPart += overlap(row, Math.max(a, from), Math.min(b, now));
+      blindPart = Math.min(inside, blindPart);
+      if (blindPart <= 0) continue;
+      let knownPart = 0;
+      for (const [a, b] of known) knownPart += overlap(row, Math.max(a, from), Math.min(b, now));
+      knownPart = Math.min(blindPart, knownPart);
+      hidden += spend * Math.max(0, (blindPart - knownPart) / inside);
+    }
+    return total > 0 && hidden > total * 0.5;
+  }
+
   /** What was used over time: points of a limit where the plan can be read, otherwise what friends cost. */
   usage({ providerId, from, to, detail, limit: wanted = "weekly" }: UsageQuery, now: number): UsageRows {
     const provider = this.#providers.get(providerId);
@@ -612,7 +660,9 @@ export class HistoryData {
     // When a plan hasn't been checked recently and friends made calls after the last reading,
     // fall back to dollar usage across every query range so the chart never hides real spend as 0%.
     const staleWithCost = !!latest && now - latest.at > BLIND_MS && (provider?.lastCost ?? 0) > latest.at;
-    const limit = staleWithCost ? undefined : [wanted, ...KINDS].find((kind) => readings.some((one) => one[kind]));
+    const candidate = [wanted, ...KINDS].find((kind) => readings.some((one) => one[kind]));
+    const cannotShowWho = candidate !== undefined && this.#costMostlyUnwatched(providerId, provider, candidate, now);
+    const limit = staleWithCost || cannotShowWho ? undefined : candidate;
     const unit = limit ? "percent" : "usd";
     const field = limit ?? "usd";
     const people = new Map<Who, number>([[YOU, 0]]);

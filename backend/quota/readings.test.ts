@@ -7,6 +7,7 @@ import {
   emptyUntil,
   isReadingCurrent,
   parseClaudeUsage,
+  parseOpenCodeUsage,
   parseT3Snapshot,
   parseTime,
   remainingNow,
@@ -249,5 +250,29 @@ describe("readings", () => {
     expect(t3Driver("claudeCode")).toBe("claudeAgent");
     expect(t3Driver("openCode")).toBe("opencode");
     expect(t3Driver("customAcp")).toBeNull();
+  });
+
+  it("parses OpenCode Go usage into session, weekly and monthly windows", () => {
+    const reading = parseOpenCodeUsage(
+      {
+        usage: {
+          rolling: { status: "ok", percent: 12, resetsAt: "2026-01-01T14:00:00Z" },
+          weekly: { percent: 34, resetsAt: "2026-01-04T00:00:00Z" },
+          monthly: { percent: 150, resetsAt: "2026-02-01T00:00:00Z" },
+        },
+      },
+      at("2026-01-01T11:00:00Z"),
+    );
+    expect(reading).toEqual({
+      source: "cli",
+      checkedAt: "2026-01-01T11:00:00.000Z",
+      windows: [
+        { id: "go_rolling", label: "Session", usedPercent: 12, resetsAt: "2026-01-01T14:00:00.000Z" },
+        { id: "go_weekly", label: "Weekly", usedPercent: 34, resetsAt: "2026-01-04T00:00:00.000Z" },
+        { id: "go_monthly", label: "Monthly", usedPercent: 100, resetsAt: "2026-02-01T00:00:00.000Z" },
+      ],
+    });
+    expect(parseOpenCodeUsage({ usage: { rolling: { percent: 1 } } }, at("2026-01-01T11:00:00Z"))).toBeNull();
+    expect(parseOpenCodeUsage({ usage: { rolling: { percent: "bad" }, weekly: { percent: 1 } } }, at("2026-01-01T11:00:00Z"))).toBeNull();
   });
 });

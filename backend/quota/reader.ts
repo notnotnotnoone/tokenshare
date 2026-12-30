@@ -7,7 +7,7 @@ import type { LocalProvider, QuotaReading } from "../types";
 import { details, silentLog, type Log } from "../log";
 import { LineBuffer } from "../net/lines";
 import { errorText, randomHex, serial } from "../util";
-import { MAX_CLOCK_SKEW_MS, parseClaudeUsage, parseMs, parseT3Snapshot, startedOver, t3Driver } from "./readings";
+import { MAX_CLOCK_SKEW_MS, parseClaudeUsage, parseMs, parseOpenCodeUsage, parseT3Snapshot, startedOver, t3Driver } from "./readings";
 
 export const REFRESH_EVERY_MS = 60_000;
 /** Past this age, ask the CLI instead of waiting for T3 Code to refresh its own snapshot. */
@@ -27,10 +27,19 @@ export const PROBE_BACKOFF_MS = 60_000;
 const SETTINGS_JSON = JSON.stringify({ disableAllHooks: true });
 const REQUEST_ID = "tokenshare-usage";
 const CLAUDE_HELPER_COMMAND = "claude-agent-acp";
+const OPENCODE_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
+const OPENCODE_PROBE_TIMEOUT_MS = 15_000;
 const MAX_CACHE_FILES = 200;
 const MAX_CACHE_FILE_BYTES = 1_000_000;
 const MAX_PROBE_LINE_BYTES = 256 * 1024;
 const MAX_STDERR_CHARS = 8_192;
+
+export type FetchLimitUsage = (
+  url: string,
+  init: { headers: Record<string, string>; signal: AbortSignal },
+) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+
+const defaultFetchLimitUsage: FetchLimitUsage = (url, init) => fetch(url, init);
 
 export interface CommandSpec {
   program: string;
@@ -90,6 +99,8 @@ export interface QuotaReaderOptions {
   refreshSoonDelayMs?: number;
   afterTurnGapMs?: number;
   refreshSoonStaleMs?: number;
+  /** Tests replace the request OpenCode Go's usage endpoint receives. */
+  fetchOpenCodeUsage?: FetchLimitUsage;
 }
 
 export interface RefreshOptions {
@@ -348,6 +359,7 @@ export class QuotaReader {
   readonly #refreshSoonDelayMs: number;
   readonly #afterTurnGapMs: number;
   readonly #refreshSoonStaleMs: number;
+  readonly #fetchOpenCodeUsage: FetchLimitUsage;
   readonly #health = new Map<string, ProberHealth>();
   readonly #failedProbeAt = new Map<string, number>();
   readonly #queue = serial();
@@ -366,6 +378,7 @@ export class QuotaReader {
     this.#refreshSoonDelayMs = options.refreshSoonDelayMs ?? REFRESH_SOON_MS;
     this.#afterTurnGapMs = options.afterTurnGapMs ?? AFTER_TURN_GAP_MS;
     this.#refreshSoonStaleMs = options.refreshSoonStaleMs ?? REFRESH_SOON_STALE_MS;
+    this.#fetchOpenCodeUsage = options.fetchOpenCodeUsage ?? defaultFetchLimitUsage;
   }
 
   get refreshSoonStaleMs(): number {
@@ -434,6 +447,24 @@ export class QuotaReader {
           } catch (error) {
             // Keep the last known reading; staleness checks make it unknown when too old.
             this.#log.warn(`could not ask claude for its limits for ${provider.displayName}`, error);
+          }
+        }
+      } else if (stale && mayProbe && provider.kind === "openCode") {
+        const failedAt = this.#failedProbeAt.get(provider.id);
+        if (failedAt === undefined || now - failedAt >= this.#probeBackoffMs) {
+          const key = await this.#openCodeKey();
+          // Without an OpenCode Go key there is nothing to ask; other OpenCode providers have no plan limits.
+          if (key) {
+            probed = true;
+            const started = this.#now();
+            this.#log.info("Probing OpenCode for plan limits" + details({ provider: provider.id, reason: bestAt === null ? "no-reading" : "stale", ageMs: bestAt === null ? undefined : now - bestAt }));
+            try {
+              best = await this.#probeOpenCode(provider, key, now);
+              this.#log.info("OpenCode plan probe succeeded" + details({ provider: provider.id, ms: this.#now() - started, windows: best.windows.map((w) => `${w.id}:${w.usedPercent}%`).join(",") }));
+            } catch (error) {
+              // Keep the last known reading; staleness checks make it unknown when too old.
+              this.#log.warn(`could not ask OpenCode for its limits for ${provider.displayName}`, error);
+            }
           }
         }
       }
@@ -526,6 +557,93 @@ export class QuotaReader {
       });
       throw error;
     }
+  }
+
+  /**
+   * Asks OpenCode Go's usage endpoint, using the same API key its own CLI keeps in auth.json.
+   * The key is only sent in this request's header and is never written to disk or the log.
+   */
+  async #openCodeKey(): Promise<string | null> {
+    const env = this.#env;
+    const configured = (env.OPENCODE_DATA_DIR ?? "")
+      .split(",")
+      .map((one) => one.trim())
+      .filter(Boolean);
+    const dirs: string[] = [];
+    if (configured.length) dirs.push(...configured);
+    else {
+      const home = env.HOME?.trim() || env.USERPROFILE?.trim();
+      const dataHome = env.XDG_DATA_HOME?.trim() || (home ? join(home, ".local", "share") : null);
+      if (dataHome) dirs.push(join(dataHome, "opencode"));
+    }
+    for (const dir of dirs) {
+      try {
+        const raw = await fs.readFile(join(dir, "auth.json"), "utf8");
+        const parsed: unknown = JSON.parse(raw);
+        if (!isRecord(parsed)) continue;
+        const entry = parsed["opencode-go"];
+        if (isRecord(entry) && typeof entry.key === "string" && entry.key.trim()) return entry.key.trim();
+      } catch {
+        // Try another folder or the environment variable.
+      }
+    }
+    const fromEnv = env.OPENCODE_API_KEY?.trim();
+    return fromEnv || null;
+  }
+
+  async #probeOpenCode(provider: LocalProvider, key: string, now: number): Promise<QuotaReading> {
+    const previous = this.health(provider.id);
+    this.#health.set(provider.id, { ...previous, lastAttemptAt: now });
+    try {
+      const reading = await this.#requestOpenCodeUsage(key, now);
+      this.#failedProbeAt.delete(provider.id);
+      this.#health.set(provider.id, {
+        lastAttemptAt: now,
+        lastSuccessAt: this.#now(),
+        lastError: null,
+      });
+      return reading;
+    } catch (error) {
+      this.#failedProbeAt.set(provider.id, this.#now());
+      this.#health.set(provider.id, {
+        lastAttemptAt: now,
+        lastSuccessAt: previous.lastSuccessAt,
+        lastError: errorText(error),
+      });
+      throw error;
+    }
+  }
+
+  async #requestOpenCodeUsage(key: string, now: number): Promise<QuotaReading> {
+    let response: { ok: boolean; status: number; json(): Promise<unknown> };
+    try {
+      response = await this.#fetchOpenCodeUsage(OPENCODE_USAGE_URL, {
+        headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
+        signal: AbortSignal.timeout(Math.min(this.#probeTimeoutMs, OPENCODE_PROBE_TIMEOUT_MS)),
+      });
+    } catch (error) {
+      if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+        throw new Error("OpenCode Go did not answer in time");
+      }
+      throw new Error(`couldn't ask OpenCode Go for its limits: ${errorText(error)}`);
+    }
+    if (response.status === 401 || response.status === 403) throw new Error("OpenCode Go rejected the saved sign-in");
+    if (!response.ok) throw new Error(`OpenCode Go usage answered with ${response.status}`);
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new Error("OpenCode Go usage sent an answer that couldn't be read");
+    }
+    const reading = parseOpenCodeUsage(body, now);
+    if (!reading) throw new Error("OpenCode Go usage sent an answer that couldn't be read");
+    return reading;
+  }
+
+  async probeOpenCode(provider: LocalProvider, now = this.#now()): Promise<QuotaReading> {
+    const key = await this.#openCodeKey();
+    if (!key) throw new Error("OpenCode Go isn't signed in");
+    return this.#probeOpenCode(provider, key, now);
   }
 
   #probeProgram(provider: LocalProvider): string | null {
