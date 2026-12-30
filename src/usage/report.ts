@@ -108,8 +108,10 @@ export function status(data: Usage, now: number): { title: string; line: string;
 
 /** Whole numbers that add up to 100 exactly. */
 export function apportion(values: number[]): number[] {
-  const whole = values.map((v) => Math.floor(Math.max(0, v) + 1e-6));
-  const order = values.map((_, i) => i).sort((a, b) => values[b] - whole[b] - (values[a] - whole[a]));
+  if (!values.length) return [];
+  const clean = values.map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
+  const whole = clean.map((v) => Math.floor(v + 1e-6));
+  const order = clean.map((_, i) => i).sort((a, b) => clean[b] - whole[b] - (clean[a] - whole[a]));
   let left = 100 - whole.reduce((a, b) => a + b, 0);
   for (let i = 0; left > 0; i = (i + 1) % order.length, left--) whole[order[i]]++;
   return whole;
@@ -127,8 +129,8 @@ export function card(data: Usage, bar: Bar, level: number, slots: Slot[], hidden
   if (bar.noData) return { title, people: [], sum: { label: "No data", value: "" }, note: "TokenShare wasn't watching then." };
   const about = data.estimatedFrom !== null && bar.to > data.estimatedFrom ? "about " : "";
   const open = bar.to > now;
-  const week = wholeWeeks(data, level) && bar.total <= 100 && (open || weekKnown(bar, data.unknown, now));
-  const whole = week ? apportion([...bar.amounts, 100 - bar.total]) : null;
+  const week = wholeWeeks(data, level) && bar.total <= 100 + 1e-6 && (open || weekKnown(bar, data.unknown, now));
+  const whole = week ? apportion([...bar.amounts, Math.max(0, 100 - bar.total)]) : null;
   const people = slots.flatMap((slot, k) =>
     bar.amounts[k] > NOTHING && !hidden(k)
       ? [{ key: slot.key, name: slot.name, color: slot.color, value: about + (whole ? `${whole[k]}%` : amountText(bar.amounts[k], data.unit)), picked: k === picked }]

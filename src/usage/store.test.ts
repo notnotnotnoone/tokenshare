@@ -164,4 +164,22 @@ describe("usage store", () => {
     expect(store.data!.unit).toBe("usd");
     expect(total(store)).toBeCloseTo(10.5);
   });
+
+  it("rebuilds when amounts shift between rows of the same person without changing row count or total", async () => {
+    let rows: UsageRows["rows"] = [
+      [NOW - 30 * MIN, 10_000, 1, 2],
+      [NOW - 20 * MIN, 10_000, 1, 8],
+    ];
+    let changes = 0;
+    const store = new UsageStore("claude-code", async (q) => reply(q, q.detail === "fine" ? rows : []), () => changes++, () => NOW);
+    await store.tick();
+    expect(changes).toBe(1);
+    rows = [
+      [NOW - 30 * MIN, 10_000, 1, 7],
+      [NOW - 20 * MIN, 10_000, 1, 3],
+    ];
+    await store.tick();
+    expect(changes).toBe(2);
+    expect(store.data!.rows.list.map((r) => r.amount)).toEqual([7, 3]);
+  });
 });

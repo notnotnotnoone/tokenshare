@@ -137,9 +137,10 @@ export function currentWindowOf(reading: QuotaReading, kind: PlanWindow, nowMs: 
   if (checked === null || checked - nowMs > MAX_CLOCK_SKEW_MS) return undefined;
   const window = windowOf(reading, kind);
   if (!window) return undefined;
-  if (isReadingCurrent(reading, nowMs)) return window;
   const reset = parseMs(window.resetsAt);
-  return reset !== null && reset > nowMs ? window : undefined;
+  if (reset !== null && reset <= nowMs) return undefined;
+  if (reset !== null) return window;
+  return isReadingCurrent(reading, nowMs) ? window : undefined;
 }
 
 /** Whether a reading is fresh enough and describes the window that is running now. */

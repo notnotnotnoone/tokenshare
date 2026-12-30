@@ -94,4 +94,12 @@ describe("OwnCost", () => {
     await own.refresh();
     expect(own.between(0, NOW)).toBeNull();
   });
+
+  it("returns null when asked about times older than the retained 8-day window", async () => {
+    const { own, write } = await setUp();
+    await write("p/a.jsonl", line("m1", NOW - MINUTE, 100_000));
+    await own.refresh();
+    expect(own.between(NOW - 9 * 24 * 60 * MINUTE, NOW)).toBeNull();
+    expect(own.between(NOW - 7 * 24 * 60 * MINUTE, NOW)).toHaveLength(1);
+  });
 });

@@ -476,4 +476,98 @@ describe("QuotaReader", () => {
     await laterReader.refresh([provider()], sink, { now: later, mayProbe: false });
     expect(grant.usage.planUsedPct).toBe(22);
   });
+
+  it("probes when a fresh snapshot has a window whose reset time already passed", async () => {
+    writeFileSync(
+      join(cacheDir, "claudeAgent.json"),
+      JSON.stringify({
+        driver: "claudeAgent",
+        instanceId: "claudeAgent",
+        usageLimits: {
+          checkedAt: new Date(NOW - 60_000).toISOString(),
+          windows: [
+            { id: "five_hour", label: "Session", usedPercent: 100, resetsAt: new Date(NOW - 1_000).toISOString() },
+          ],
+        },
+      }),
+    );
+    const { run, calls } = runner((request) => {
+      request.onLine(successLine(2));
+      return { code: 0, stopped: true, timedOut: false, stderr: "" };
+    });
+    const reader = makeReader(run);
+    const { sink } = makeSink();
+    const result = await reader.refresh([provider()], sink, { now: NOW });
+    expect(result).toEqual({ probed: true, changed: true });
+    expect(calls).toHaveLength(1);
+    expect(sink.readings.get("claude")?.source).toBe("cli");
+    expect(sink.readings.get("claude")?.windows[0].usedPercent).toBe(2);
+  });
+
+  it("recovers probe backoff and refreshSoon after the wall clock jumps backward", async () => {
+    let clock = 1_000_000;
+    let fail = true;
+    const { run, calls } = runner((request) => {
+      if (fail) throw new Error("temporary error");
+      request.onLine(successLine(10));
+      return { code: 0, stopped: true, timedOut: false, stderr: "" };
+    });
+    const reader = new QuotaReader({
+      run,
+      locations: { cacheDir, tempDir },
+      env: { PATH: "/fake/bin" },
+      findProgram: (name) => (name === "claude" ? "/fake/claude" : null),
+      log: { info: () => {}, warn: () => {}, error: () => {} },
+      now: () => clock,
+      probeBackoffMs: 60_000,
+    });
+    const { sink } = makeSink();
+    await reader.refresh([provider()], sink, { now: clock, mayProbe: true });
+    expect(calls).toHaveLength(1);
+
+    // Wall clock jumps backward by 10 minutes.
+    clock -= 10 * 60_000;
+    fail = false;
+    const recovered = await reader.refresh([provider()], sink, { now: clock, mayProbe: true });
+    expect(recovered).toEqual({ probed: true, changed: true });
+    expect(calls).toHaveLength(2);
+
+    // refreshSoon also recovers if scheduled time ends up far ahead after a clock step back.
+    expect(reader.refreshSoon(100_000)).toBe(102_000);
+    expect(reader.refreshSoon(10_000)).toBe(12_000);
+  });
+
+  it("clears stale probe errors once a fresh T3 snapshot arrives", async () => {
+    const { run } = runner(() => {
+      throw new Error("cli broken");
+    });
+    const reader = makeReader(run);
+    const { sink } = makeSink();
+    await reader.refresh([provider()], sink, { now: NOW, mayProbe: true });
+    expect(reader.health("claude").lastError).toBe("cli broken");
+
+    writeFileSync(
+      join(cacheDir, "claudeAgent.json"),
+      JSON.stringify(snapshot("claudeAgent", "claudeAgent", new Date(NOW - 30_000).toISOString(), 15)),
+    );
+    const result = await reader.refresh([provider()], sink, { now: NOW, mayProbe: true });
+    expect(result).toEqual({ probed: false, changed: true });
+    expect(reader.health("claude").lastError).toBeNull();
+  });
+
+  it("finds the default driver snapshot even when more than 200 other cache files sort ahead of it", async () => {
+    for (let i = 0; i < 205; i++) {
+      writeFileSync(join(cacheDir, `aaa-${String(i).padStart(3, "0")}.json`), "{}");
+    }
+    writeFileSync(
+      join(cacheDir, "opencode.json"),
+      JSON.stringify(snapshot("opencode", "opencode", "2026-01-01T10:50:00Z", 27)),
+    );
+    const { run } = runner(() => {
+      throw new Error("should not run");
+    });
+    const reader = makeReader(run);
+    const found = await reader.readT3Snapshot("opencode");
+    expect(found?.windows[0].usedPercent).toBe(27);
+  });
 });

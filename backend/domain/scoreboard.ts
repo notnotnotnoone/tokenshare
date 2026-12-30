@@ -100,7 +100,8 @@ function makeRoom(ledger: ScoreboardLedger): Set<string> {
   const byLender = new Map<string, { id: string; at: number }[]>();
   for (const { recordId: id, lenderPeerId, timestamp } of all) {
     const theirs = byLender.get(lenderPeerId) ?? [];
-    theirs.push({ id, at: Date.parse(timestamp) });
+    const at = Date.parse(timestamp);
+    theirs.push({ id, at: Number.isFinite(at) ? at : -Infinity });
     byLender.set(lenderPeerId, theirs);
   }
   // Oldest last, so it can be popped.
@@ -117,8 +118,8 @@ export function insertRecord(ledger: ScoreboardLedger, record: UsageRecord): boo
   const parsed = usageRecord.safeParse(record);
   if (!parsed.success) return false;
   if (!insertUnchecked(ledger, parsed.data)) return false;
-  makeRoom(ledger);
-  return true;
+  const gone = makeRoom(ledger);
+  return !gone.has(parsed.data.recordId);
 }
 
 /** Adds every new valid record from `incoming`, returning how many were added. */
@@ -148,6 +149,7 @@ export function recordsToSend(
   ledger: ScoreboardLedger,
   me: string,
   recipient: GossipRecipient | string,
+  filter?: (record: UsageRecord) => boolean,
 ): UsageRecord[] {
   const friend = typeof recipient === "string";
   const peerId = friend ? recipient : recipient.peerId;
@@ -160,7 +162,7 @@ export function recordsToSend(
     const keep = squad
       ? record.lenderPeerId === me
       : record.lenderPeerId === peerId || record.borrowerPeerId === peerId;
-    if (keep) matches.push(record);
+    if (keep && (!filter || filter(record))) matches.push(record);
   }
   matches.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || compareText(a.recordId, b.recordId));
   return matches.slice(0, MAX_GOSSIP_RECORDS);

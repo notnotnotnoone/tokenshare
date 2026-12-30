@@ -240,7 +240,7 @@ describe("gossip filters", () => {
     expect(acceptRecords(ledger, incoming, "sender", NOW)).toBe(3);
     expect(Object.keys(ledger.records)).toHaveLength(MAX_LEDGER_RECORDS);
     expect(ledger.records["new-3"]).toBeDefined();
-    expect(insertRecord(ledger, makeRecord({ recordId: "new-4" }))).toBe(true);
+    expect(insertRecord(ledger, makeRecord({ recordId: "new-4", timestamp: new Date(NOW).toISOString() }))).toBe(true);
     expect(Object.keys(ledger.records)).toHaveLength(MAX_LEDGER_RECORDS);
   });
 
@@ -258,5 +258,62 @@ describe("gossip filters", () => {
     // What was dropped doesn't come back when they send it again.
     const old = makeRecord({ recordId: "loud-0-0", lenderPeerId: "loud", timestamp: at(0) });
     expect(acceptRecords(ledger, [old], "loud", NOW)).toBe(0);
+  });
+
+  it("returns false from insertRecord when the inserted record is immediately evicted", () => {
+    const ledger = emptyLedger();
+    for (let i = 0; i < MAX_LEDGER_RECORDS; i++) {
+      ledger.records[`rec-${i}`] = makeRecord({
+        recordId: `rec-${i}`,
+        lenderPeerId: "same",
+        timestamp: new Date(NOW - 1000 + i).toISOString(),
+      });
+    }
+    const oldest = makeRecord({
+      recordId: "too-old",
+      lenderPeerId: "same",
+      timestamp: new Date(NOW - 10_000).toISOString(),
+    });
+    expect(insertRecord(ledger, oldest)).toBe(false);
+    expect(ledger.records["too-old"]).toBeUndefined();
+  });
+
+  it("evicts corrupt unparseable timestamps first in makeRoom", () => {
+    const ledger = emptyLedger();
+    ledger.records["corrupt-ts"] = {
+      ...makeRecord({ recordId: "corrupt-ts", lenderPeerId: "same" }),
+      timestamp: "not-a-timestamp",
+    };
+    for (let i = 0; i < MAX_LEDGER_RECORDS - 1; i++) {
+      ledger.records[`ok-${i}`] = makeRecord({
+        recordId: `ok-${i}`,
+        lenderPeerId: "same",
+        timestamp: new Date(NOW - 5000 + i).toISOString(),
+      });
+    }
+    expect(insertRecord(ledger, makeRecord({ recordId: "newest", lenderPeerId: "same", timestamp: new Date(NOW).toISOString() }))).toBe(true);
+    expect(ledger.records["corrupt-ts"]).toBeUndefined();
+    expect(ledger.records["newest"]).toBeDefined();
+  });
+
+  it("applies optional filter in recordsToSend before slicing to MAX_GOSSIP_RECORDS", () => {
+    const ledger = emptyLedger();
+    // 5000 newer records for peer-new, plus 1 older record for peer-old.
+    for (let i = 0; i < 5000; i++) {
+      ledger.records[`new-${i}`] = makeRecord({
+        recordId: `new-${i}`,
+        lenderPeerId: "me",
+        borrowerPeerId: "peer-new",
+        timestamp: new Date(NOW - 5000 + i).toISOString(),
+      });
+    }
+    ledger.records["old-1"] = makeRecord({
+      recordId: "old-1",
+      lenderPeerId: "me",
+      borrowerPeerId: "peer-old",
+      timestamp: new Date(NOW - 100_000).toISOString(),
+    });
+    const sent = recordsToSend(ledger, "me", { peerId: "peer-old", squad: true }, (r) => r.borrowerPeerId === "peer-old");
+    expect(sent.map((r) => r.recordId)).toEqual(["old-1"]);
   });
 });

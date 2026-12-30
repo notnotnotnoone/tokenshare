@@ -7,7 +7,7 @@ import type { LocalProvider, QuotaReading } from "../types";
 import { details, silentLog, type Log } from "../log";
 import { LineBuffer } from "../net/lines";
 import { errorText, randomHex, serial } from "../util";
-import { MAX_CLOCK_SKEW_MS, parseClaudeUsage, parseMs, parseOpenCodeUsage, parseT3Snapshot, startedOver, t3Driver } from "./readings";
+import { coversWholePlan, MAX_CLOCK_SKEW_MS, parseClaudeUsage, parseMs, parseOpenCodeUsage, parseT3Snapshot, startedOver, t3Driver } from "./readings";
 
 export const REFRESH_EVERY_MS = 60_000;
 /** Past this age, ask the CLI instead of waiting for T3 Code to refresh its own snapshot. */
@@ -397,6 +397,13 @@ export class QuotaReader {
    * should run, or null if a reading is already on its way.
    */
   refreshSoon(now = this.#now()): number | null {
+    // If the wall clock stepped backward past any scheduled window, discard the stale target.
+    if (
+      this.#nextRefreshAt !== null &&
+      this.#nextRefreshAt - now > this.#afterTurnGapMs + this.#refreshSoonDelayMs
+    ) {
+      this.#nextRefreshAt = null;
+    }
     if (this.#nextRefreshAt !== null && this.#nextRefreshAt > now) return null;
     const soon = now + this.#refreshSoonDelayMs;
     const at =
@@ -434,13 +441,31 @@ export class QuotaReader {
       const fromT3 = await this.readT3Snapshot(driver);
       let best = newerReading(known, fromT3, now);
       const bestAt = best ? parseMs(best.checkedAt) : null;
-      const stale = bestAt === null || now - bestAt > staleAfterMs;
+      const hasReset = best
+        ? best.windows.some((w) => {
+            if (!coversWholePlan(w.id)) return false;
+            const reset = parseMs(w.resetsAt);
+            return reset !== null && reset <= now;
+          })
+        : false;
+      const stale = bestAt === null || now - bestAt > staleAfterMs || hasReset;
+      if (!stale && fromT3 && best === fromT3) {
+        const previous = this.#health.get(provider.id);
+        if (previous?.lastError) {
+          this.#failedProbeAt.delete(provider.id);
+          this.#health.set(provider.id, {
+            lastAttemptAt: previous.lastAttemptAt,
+            lastSuccessAt: bestAt ?? now,
+            lastError: null,
+          });
+        }
+      }
       if (stale && mayProbe && provider.kind === "claudeCode") {
         const failedAt = this.#failedProbeAt.get(provider.id);
-        if (failedAt === undefined || now - failedAt >= this.#probeBackoffMs) {
+        if (failedAt === undefined || now < failedAt || now - failedAt >= this.#probeBackoffMs) {
           probed = true;
           const started = this.#now();
-          this.#log.info("Probing claude for plan limits" + details({ provider: provider.id, reason: bestAt === null ? "no-reading" : "stale", ageMs: bestAt === null ? undefined : now - bestAt }));
+          this.#log.info("Probing claude for plan limits" + details({ provider: provider.id, reason: bestAt === null ? "no-reading" : hasReset ? "reset" : "stale", ageMs: bestAt === null ? undefined : now - bestAt }));
           try {
             best = await this.probeClaude(provider, now);
             this.#log.info("Claude plan probe succeeded" + details({ provider: provider.id, ms: this.#now() - started, windows: best.windows.map((w) => `${w.id}:${w.usedPercent}%`).join(",") }));
@@ -451,13 +476,13 @@ export class QuotaReader {
         }
       } else if (stale && mayProbe && provider.kind === "openCode") {
         const failedAt = this.#failedProbeAt.get(provider.id);
-        if (failedAt === undefined || now - failedAt >= this.#probeBackoffMs) {
+        if (failedAt === undefined || now < failedAt || now - failedAt >= this.#probeBackoffMs) {
           const key = await this.#openCodeKey();
           // Without an OpenCode Go key there is nothing to ask; other OpenCode providers have no plan limits.
           if (key) {
             probed = true;
             const started = this.#now();
-            this.#log.info("Probing OpenCode for plan limits" + details({ provider: provider.id, reason: bestAt === null ? "no-reading" : "stale", ageMs: bestAt === null ? undefined : now - bestAt }));
+            this.#log.info("Probing OpenCode for plan limits" + details({ provider: provider.id, reason: bestAt === null ? "no-reading" : hasReset ? "reset" : "stale", ageMs: bestAt === null ? undefined : now - bestAt }));
             try {
               best = await this.#probeOpenCode(provider, key, now);
               this.#log.info("OpenCode plan probe succeeded" + details({ provider: provider.id, ms: this.#now() - started, windows: best.windows.map((w) => `${w.id}:${w.usedPercent}%`).join(",") }));
@@ -493,9 +518,14 @@ export class QuotaReader {
     } catch {
       return null;
     }
+    const target = `${driver}.json`.toLowerCase();
     names = names
       .filter((name) => name.toLowerCase().endsWith(".json"))
-      .sort()
+      .sort((a, b) => {
+        const aExact = a.toLowerCase() === target ? 0 : 1;
+        const bExact = b.toLowerCase() === target ? 0 : 1;
+        return aExact - bExact || a.localeCompare(b);
+      })
       .slice(0, MAX_CACHE_FILES);
     let best: QuotaReading | null = null;
     let bestAt = -Infinity;
@@ -503,7 +533,8 @@ export class QuotaReader {
       const path = join(dir, name);
       try {
         const info = await fs.stat(path);
-        if (!info.isFile() || info.size > MAX_CACHE_FILE_BYTES) {
+        if (!info.isFile()) continue;
+        if (info.size > MAX_CACHE_FILE_BYTES) {
           this.#log.info(`ignored a T3 Code cache file that is too large: ${name}`);
           continue;
         }

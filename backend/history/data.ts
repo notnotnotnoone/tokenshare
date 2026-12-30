@@ -374,8 +374,16 @@ export class HistoryData {
     const [before, last] = [readings.at(-2), readings.at(-1)];
     const unchanged = (one: PlanReading) =>
       KINDS.every((kind) => one[kind]?.used === reading[kind]?.used && near(one[kind]?.resetsAt, reading[kind]?.resetsAt));
-    if (before && last && reading.at - before.at < REPEAT_MS && unchanged(before) && unchanged(last)) {
+    if (before && last && Boolean(last.own) === Boolean(reading.own) && reading.at - before.at < REPEAT_MS && unchanged(before) && unchanged(last)) {
       last.at = reading.at;
+      // Follow small reset-time wobble so it doesn't accumulate into a false reset later.
+      const provider = this.#provider(reading.provider);
+      for (const kind of KINDS) {
+        if (last[kind] && reading[kind]) {
+          last[kind] = { ...last[kind], resetsAt: reading[kind].resetsAt };
+          if (provider.from[kind]) provider.from[kind] = { ...provider.from[kind], resetsAt: reading[kind].resetsAt };
+        }
+      }
       this.#dirtyReadings.set(reading.provider, last);
       return;
     }
@@ -693,9 +701,9 @@ export class HistoryData {
     const movedAt = provider?.moved.weekly ?? 0;
     if (limit === "weekly" && to > movedAt) {
       const { perUsd, perSession } = this.#rateOf(providerId, now);
-      for (const row of this.#rows(providerId, movedAt, now + STEP_MS)) {
+      for (const row of this.#rows(providerId, movedAt, Math.min(to, now) + STEP_MS)) {
         const value = row.who === YOU || row.who === CLOSED ? row.session * perSession : row.usd * perUsd;
-        if (row.at < stepOf(movedAt) || value <= 0) continue;
+        if (row.at < stepOf(movedAt) || row.weekly > 0 || value <= 0) continue;
         take(row, value);
         estimatedFrom = movedAt;
       }
@@ -727,7 +735,10 @@ export class HistoryData {
       const next = readings[i + 1]?.at ?? now;
       if (!readings[i + 1]?.own && dayOf(next) >= this.#exactDay && next - one.at > BLIND_MS) spots.push([one.at, next]);
     });
-    return spots.filter((one) => one[1] > from && one[0] < to).sort((a, b) => a[0] - b[0]);
+    return spots
+      .map(([a, b]): [number, number] => [Math.max(a, from), Math.min(b, to)])
+      .filter((one) => one[1] > one[0])
+      .sort((a, b) => a[0] - b[0]);
   }
 
   /* Thinning out */

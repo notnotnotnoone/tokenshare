@@ -1,7 +1,7 @@
 // What the tile on the board shows: the last day in half hours, and who used how much in a line.
 import { OTHERS, makeSlots, slotLookup, type Slot } from "./people";
 import { makeBar, type Bar } from "./report";
-import { bin, joined, makeRows, sums, type Span } from "./rows";
+import { bin, joined, makeRows, shareIn, sums, type Span } from "./rows";
 import { DAY, MIN, type Axis } from "./levels";
 import type { UsageRows } from "../types";
 import { amountText } from "./words";
@@ -40,7 +40,12 @@ export function summarize(reply: UsageRows, now: number): Summary {
     .sort((a, b) => b.value - a.value);
   const nameIn = (slot: Slot) => (slot.key === "you" ? "you" : slot.key === "closed" ? "unknown" : slot.key === OTHERS ? "others" : slot.name);
   const list = named.slice(0, 3).map(({ slot, value }) => `${nameIn(slot)} ${amountText(value, reply.unit)}`);
-  const line = !list.length ? "Nothing used in the last day." : `${list.join(", ")}${reply.unit === "usd" ? " used" : reply.limit === "session" ? " of a 5-hour limit" : " of the week"} in the last day`;
+  const noData = shareIn(unknown, from, now) >= 0.5;
+  const line = !list.length
+    ? noData
+      ? "No data for the last day."
+      : "Nothing used in the last day."
+    : `${list.join(", ")}${reply.unit === "usd" ? " used" : reply.limit === "session" ? " of a 5-hour limit" : " of the week"} in the last day`;
   return {
     slots,
     bars,

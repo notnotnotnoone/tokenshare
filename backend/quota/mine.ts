@@ -86,9 +86,9 @@ export class OwnCost {
     this.#now = now;
   }
 
-  /** What you spent after `from`, up to `to`. Null when Claude Code's records can't be read. */
+  /** What you spent after `from`, up to `to`. Null when Claude Code's records can't be read or don't go back that far. */
   between(from: number, to: number): OwnUse[] | null {
-    if (!this.#known) return null;
+    if (!this.#known || from < this.#now() - KEEP_MS) return null;
     return [...this.#uses.values()].filter((one) => one.at > from && one.at <= to);
   }
 

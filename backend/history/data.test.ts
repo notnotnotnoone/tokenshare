@@ -388,4 +388,38 @@ describe("usage over time", () => {
     expect(usage.unit).toBe("percent");
     expect(usage.rows.reduce((all, row) => all + row[3], 0)).toBeCloseTo(6);
   });
+
+  it("does not double-count the row that already recorded the latest weekly point", () => {
+    const data = new HistoryData();
+    data.takeReading(read(T0, 0, 0));
+    data.startTurn(turn("a", T0));
+    // Progress and the reading that absorbs it fall in the same 10s step.
+    data.progress("a", { usd: 2, tokens: 100 }, T0 + MINUTE);
+    data.takeReading(read(T0 + MINUTE + 500, 10, 4));
+    const usage = data.usage({ providerId: "claude", from: T0, to: T0 + HOUR_MS, detail: "fine", limit: "weekly" }, T0 + 2 * MINUTE);
+    expect(usage.estimatedFrom).toBeNull();
+    expect(usage.rows.reduce((all, row) => all + row[3], 0)).toBeCloseTo(4);
+  });
+
+  it("tracks small reset-time wobble across coalesced unchanged readings without triggering a false reset", () => {
+    const data = new HistoryData();
+    data.takeReading(read(T0 - MINUTE, 0, 10, RESET));
+    data.takeReading(read(T0, 20, 10, RESET));
+    data.takeReading(read(T0 + MINUTE, 20, 10, RESET + 3 * MINUTE));
+    // Coalesced with T0+1m; total drift is now +6m from T0, only +3m from T0+1m.
+    data.takeReading(read(T0 + 2 * MINUTE, 20, 10, RESET + 6 * MINUTE));
+    // Another 3m drift (total +9m from T0, only +3m from T0+2m) must not look like a reset.
+    data.takeReading(read(T0 + 3 * MINUTE, 25, 10, RESET + 9 * MINUTE));
+    expect(points(data, T0 + 4 * MINUTE)).toEqual({ [YOU]: expect.closeTo(25) });
+  });
+
+  it("clips returned blind spans to the queried [from, to) range", () => {
+    const data = new HistoryData();
+    data.takeReading(read(T0, 0, 0));
+    data.takeReading(read(T0 + HOUR_MS, 5, 1));
+    const from = T0 + 20 * MINUTE;
+    const to = T0 + 40 * MINUTE;
+    const usage = data.usage({ providerId: "claude", from, to, detail: "fine" }, T0 + HOUR_MS);
+    expect(usage.blind).toEqual([[from, to]]);
+  });
 });

@@ -264,6 +264,10 @@ export class UsageStore {
       byWho[row.who] = (byWho[row.who] ?? 0) + row.amount;
       digest = Math.imul(digest ^ (row.at | 0), 16777619);
       digest = Math.imul(digest ^ (row.ms | 0), 16777619);
+      digest = Math.imul(digest ^ (Math.round(row.amount * 1e6) | 0), 16777619);
+      for (let i = 0; i < row.who.length; i++) {
+        digest = Math.imul(digest ^ row.who.charCodeAt(i), 16777619);
+      }
     }
     const totals = Object.entries(byWho).sort(([a], [b]) => a.localeCompare(b)).map(([who, sum]) => `${who}:${sum.toFixed(6)}`);
     const print = JSON.stringify([meta, rows.length, digest >>> 0, totals, this.#days.size, unknown.map((spot) => spot.map((t) => Math.floor(t / 60_000))), [...this.#names]]);

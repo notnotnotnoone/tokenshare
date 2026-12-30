@@ -5,6 +5,7 @@ import { apportion, card, headline, makeBar, status, weekKnown } from "./report"
 import { makeRows, type Row } from "./rows";
 import { makeScene } from "./scene";
 import type { Usage } from "./store";
+import { summarize } from "./tile";
 import { stretchText } from "./words";
 
 const NOW = 200 * WEEK;
@@ -134,5 +135,35 @@ describe("folding", () => {
     expect(scene.holes.map(({ from, to }) => [from, to])).toEqual([hole]);
     for (const gap of scene.gaps) expect(tens.start(gap.b) <= hole[0] || tens.start(gap.a) >= hole[1]).toBe(true);
     for (const row of scene.rows) expect(tens.start(row.i) < hole[0] || tens.start(row.i) >= hole[1]).toBe(true);
+  });
+
+  it("handles empty or non-finite inputs in apportion and float-rounding totals in card", () => {
+    expect(apportion([])).toEqual([]);
+    expect(apportion([Number.NaN, 100])).toEqual([0, 100]);
+    const bar = makeBar(198, weeks, [33.33333333333334, 33.33333333333334], [], NOW);
+    const full = makeBar(198, weeks, [50.00000000000001, 50], [], NOW);
+    expect(card(usage([]), bar, 6, slots, () => false, -1, NOW).sum?.label).toBe("Deleted");
+    expect(card(usage([]), full, 6, slots, () => false, -1, NOW).sum?.label).toBe("Deleted");
+  });
+
+  it("says no data instead of nothing used when the last day was unwatched", () => {
+    const unwatched = summarize(
+      {
+        providerId: "claude",
+        unit: "percent",
+        limit: "session",
+        people: [{ who: "you", name: "You" }],
+        rows: [],
+        blind: [[NOW - DAY, NOW]],
+        since: NOW - 2 * DAY,
+        estimatedFrom: null,
+        readAt: NOW - DAY,
+        callAt: null,
+        weekEndsAt: null,
+        running: [],
+      },
+      NOW,
+    );
+    expect(unwatched.line).toBe("No data for the last day.");
   });
 });

@@ -65,7 +65,7 @@ export function buildT3QuotasPayload(
     g.online && !g.revoked && !g.paused && g.usedPercent < 100 && !(g.expiresAt && Date.parse(g.expiresAt) <= now);
   // One person's tool can have several shares behind it. Finished ones would make it look used up.
   const shown = grants.filter(
-    (g) => works(g) || !grants.some((other) => other.providerInstanceId === g.providerInstanceId && works(other)),
+    (g) => works(g) || !grants.some((other) => sanitizeT3Id(other.providerInstanceId) === sanitizeT3Id(g.providerInstanceId) && works(other)),
   );
   for (const grant of shown) {
     const expiresAt = grant.expiresAt == null ? null : Date.parse(grant.expiresAt);

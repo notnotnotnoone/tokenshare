@@ -194,4 +194,16 @@ describe("someone's shares", () => {
     const { accounts } = buildT3QuotasPayload([borrowed({ online: false })], NOW);
     expect(accounts[0].windows[0].label).toBe("Peer offline");
   });
+
+  it("hides finished grants whose sanitized providerInstanceId matches a working grant", () => {
+    const { accounts } = buildT3QuotasPayload(
+      [
+        borrowed({ grantId: "g-work", providerInstanceId: "ts-bob", usedPercent: 20 }),
+        borrowed({ grantId: "g-done", providerInstanceId: "ts-bob!", usedPercent: 100, revoked: true }),
+      ],
+      NOW,
+    );
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0].windows.map((w) => w.usedPercent)).toEqual([20, 40]);
+  });
 });

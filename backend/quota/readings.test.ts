@@ -80,6 +80,15 @@ describe("readings", () => {
     expect(currentWindowOf(resetless, "session", at("2026-01-01T12:00:00Z"))).toBeUndefined();
   });
 
+  it("never returns an already-reset window from currentWindowOf even while another window is still current", () => {
+    const mixed = reading("cli", "2026-01-01T10:00:00Z", [
+      window("five_hour", 95, "2026-01-01T10:05:00Z", "Session"),
+      window("seven_day", 20, "2026-01-08T00:00:00Z", "Weekly"),
+    ]);
+    expect(currentWindowOf(mixed, "session", at("2026-01-01T10:10:00Z"))).toBeUndefined();
+    expect(currentWindowOf(mixed, "weekly", at("2026-01-01T10:10:00Z"))?.id).toBe("seven_day");
+  });
+
   it("a snapshot without a reading is not a full plan", () => {
     const unavailable = {
       driver: "claudeAgent",
