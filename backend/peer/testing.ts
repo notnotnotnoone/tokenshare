@@ -8,7 +8,7 @@ import { newSquad } from "../domain/squad";
 import { silentLog } from "../log";
 import { memoryHub } from "../net/memory";
 import { Store } from "../store";
-import { grantPolicy, type Grant, type GrantPolicy, type GrantTicket, type Squad, type UsageRecord } from "../types";
+import { grantPolicy, type BorrowedGrant, type Grant, type GrantPolicy, type GrantTicket, type Squad, type UsageRecord } from "../types";
 import { nowIso } from "../util";
 import { ALPN_CONTROL } from "../wire";
 import type { PeerContext } from "./context";
@@ -76,8 +76,8 @@ export const ticketFor = (lender: Computer, grant: Grant): GrantTicket => ({
   policy: grant.policy,
 });
 
-export function borrow(borrower: Computer, ticket: GrantTicket, addedAt = NOW) {
-  const borrowed = {
+export function borrow(borrower: Computer, ticket: GrantTicket, addedAt = NOW): BorrowedGrant {
+  const borrowed: BorrowedGrant = {
     ticket,
     quota: {
       grantId: ticket.grantId,

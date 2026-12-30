@@ -7,11 +7,17 @@ import type { PersistedState, Squad, UsageRecord } from "../types";
  * and for a squad also those lent to others in it. Nothing from unrelated friends.
  */
 export function recordsFor(state: PersistedState, me: string, peerId: string, squad: Squad | null): UsageRecord[] {
-  const lent = recordsToSend(state.ledger, me, { peerId, squad: squad !== null }).filter((r) => r.lenderPeerId === me);
   const inSquad = new Set(
     state.issuedGrants.filter((g) => squad && (g.direct?.squadId ?? g.squadId) === squad.id).map((g) => g.id),
   );
-  return lent.filter((r) => r.borrowerPeerId === peerId || inSquad.has(r.grantId));
+  // Pre-filter before recordsToSend caps at MAX_GOSSIP_RECORDS so unrelated peers cannot starve this peer.
+  const scoped: Record<string, UsageRecord> = {};
+  for (const [id, record] of Object.entries(state.ledger.records)) {
+    if (record.lenderPeerId === me && (record.borrowerPeerId === peerId || inSquad.has(record.grantId))) {
+      Object.defineProperty(scoped, id, { value: record, enumerable: true, writable: true, configurable: true });
+    }
+  }
+  return recordsToSend({ records: scoped }, me, { peerId, squad: squad !== null });
 }
 
 /** Keeps what the peer may tell this computer: their own lending, to it or within the squad. */

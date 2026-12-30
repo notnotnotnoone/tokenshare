@@ -1,10 +1,23 @@
 // What this computer says about what it lends, and about itself in each of its groups.
+import { groupMember } from "../domain/direct";
 import { judgeGrant, type JudgedGrant } from "../domain/grant";
 import { isRemoved, isSignedBy, updateOwn } from "../domain/squad";
 import { isReadingCurrent, remainingNow } from "../quota/readings";
 import type { Store } from "../store";
-import type { Grant, MemberRecord, Squad } from "../types";
+import type { Grant, GrantTicket, MemberRecord, PersistedState, Squad } from "../types";
 import type { PeerContext } from "./context";
+
+/** A ticket carrying the lender's latest squad address and name when we share a group with them. */
+export function freshTicket(state: PersistedState, ticket: GrantTicket): GrantTicket {
+  const member = groupMember(state, ticket.lenderNodeId);
+  if (!member) return ticket;
+  return {
+    ...ticket,
+    lenderRelayUrl: member.relayUrl ?? ticket.lenderRelayUrl,
+    lenderDirectAddrs: member.directAddrs.length > 0 ? [...member.directAddrs] : ticket.lenderDirectAddrs,
+    lenderName: member.name || ticket.lenderName,
+  };
+}
 
 /** Judges a grant on the lender's current plan numbers. Old readings count as unknown. */
 export function judgeForFriend(store: Store, grant: Grant, now: number): JudgedGrant {
@@ -37,6 +50,8 @@ export function refreshOwn(context: PeerContext, now: number, squads = context.s
   let changed = false;
   for (const squad of squads) {
     const known = memberOf(squad, network.id);
+    // Never resurrect our own signed goodbye if a squad hasn't been removed yet.
+    if (known?.left) continue;
     const record: MemberRecord = {
       name: store.state.displayName,
       // A network blip must not wipe the addresses friends last reached this computer on.

@@ -6,21 +6,25 @@ import type { PlanLeft } from "../types";
 import { shortName } from "../util";
 
 const WINDOWS = ["session", "weekly"] as const;
+const MAX_PLANS = 16;
 
 /** What this computer tells its squads: its tools whose limits were read lately. */
 export function ownPlans(store: Store, now: number): PlanLeft[] {
-  return store.state.localProviders.flatMap((provider) => {
-    const reading = store.quotaReadings.get(provider.id);
-    if (!provider.enabled || !reading || !isReadingCurrent(reading, now)) return [];
-    const windows = WINDOWS.flatMap((window) => {
-      const own = windowOf(reading, window);
-      if (!own) return [];
-      const reset = parseMs(own.resetsAt);
-      const left = Math.min(100, Math.max(0, 100 - usedNow(own, now)));
-      return [{ window, left, resetsAt: reset !== null && reset > now ? own.resetsAt : null }];
-    });
-    return windows.length ? [{ tool: shortName(provider.displayName), windows }] : [];
-  });
+  return store.state.localProviders
+    .flatMap((provider) => {
+      const tool = shortName(provider.displayName);
+      const reading = store.quotaReadings.get(provider.id);
+      if (!provider.enabled || !tool || !reading || !isReadingCurrent(reading, now)) return [];
+      const windows = WINDOWS.flatMap((window) => {
+        const own = windowOf(reading, window);
+        if (!own) return [];
+        const reset = parseMs(own.resetsAt);
+        const left = Math.min(100, Math.max(0, 100 - usedNow(own, now)));
+        return [{ window, left, resetsAt: reset !== null && reset > now ? own.resetsAt : null }];
+      });
+      return windows.length ? [{ tool, windows }] : [];
+    })
+    .slice(0, MAX_PLANS);
 }
 
 /** Keeps what a member said about themselves. Older versions say nothing. */

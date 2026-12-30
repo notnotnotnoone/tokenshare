@@ -1,6 +1,6 @@
 // Answers what other computers ask outside a coding session: quotas, the ledger and squads.
 import { mayUseGrant } from "../domain/direct";
-import { isSignedBy, mergeRemovals, mergeSquad } from "../domain/squad";
+import { isRemoved, isSignedBy, mergeRemovals, mergeSquad } from "../domain/squad";
 import type { Channel } from "../net/channel";
 import type { Grant, PersistedState, Squad } from "../types";
 import { safeEqual, withTimeout } from "../util";
@@ -140,6 +140,10 @@ async function answerSquad(
   if (Object.keys(members).length > MAX_SYNC_MEMBERS || !claim || !isSignedBy(squad.id, peerId, claim)) {
     return refusal("badRequest", "TokenShare couldn't check who you are in that squad.");
   }
+  const own = memberOf(squad, network.id);
+  if (own?.left) {
+    return { type: "squad", members: { [network.id]: own }, plans: [] };
+  }
   const known = memberOf(squad, peerId);
   const previousKnown = known ? { ...known } : null;
   if (known?.left && !claim.left) {
@@ -158,7 +162,14 @@ async function answerSquad(
   changed = mergeRemovals(squad, network.id, removed, now, undefined, network.sign) || changed;
   const gone = memberOf(squad, peerId)?.left === true;
   if (!gone && !isMember(squad, peerId)) {
+    const removal = squad.removed && Object.hasOwn(squad.removed, peerId) ? squad.removed[peerId] : undefined;
+    const peerRecord = memberOf(squad, peerId);
+    const removedClaim = removal && peerRecord && isRemoved(squad, peerId, peerRecord);
     if (previousKnown) squad.members[peerId] = previousKnown;
+    if (removedClaim && removal) {
+      // Send only their own removal record so an active computer that was removed offline can self-heal.
+      return { type: "squad", members: {}, removed: { [peerId]: removal }, plans: [] };
+    }
     return refusal("other", "That squad has no room for you, or your computer's clock is wrong.");
   }
   if (!gone) {

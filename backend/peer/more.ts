@@ -6,6 +6,7 @@ import type { Grant, PersistedState } from "../types";
 import { newSecret, nowIso } from "../util";
 import { askMore, PeerError } from "./client";
 import { clock, trySave, type PeerContext } from "./context";
+import { freshTicket } from "./shares";
 
 /** Asking again right after a no gets the same no, without another notification. */
 const ASK_AGAIN_MS = 10 * 60_000;
@@ -42,11 +43,13 @@ export async function repeatAsks(context: PeerContext, only?: string): Promise<v
       if (before !== "waiting" && before !== "asked") return;
       let answer: Answer;
       try {
-        answer = await askMore(context.network, borrowed.ticket, ask.id);
+        answer = await askMore(context.network, freshTicket(state, borrowed.ticket), ask.id);
       } catch (error) {
         if (!(error instanceof PeerError)) return;
-        // Anything but "I don't know that message" means the share itself is over, which shows elsewhere.
-        answer = error.code === "badRequest" ? "outdated" : "declined";
+        // Only unknownGrant/notMember definitively end the ask; rate-limit/other errors retry later.
+        if (error.code === "badRequest") answer = "outdated";
+        else if (error.code === "unknownGrant" || error.code === "notMember") answer = "declined";
+        else return;
       }
       if (state.asks[grantId] !== ask || before === answer) return;
       ask.answer = answer;
@@ -110,7 +113,12 @@ export async function answerAsk(context: PeerContext, grantId: string, peerId: s
     const grows = growsBy(grant);
     if (!grows) throw new Error("That share can't be made bigger. Send them a new one.");
     const { unit, now, most } = grows;
-    const fits = unit === "floor" ? size < now && size >= most : size > now && size <= most;
+    const fits =
+      unit === "floor"
+        ? size < now && size >= most
+        : unit === "tokens"
+          ? Math.floor(size) > now && size <= most
+          : size > now && size <= most;
     if (!Number.isFinite(size) || !fits) throw new Error(unit === "percent" ? "Pick a percentage above what they have now, up to 100." : "Pick more than they have now.");
     // Dollars and tokens are counted over all of a code's tools, so they have to agree.
     for (const one of state.issuedGrants.filter((other) => (unit === "percent" ? other === grant : sameCode(other, grant)))) {

@@ -4,6 +4,7 @@ import type { BorrowedGrant, PersistedState } from "../types";
 import type { ChatChoice } from "../wire";
 import { PeerError, sendChatChoice } from "./client";
 import { clock, trySave, type PeerContext } from "./context";
+import { freshTicket } from "./shares";
 
 /** What to tell a lender. Until the notice has been seen that is no, whatever the default is. */
 export function choiceFor(state: PersistedState, lender: string): ChatChoice {
@@ -43,15 +44,16 @@ export async function tellChoices(context: PeerContext): Promise<void> {
   let changed = false;
   await Promise.all(
     [...tickets].map(async ([lender, ticket]) => {
-      const { at, share, told } = state.chatChoices[lender] ?? { told: true };
+      const entry = Object.hasOwn(state.chatChoices, lender) ? state.chatChoices[lender] : undefined;
+      const { at, share, told } = entry ?? { told: true, at: undefined, share: undefined };
       if (told || at === undefined || share === undefined) return;
       try {
-        await sendChatChoice(context.network, ticket, { share, at });
+        await sendChatChoice(context.network, freshTicket(state, ticket), { share, at });
       } catch (error) {
         // Only a pre-0.6.0 peer that rejects `chatChoice` with badRequest is considered delivered.
         if (!(error instanceof PeerError) || error.code !== "badRequest") return;
       }
-      const now = state.chatChoices[lender];
+      const now = Object.hasOwn(state.chatChoices, lender) ? state.chatChoices[lender] : undefined;
       if (now?.at !== at) return;
       now.told = true;
       changed = true;

@@ -8,7 +8,7 @@ import { nowIso, shortName } from "../util";
 import type { ControlRequest } from "../wire";
 import { answerShare, memberAddr, offerShare, PeerError, pingQuota } from "./client";
 import { clock, connectT3, trySave, type PeerContext } from "./context";
-import { memberOf } from "./shares";
+import { freshTicket, memberOf } from "./shares";
 
 const MAX_OFFERS_EACH = 32;
 
@@ -68,9 +68,9 @@ export async function deliverOffers(context: PeerContext, only?: string): Promis
       answer = "outdated";
     }
     const current = store.state.issuedGrants.find((one) => one.id === grants[0].id);
-    // They may have answered over their own connection while this was on its way.
+    // They may have answered over their own connection (or the grant ended) while this was on its way.
     const known = current && recipientOf(current, peerId)?.answer;
-    if (!current || known === "accepted" || known === "declined") return;
+    if (!current || !isLive(current, clock(context)) || known === "accepted" || known === "declined") return;
     if (noteAnswer(store.state, current, peerId, answer, clock(context))) changed = true;
   };
   await Promise.all(
@@ -91,6 +91,7 @@ export async function hearAnswer(context: PeerContext, peerId: string, offerId: 
     (one) => (one.codeId ?? one.id) === offerId && isLive(one, now) && !!recipientOf(one, peerId),
   );
   if (!grant || groupMember(store.state, peerId) === null) return false;
+  if (accept && recipientOf(grant, peerId)?.answer === "declined") return false;
   if (noteAnswer(store.state, grant, peerId, accept ? "accepted" : "declined", now)) await trySave(context);
   return true;
 }
@@ -164,8 +165,9 @@ function keepOffer(context: PeerContext, offer: Offer): BorrowedGrant[] {
     // What it is called and where it goes in T3 Code are this computer's to decide.
     const providerInstanceId = entryId(offer.lenderPeerId, tool);
     const displayName = `${lenderName}'s ${tool}`;
+    const latest = freshTicket(state, ticket);
     return {
-      ticket: { ...ticket, providerInstanceId, displayName, lenderName },
+      ticket: { ...latest, providerInstanceId, displayName, lenderName },
       quota: {
         grantId: ticket.grantId,
         providerInstanceId,
@@ -262,7 +264,7 @@ export async function tidyReceived(context: PeerContext): Promise<void> {
     store.state.offers.map(async (offer) => {
       if (groupMember(store.state, offer.lenderPeerId) === null) return gone.add(offer.id);
       try {
-        const quota = await pingQuota(network, offer.items[0].ticket);
+        const quota = await pingQuota(network, freshTicket(store.state, offer.items[0].ticket));
         if (quota.revoked) gone.add(offer.id);
       } catch (error) {
         if (error instanceof PeerError && error.code === "unknownGrant") gone.add(offer.id);
@@ -278,6 +280,8 @@ export async function tidyReceived(context: PeerContext): Promise<void> {
   state.borrowedGrants = state.borrowedGrants.filter((borrowed) => {
     if (!borrowed.direct) return true;
     if (groupMember(state, borrowed.ticket.lenderNodeId) === null) return false;
+    const ends = borrowed.quota.expiresAt ?? borrowed.ticket.policy.expiresAt;
+    if (ends !== null && Date.parse(ends) <= now) return false;
     return !hasEnded(borrowed, now) || borrowed.unknownToLender === true;
   });
   for (const { direct, ticket } of state.borrowedGrants) {

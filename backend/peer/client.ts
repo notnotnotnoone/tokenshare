@@ -34,7 +34,10 @@ export class PeerError extends Error {
 
 function isSocketAddr(text: string): boolean {
   const parts = /^(?:\[([^\]]+)\]|([^:]+)):(\d{1,5})$/.exec(text);
-  return !!parts && isIP(parts[1] ?? parts[2]) !== 0 && Number(parts[3]) > 0 && Number(parts[3]) <= 65535;
+  if (!parts) return false;
+  const port = Number(parts[3]);
+  const validHost = parts[1] !== undefined ? isIP(parts[1]) === 6 : isIP(parts[2]) === 4;
+  return validHost && port > 0 && port <= 65535;
 }
 
 function isRelayUrl(text: string): boolean {

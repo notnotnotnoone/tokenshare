@@ -11,12 +11,31 @@ import { tellChoices } from "./choices";
 import { deliverOffers, endOrphans, tidyReceived } from "./direct";
 import { repeatAsks } from "./more";
 import { notePlans, ownPlans } from "./plans";
-import { memberOf, refreshOwn } from "./shares";
+import { memberOf, freshTicket, refreshOwn } from "./shares";
 
 export const SYNC_EVERY_MS = 20_000;
 
 export async function syncAll(context: PeerContext): Promise<void> {
+  const beforeAddr = new Map(
+    context.store.state.borrowedGrants.map((b) => {
+      const t = freshTicket(context.store.state, b.ticket);
+      return [b.ticket.grantId, JSON.stringify([t.lenderRelayUrl, t.lenderDirectAddrs])];
+    }),
+  );
   await Promise.all([syncBorrowed(context), syncSquads(context)]);
+  // If a squad sync just discovered a newer address for a friend we couldn't reach, retry them now.
+  const now = clock(context);
+  const moved = context.store.state.borrowedGrants.filter((borrowed) => {
+    if (borrowed.quota.online || (borrowed.quota.revoked && !borrowed.unknownToLender) || hasEnded(borrowed, now)) {
+      return false;
+    }
+    const fresh = freshTicket(context.store.state, borrowed.ticket);
+    return JSON.stringify([fresh.lenderRelayUrl, fresh.lenderDirectAddrs]) !== beforeAddr.get(borrowed.ticket.grantId);
+  });
+  if (moved.length > 0) {
+    const retried = await Promise.all(moved.map(({ ticket }) => refreshQuota(context, ticket)));
+    if (retried.includes(true)) await trySave(context);
+  }
   // After the groups, so shares go to where people are now.
   await Promise.all([deliverOffers(context), tidyReceived(context), tellChoices(context), repeatAsks(context)]);
   await connectT3(context);
@@ -26,11 +45,12 @@ export async function syncAll(context: PeerContext): Promise<void> {
 export function startSyncLoop(context: PeerContext, everyMs = SYNC_EVERY_MS): () => void {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
+  const minDelay = Math.min(everyMs, 1_000);
   const tick = async () => {
     const started = Date.now();
     await syncAll(context).catch((error) => context.log.warn("Syncing with friends failed", error));
     if (!stopped) {
-      timer = setTimeout(tick, Math.max(0, everyMs - (Date.now() - started)));
+      timer = setTimeout(tick, Math.max(minDelay, everyMs - (Date.now() - started)));
       timer.unref?.();
     }
   };
@@ -56,20 +76,28 @@ async function swapLedger(
 
 /* Borrowed tools */
 
-const hasEnded = ({ policy }: GrantTicket, now: number) =>
-  policy.expiresAt !== null && Date.parse(policy.expiresAt) <= now;
+const hasEnded = (borrowed: { quota: BorrowedQuota; ticket: GrantTicket }, now: number) => {
+  const ends = borrowed.quota.expiresAt ?? borrowed.ticket.policy.expiresAt;
+  return ends !== null && Date.parse(ends) <= now;
+};
 
 /** Asks one friend what is left of a share. True if that changed anything. */
 export async function refreshQuota(context: PeerContext, ticket: GrantTicket, timeoutMs?: number): Promise<boolean> {
   const find = () => context.store.state.borrowedGrants.find((b) => b.ticket.grantId === ticket.grantId);
-  const before = JSON.stringify(find()?.quota);
+  const initial = find();
+  const before = JSON.stringify(initial?.quota);
+  const wasUnknown = initial?.unknownToLender === true;
   let change: Partial<BorrowedQuota> = {};
-  let unknown = false;
+  let unknown = wasUnknown;
   try {
-    change = await pingQuota(context.network, ticket, timeoutMs);
+    change = await pingQuota(context.network, freshTicket(context.store.state, ticket), timeoutMs);
+    unknown = false;
   } catch (error) {
-    if (!(error instanceof PeerError)) change = { online: false, paused: false };
-    else if (error.code === "unknownGrant") {
+    if (!(error instanceof PeerError)) {
+      change = { online: false, paused: false };
+      // A transient offline blip must not erase unknownToLender.
+      unknown = wasUnknown;
+    } else if (error.code === "unknownGrant") {
       unknown = true;
       change = { online: true, paused: false, revoked: true };
     }
@@ -79,8 +107,11 @@ export async function refreshQuota(context: PeerContext, ticket: GrantTicket, ti
   if (!borrowed || JSON.stringify(borrowed.quota) !== before) return false;
   // What it is called here isn't theirs to change.
   const next = { ...borrowed.quota, ...change, displayName: borrowed.quota.displayName };
-  if (JSON.stringify(next) === before) return false;
-  if (next.revoked) borrowed.unknownToLender = unknown || undefined;
+  const nextUnknown = next.revoked && unknown ? true : undefined;
+  const quotaChanged = JSON.stringify(next) !== before;
+  const unknownChanged = borrowed.unknownToLender !== nextUnknown;
+  if (!quotaChanged && !unknownChanged) return false;
+  if (nextUnknown) borrowed.unknownToLender = true;
   else delete borrowed.unknownToLender;
   if (next.revoked && !borrowed.quota.revoked) context.log.info(`${ticket.displayName} is no longer shared`);
   else if (!next.online && borrowed.quota.online) context.log.info(`${ticket.lenderName} can't be reached`);
@@ -92,22 +123,28 @@ async function syncBorrowed(context: PeerContext): Promise<void> {
   const { store } = context;
   const now = clock(context);
   const live = store.state.borrowedGrants.filter(
-    ({ ticket, quota, unknownToLender }) => (!quota.revoked || unknownToLender) && !hasEnded(ticket, now),
+    (borrowed) => (!borrowed.quota.revoked || borrowed.unknownToLender) && !hasEnded(borrowed, now),
   );
   let changed = false;
   const quotas = live.map(async ({ ticket }) => {
     if (await refreshQuota(context, ticket)) changed = true;
   });
-  // One ledger swap per friend, with the newest code they sent.
+  // One ledger swap per friend, preferring live grants over unknownToLender, then newest.
   const newest = new Map(
     live
-      .toSorted((a, b) => Date.parse(a.addedAt) - Date.parse(b.addedAt))
+      .toSorted((a, b) => {
+        const aLive = a.quota.revoked ? 0 : 1;
+        const bLive = b.quota.revoked ? 0 : 1;
+        return aLive - bLive || Date.parse(a.addedAt) - Date.parse(b.addedAt);
+      })
       .map(({ ticket }) => [ticket.lenderNodeId, ticket]),
   );
   const ledgers = [...newest.values()].map(async (ticket) => {
     const auth = { kind: "grant", grantId: ticket.grantId, secret: ticket.secret } as const;
     // Someone who can't be reached is already shown that way by the quota check.
-    if (await swapLedger(context, ticketAddr(ticket), auth, null).catch(() => false)) changed = true;
+    if (await swapLedger(context, ticketAddr(freshTicket(store.state, ticket)), auth, null).catch(() => false)) {
+      changed = true;
+    }
   });
   await Promise.all([...quotas, ...ledgers]);
   if (changed) await trySave(context);
@@ -159,6 +196,7 @@ async function exchange(context: PeerContext, squadId: string, peerId: string): 
   const removalsChanged = mergeRemovals(current, network.id, removed, now, undefined, network.sign);
   store.reached.set(peerId, true);
   notePlans(store, peerId, plans, now);
+  if (memberOf(current, peerId)?.left) return changed || removalsChanged;
   const auth = { kind: "squad", squadId, secret: current.secret } as const;
   const added = await swapLedger(context, addr, auth, current).catch(() => false);
   return changed || removalsChanged || added;

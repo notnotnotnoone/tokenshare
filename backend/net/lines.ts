@@ -29,7 +29,11 @@ export class LineBuffer {
   }
 
   next(): string | undefined {
-    return this.#ready.shift();
+    const line = this.#ready.shift();
+    if (line !== undefined && Buffer.byteLength(line, "utf8") > this.maxBytes) {
+      throw new Error("A message was too long.");
+    }
+    return line;
   }
 }
 
