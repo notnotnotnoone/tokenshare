@@ -149,6 +149,7 @@ interface PendingRequest {
   method: string;
   thread: string | null;
   startedAt: number;
+  standIn?: string;
 }
 
 interface OpeningWait {
@@ -405,6 +406,9 @@ class Shim {
   readonly #passed = new Set<string>();
   /** Whether the tool has said anything since the last message went there. */
   #spoke = false;
+  /** Maps a failed stand-in id (from an earlier offline open) to the real thread opened in its place. */
+  readonly #standInToReal = new Map<string, string>();
+  readonly #realToStandIn = new Map<string, string>();
   readonly #link: DirectLink | null;
   readonly #ws: WebSocket;
   readonly #pictures: ReadPictures;
@@ -498,12 +502,21 @@ class Shim {
     });
   }
 
+  #toLenderThread(thread: string): string {
+    return this.#standInToReal.get(thread) ?? thread;
+  }
+
+  #toBorrowerThread(thread: string): string {
+    return this.#realToStandIn.get(thread) ?? thread;
+  }
+
   async #showNotice(thread: string | null, why: string): Promise<void> {
     if (!thread) return;
     const clean = redact(why).replace(/[\s.]+$/, "");
-    this.#log.info(this.#note("Told the person in the chat", { thread, notice: clean }));
+    const shown = this.#toBorrowerThread(thread);
+    this.#log.info(this.#note("Told the person in the chat", { thread: shown, notice: clean }));
     const text = `\n\n**TokenShare:** ${clean}.\n\n`;
-    await this.#writeJson(chatMessage(thread, text));
+    await this.#writeJson(chatMessage(shown, text));
   }
 
   #syncFor(project: Project): BorrowerSync {
@@ -693,10 +706,13 @@ class Shim {
       await this.#sendFrame({ type: "acpJsonRpc", line: rawLine.trim(), subfolder: null });
       return;
     }
-    // A failed stand-in thread's id is not a real tool thread; send it as a new thread.
-    if (method === "session/load") {
+    // A failed stand-in thread's id is not a real tool thread; send it as a new thread and
+    // translate between the stand-in id T3 Code keeps using and the real id the tool assigns.
+    let standIn: string | undefined;
+    if (method === "session/load" || method === "session/resume") {
       const loaded = acp.sessionId(message);
-      if (loaded?.startsWith("tokenshare-")) {
+      if (loaded?.startsWith("tokenshare-") && !this.#standInToReal.has(loaded)) {
+        standIn = loaded;
         message.method = "session/new";
         const params = objectOf(message.params);
         if (params) delete params.sessionId;
@@ -717,6 +733,9 @@ class Shim {
     // The friend's computer must not see keys meant for this computer's own MCP servers.
     const sent = objectOf(message.params);
     if (sent) {
+      if (typeof sent.sessionId === "string") {
+        sent.sessionId = this.#toLenderThread(sent.sessionId);
+      }
       delete sent._meta;
       if (method === "initialize") acp.useFirstProtocol(sent);
       if (acp.opensSession(method)) {
@@ -737,6 +756,7 @@ class Shim {
         method: info.method,
         thread: info.thread,
         startedAt: Date.now(),
+        standIn,
       });
     }
     if (acp.opensSession(info.method) && idle) {
@@ -900,7 +920,12 @@ class Shim {
       if (acp.allowedFromLender(message)) {
         this.#spoke ||= acp.showsWork(message);
         await this.#pictures.bring(message, this.#project?.root ?? this.#lastFolder);
-        await this.#writeJson(only("method", "params"));
+        const forwarded = only("method", "params");
+        const params = objectOf(forwarded.params);
+        if (typeof params?.sessionId === "string") {
+          params.sessionId = this.#toBorrowerThread(params.sessionId);
+        }
+        await this.#writeJson(forwarded);
         return null;
       }
       this.#log.warn(`Refused "${String(message.method).slice(0, 80)}" from the friend's computer`);
@@ -914,6 +939,15 @@ class Shim {
     const pending = key ? this.#pending.get(key) : undefined;
     if (!key || !pending) return null;
     const reply = only("result", "error");
+    if (pending.standIn && (reply.error === undefined || reply.error === null)) {
+      const result = objectOf(reply.result);
+      const real = typeof result?.sessionId === "string" ? result.sessionId : null;
+      if (real) {
+        this.#standInToReal.set(pending.standIn, real);
+        this.#realToStandIn.set(real, pending.standIn);
+        result!.sessionId = pending.standIn;
+      }
+    }
     if (pending.method === "initialize") acp.hideUnsharedFeatures(reply);
     if (this.#plain && pending.method === "session/prompt") {
       const error = objectOf(reply.error);

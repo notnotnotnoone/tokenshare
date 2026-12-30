@@ -781,4 +781,92 @@ describe("shim chat and project sync", () => {
     expect(await w.git(w.remote, "for-each-ref", "--format=%(refname)", "refs/tokenshare")).toBe("");
     expect(client.invalid).toEqual([]);
   });
+
+  it("maps a stand-in thread id to the new real thread after session/load", async () => {
+    const borrower = await computers.computer("Bo");
+    const lender = await computers.computer("Ana");
+    const ticket = ticketFor(lender, lend(lender));
+    borrow(borrower, ticket);
+    const seen: Array<{ method: string; sessionId?: unknown }> = [];
+    fakeLender(lender, {
+      ticket,
+      onAcp: async (message, _line, conn) => {
+        const method = String(message?.method ?? "");
+        const params = message?.params as Record<string, unknown> | undefined;
+        seen.push({ method, sessionId: params?.sessionId });
+        if (method === "initialize") {
+          await conn.say({ protocolVersion: 1, agentCapabilities: { loadSession: true } }, message?.id);
+          return true;
+        }
+        if (method === "session/new") {
+          await conn.say({ sessionId: "real-thread-1" }, message?.id);
+          return true;
+        }
+        if (method === "session/set_config_option") {
+          if (params?.sessionId !== "real-thread-1") {
+            await conn.sayError(message?.id, -32029, "This thread isn't available any more. Start a new one.");
+            return true;
+          }
+          await conn.say({}, message?.id);
+          return true;
+        }
+        if (method === "session/prompt") {
+          if (params?.sessionId !== "real-thread-1") {
+            await conn.sayError(message?.id, -32029, "This thread isn't available any more. Start a new one.");
+            return true;
+          }
+          await conn.send({
+            type: "acpJsonRpc",
+            line: JSON.stringify({
+              jsonrpc: "2.0",
+              method: "session/update",
+              params: {
+                sessionId: "real-thread-1",
+                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hi" } },
+              },
+            }),
+          });
+          await conn.say({ stopReason: "end_turn" }, message?.id);
+          return true;
+        }
+        return false;
+      },
+    });
+    const daemon = await openDaemon(borrower);
+    const client = shimClient(argsFor(daemon, ticket, true), borrower.store.dataDir);
+    await client.ask(1, "initialize", { protocolVersion: 1, clientInfo: { name: "t3-code" } });
+    const loaded = await client.ask(2, "session/load", {
+      sessionId: "tokenshare-99999",
+      cwd: tmpdir(),
+      mcpServers: [],
+    });
+    expect(loaded.reply.error).toBeUndefined();
+    expect(loaded.reply.result?.sessionId).toBe("tokenshare-99999");
+
+    const configured = await client.ask(3, "session/set_config_option", {
+      sessionId: "tokenshare-99999",
+      configId: "model",
+      value: "claude-sonnet",
+    });
+    expect(configured.reply.error).toBeUndefined();
+
+    const prompt = await client.ask(4, "session/prompt", {
+      sessionId: "tokenshare-99999",
+      prompt: TEXT,
+    });
+    expect(prompt.reply.result?.stopReason).toBe("end_turn");
+    expect(
+      prompt.before.some(
+        (m) => m.method === "session/update" && (m.params as Record<string, unknown> | undefined)?.sessionId === "tokenshare-99999",
+      ),
+    ).toBe(true);
+    expect(seen).toEqual([
+      { method: "initialize", sessionId: undefined },
+      { method: "session/new", sessionId: undefined },
+      { method: "session/set_config_option", sessionId: "real-thread-1" },
+      { method: "session/prompt", sessionId: "real-thread-1" },
+    ]);
+    expect(await client.close()).toBe(0);
+    expect(client.invalid).toEqual([]);
+  });
 });
