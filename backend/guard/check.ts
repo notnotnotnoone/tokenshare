@@ -178,7 +178,7 @@ export function refusal(call: GuardedCall): string | null {
     let from = cwd;
     if (tool === "Glob" && key === "pattern") {
       // Only the part before the first wildcard is a place. Climbing after one could go anywhere.
-      if (/[*?[{].*\.\./.test(path)) return outside(`"${value}"`);
+      if (/[*?[{].*\.\./s.test(path)) return outside(`"${value}"`);
       path = path.replace(/[*?[{].*$/s, "");
       if (typeof input.path === "string") from = resolve(cwd, native(input.path, windows));
     }

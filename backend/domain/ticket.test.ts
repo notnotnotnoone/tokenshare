@@ -156,6 +156,15 @@ describe("TS- tickets", () => {
     };
     expect(() => decodeTickets(rawCode(TICKET_PREFIX, duplicate))).toThrow();
 
+    const duplicateProvider = {
+      ...duplicate,
+      tools: [
+        { grantId: "g1", providerInstanceId: "ts-same", displayName: "One", secret: "s1" },
+        { grantId: "g2", providerInstanceId: "ts-same", displayName: "Two", secret: "s2" },
+      ],
+    };
+    expect(() => decodeTickets(rawCode(TICKET_PREFIX, duplicateProvider))).toThrow();
+
     const tools = Array.from({ length: 17 }, (_, i) => ({
       grantId: `g${i}`,
       providerInstanceId: `ts-${i}`,

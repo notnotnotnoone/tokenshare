@@ -231,6 +231,7 @@ export function decodeTickets(text: string): GrantTicket[] {
     const lenderName = shortName(bundle.lenderName);
     const lenderDirectAddrs = bundle.lenderDirectAddrs.slice(0, MAX_ADDRS);
     const seen = new Set<string>();
+    const seenProviders = new Set<string>();
     for (const tool of bundle.tools) {
       const ticket = grantTicket.safeParse({
         version: 1,
@@ -248,8 +249,11 @@ export function decodeTickets(text: string): GrantTicket[] {
         },
       });
       if (!ticket.success) throw new Error("invalid ticket JSON");
-      if (seen.has(ticket.data.grantId)) throw new Error("invalid ticket JSON");
+      if (seen.has(ticket.data.grantId) || seenProviders.has(ticket.data.providerInstanceId)) {
+        throw new Error("invalid ticket JSON");
+      }
       seen.add(ticket.data.grantId);
+      seenProviders.add(ticket.data.providerInstanceId);
       tickets.push(ticket.data);
     }
   } else {

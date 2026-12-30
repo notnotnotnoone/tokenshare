@@ -92,7 +92,12 @@ export async function noteSquadChat(
   if (!borrowed) throw new Error("That share is gone.");
   const { lenderNodeId: peerId, providerInstanceId: entry } = borrowed.ticket;
   await store.update((state) => {
-    state.squadChats[thread] = { entry, peerId, name: personOf(state, borrowed), tool: borrowed.direct!.tool, inner, started, at: nowIso(clock(context)) };
+    Object.defineProperty(state.squadChats, thread, {
+      value: { entry, peerId, name: personOf(state, borrowed), tool: borrowed.direct!.tool, inner, started, at: nowIso(clock(context)) },
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
     // Opening it again starts from the share it ran on.
     if (started) state.lastUsed[entry] = grantId;
     trimChats(state.squadChats);

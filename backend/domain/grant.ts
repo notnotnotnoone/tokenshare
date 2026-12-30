@@ -222,11 +222,18 @@ export function readingRemainingPct(reading: QuotaReading, now: number): number 
  * `backAt: null` inside the result means a limit is used up but its reset time is unknown.
  */
 export function emptyUntil(reading: QuotaReading, now: number): { backAt: string | null } | null {
-  const empty = reading.windows.filter((window) => windowUsedNow(window, now) >= 100);
+  const empty = reading.windows.filter((window) => {
+    const used = windowUsedNow(window, now);
+    return !Number.isFinite(used) || used >= 100;
+  });
   if (empty.length === 0) return null;
   let latest: number | null = null;
   let unknown = false;
   for (const window of empty) {
+    if (!Number.isFinite(windowUsedNow(window, now))) {
+      unknown = true;
+      continue;
+    }
     const at = parseMs(window.resetsAt);
     if (at == null) {
       unknown = true;
@@ -333,8 +340,10 @@ function hasBrokenNumbers(grant: Grant): boolean {
   if (policy.lenderMinRemainingPct != null && !Number.isFinite(policy.lenderMinRemainingPct)) return true;
   if (policy.windowSecs != null && (!Number.isFinite(policy.windowSecs) || policy.windowSecs <= 0)) return true;
   if (policy.planShare != null && !Number.isFinite(policy.planShare.percent)) return true;
-  if (!Number.isFinite(usage.usedCostUsd) || !Number.isFinite(usage.usedTokens)) return true;
-  if (!Number.isFinite(usage.turns) || !Number.isFinite(usage.planUsedPct)) return true;
+  if (!Number.isFinite(usage.usedCostUsd) || usage.usedCostUsd < 0) return true;
+  if (!Number.isFinite(usage.usedTokens) || usage.usedTokens < 0) return true;
+  if (!Number.isFinite(usage.turns) || usage.turns < 0) return true;
+  if (!Number.isFinite(usage.planUsedPct) || usage.planUsedPct < 0) return true;
   if (policy.windowSecs != null && parseMs(usage.windowStartedAt) == null) return true;
   if (usage.planResetsAt != null && parseMs(usage.planResetsAt) == null) return true;
   return false;
@@ -361,7 +370,9 @@ export function evaluateGrant(
     if (planWindow == null) return denied({ kind: "planUnreadable" });
     if (share.percent <= 0) return denied({ kind: "planShareUsed", share });
     const shareLeft = share.percent - planUsed(grant, now);
-    const windowLeft = 100 - windowUsedNow(planWindow, now);
+    const windowUsed = windowUsedNow(planWindow, now);
+    if (!Number.isFinite(windowUsed)) return denied({ kind: "planUnreadable" });
+    const windowLeft = 100 - windowUsed;
     if (shareLeft <= 1e-9) return denied({ kind: "planShareUsed", share });
     if (windowLeft <= 0) return denied({ kind: "planUsedUp", window: share.window });
     // A share can't be worth more than what the lender really has.

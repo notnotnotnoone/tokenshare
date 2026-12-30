@@ -259,6 +259,21 @@ describe("sharing with someone in a squad", () => {
     expect(bo.store.state.borrowedGrants[0].t3Configured).toBe(false);
   });
 
+  it("removes existing T3 Code entries when a squad opts out of T3 Code", async () => {
+    const { people: [ana, bo], squadId } = await group("Ana", "Bo");
+    await shareWith(ana, share(squadId, bo.network.id));
+    await answerOffer(bo, bo.store.state.offers[0].id, true);
+    expect((await t3Names(bo)).sort()).toEqual(["Ana's Claude Code", "Squad's Claude Code"]);
+
+    // Opt out on rejoin / settings flip.
+    bo.store.state.squads[0].t3OptOut = true;
+    const { connectDirectT3 } = await import("./t3");
+    await connectDirectT3(bo);
+    expect(await t3Names(bo)).toEqual([]);
+    expect(bo.store.state.t3Direct).toEqual({});
+    expect(bo.store.state.borrowedGrants[0].t3Configured).toBe(false);
+  });
+
   it("says when the other app is too old to take it", async () => {
     const { people: [ana, bo], squadId } = await group("Ana", "Bo");
     const { ALPN_CONTROL } = await import("../wire");

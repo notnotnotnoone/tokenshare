@@ -328,4 +328,35 @@ describe("redeemCode", () => {
     const reopened = await Store.open(bo.store.dataDir);
     expect(reopened.state.borrowedGrants.map((b) => b.ticket.grantId)).toEqual([made.grants[0].id]);
   });
+
+  it("does not leave T3 Code configured when saving a redeemed grant fails", async () => {
+    const ana = await computers.computer("Ana");
+    const bo = await computers.computer("Bo", { t3: true });
+    const made = await createGrant(ana, base());
+    vi.spyOn(bo.store, "save").mockRejectedValueOnce(new Error("disk full"));
+
+    await expect(redeemCode(bo, made.ticketCode, true)).rejects.toThrow("disk full");
+    expect(bo.store.state.borrowedGrants).toEqual([]);
+    expect(existsSync(bo.t3!.settingsPath)).toBe(false);
+  });
+
+  it("keeps a grant revoked if a second concurrent revoke saved after the first failed", async () => {
+    const ana = await computers.computer("Ana");
+    const made = await createGrant(ana, base());
+    const id = made.grants[0].id;
+    const origSave = ana.store.save.bind(ana.store);
+    let call = 0;
+    vi.spyOn(ana.store, "save").mockImplementation(async () => {
+      call += 1;
+      if (call === 1) throw new Error("transient write failure");
+      return origSave();
+    });
+
+    const [first, second] = await Promise.allSettled([revokeGrant(ana, id), revokeGrant(ana, id)]);
+    expect(first.status).toBe("rejected");
+    expect(second.status).toBe("fulfilled");
+    expect(ana.store.state.issuedGrants[0].revoked).toBe(true);
+    const reopened = await Store.open(ana.store.dataDir);
+    expect(reopened.state.issuedGrants[0].revoked).toBe(true);
+  });
 });

@@ -100,10 +100,11 @@ async function connectNow(context: AppContext, gone: readonly Squad[]): Promise<
   }
   const allowed = (shares: BorrowedGrant[]) =>
     shares.some(({ direct }) => !state.squads.find((squad) => squad.id === direct!.squadId)?.t3OptOut);
+  const allowedEntries = new Map([...entries].filter(([, shares]) => allowed(shares)));
   const pools = [...state.squads, ...gone].flatMap((squad) => squad.t3Tools.map((tool) => ({ squad, tool })));
-  const extra = Object.keys(state.t3Direct).filter((id) => !entries.has(id) && !squad.has(id));
-  const wanted = [...entries]
-    .flatMap(([id, shares]) => (allowed(shares) ? [{ id, name: names.get(id)! }] : []))
+  const extra = Object.keys(state.t3Direct).filter((id) => !allowedEntries.has(id) && !squad.has(id));
+  const wanted = [...allowedEntries]
+    .map(([id]) => ({ id, name: names.get(id)! }))
     .concat([...squad.values()])
     .filter(({ id, name }) => state.t3Direct[id] !== name);
   const target = t3Target(context);

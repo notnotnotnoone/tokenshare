@@ -23,7 +23,8 @@ import type {
   SquadInvite,
 } from "../types";
 import { MAX_ADDRS } from "../types";
-import { randomHex, shortName } from "../util";
+import { randomHex, serial, shortName } from "../util";
+import type { Store } from "../store";
 import {
   clock,
   daemonPort,
@@ -286,19 +287,30 @@ export async function getGrantTicket(context: AppContext, grantId: string): Prom
   return encodeGrants(context, grants);
 }
 
+const revokeQueues = new WeakMap<Store, ReturnType<typeof serial>>();
+
+function withRevokeQueue(store: Store, work: () => Promise<void>): Promise<void> {
+  let queue = revokeQueues.get(store);
+  if (!queue) revokeQueues.set(store, (queue = serial()));
+  return queue(work);
+}
+
 /** Ends a code or a share sent to people, with every tool on it. */
-export async function revokeGrant(context: AppContext, grantId: string): Promise<void> {
-  const state = context.store.state;
-  const grant = state.issuedGrants.find((candidate) => candidate.id === grantId);
-  if (!grant) throw new Error("Grant not found");
-  const previous = state.issuedGrants.filter((item) => sameCode(item, grant)).map((item) => ({ item, revoked: item.revoked }));
-  for (const { item } of previous) item.revoked = true;
-  try {
-    await context.store.save();
-  } catch (error) {
-    for (const { item, revoked } of previous) item.revoked = revoked;
-    throw error;
-  }
+export function revokeGrant(context: AppContext, grantId: string): Promise<void> {
+  return withRevokeQueue(context.store, async () => {
+    const state = context.store.state;
+    const grant = state.issuedGrants.find((candidate) => candidate.id === grantId);
+    if (!grant) throw new Error("Grant not found");
+    const targets = state.issuedGrants.filter((item) => sameCode(item, grant) && !item.revoked);
+    if (targets.length === 0) return;
+    for (const item of targets) item.revoked = true;
+    try {
+      await context.store.save();
+    } catch (error) {
+      for (const item of targets) item.revoked = false;
+      throw error;
+    }
+  });
 }
 
 function notReached(ticket: GrantTicket): BorrowedQuota {
@@ -366,6 +378,29 @@ async function redeemFriend(
     answers.push({ ticket, quota: notReached(ticket) });
   }
 
+  const addedAt = new Date(clock(context)).toISOString();
+  const grants: BorrowedGrant[] = answers.map(({ ticket, quota }) => ({
+    ticket: structuredClone(ticket),
+    quota: structuredClone(quota),
+    t3Configured: false,
+    addedAt,
+  }));
+
+  // Save before touching T3 Code so a failed save never leaves an orphaned provider behind.
+  const state = store.state;
+  const known = new Set(grants.map((grant) => grant.ticket.grantId));
+  const replaced = state.borrowedGrants.filter((grant) => known.has(grant.ticket.grantId));
+  const kept = state.borrowedGrants.filter((grant) => !known.has(grant.ticket.grantId));
+  state.borrowedGrants.splice(0, state.borrowedGrants.length, ...kept, ...grants);
+  try {
+    await store.save();
+  } catch (error) {
+    // Undo only this redeem's entries so concurrent additions/removals aren't clobbered.
+    const rest = state.borrowedGrants.filter((grant) => !known.has(grant.ticket.grantId));
+    state.borrowedGrants.splice(0, state.borrowedGrants.length, ...rest, ...replaced);
+    throw error;
+  }
+
   const target = t3Target(context);
   const wantT3 = autoConfigureT3 === true;
   let t3Ready = false;
@@ -387,30 +422,24 @@ async function redeemFriend(
   }
   const port = daemonPort(context);
   let usageConnected = false;
-  const grants: BorrowedGrant[] = [];
-  for (const { ticket, quota } of answers) {
-    let t3Configured = false;
+  let configuredAny = false;
+  for (const grant of grants) {
     if (t3Ready && target && target.shimPath) {
       try {
         await upsertT3AcpProvider(
           target.settingsPath,
-          ticket.providerInstanceId,
-          ticket.displayName,
+          grant.ticket.providerInstanceId,
+          grant.ticket.displayName,
           target.shimPath,
-          ticket.grantId,
+          grant.ticket.grantId,
           port,
         );
-        t3Configured = true;
+        grant.t3Configured = true;
+        configuredAny = true;
       } catch (error) {
-        log.warn(`Couldn't add ${ticket.displayName} to T3 Code`, error);
+        log.warn(`Couldn't add ${grant.ticket.displayName} to T3 Code`, error);
       }
     }
-    grants.push({
-      ticket: structuredClone(ticket),
-      quota: structuredClone(quota),
-      t3Configured,
-      addedAt: new Date(clock(context)).toISOString(),
-    });
   }
   if (t3Ready && target) {
     try {
@@ -420,23 +449,8 @@ async function redeemFriend(
       log.warn("Couldn't add TokenShare's usage limits to T3 Code", error);
     }
   }
-
-  // Re-check after all awaits before mutating borrowedGrants.
-  if (hasConflict()) {
-    throw new Error("This code is for something another friend already shares with you. Ask for a new one.");
-  }
-  const state = store.state;
-  const known = new Set(grants.map((grant) => grant.ticket.grantId));
-  const replaced = state.borrowedGrants.filter((grant) => known.has(grant.ticket.grantId));
-  const kept = state.borrowedGrants.filter((grant) => !known.has(grant.ticket.grantId));
-  state.borrowedGrants.splice(0, state.borrowedGrants.length, ...kept, ...grants);
-  try {
-    await store.save();
-  } catch (error) {
-    // Undo only this redeem's entries so concurrent additions/removals aren't clobbered.
-    const rest = state.borrowedGrants.filter((grant) => !known.has(grant.ticket.grantId));
-    state.borrowedGrants.splice(0, state.borrowedGrants.length, ...rest, ...replaced);
-    throw error;
+  if (configuredAny) {
+    await store.save().catch((error) => log.warn("Couldn't save T3 Code setup status", error));
   }
 
   const online = grants.find((grant) => grant.quota.online);

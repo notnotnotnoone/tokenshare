@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import type { BorrowedGrant, Grant, MemberRecord, PersistedState, Recipient } from "../types";
 import { sameCode } from "./grant";
+import { isRemoved } from "./squad";
 
 /** What every T3 Code entry for a person in a group starts with. */
 export const ENTRY_PREFIX = "ts-from-";
@@ -19,9 +20,16 @@ export const isEntryId = (id: string) => /^ts-from-[0-9a-f]{24}$/.test(id);
 /** What a group says about someone who is in it with this computer. */
 export function groupMember(state: PersistedState, peerId: string): MemberRecord | null {
   let found: MemberRecord | null = null;
-  for (const { members } of state.squads) {
-    const member = Object.hasOwn(members, peerId) ? members[peerId] : undefined;
-    if (member && !member.left && (!found || member.updatedAt > found.updatedAt)) found = member;
+  let foundAt = -Infinity;
+  for (const squad of state.squads) {
+    const member = Object.hasOwn(squad.members, peerId) ? squad.members[peerId] : undefined;
+    if (!member || member.left || isRemoved(squad, peerId, member)) continue;
+    const at = Date.parse(member.updatedAt);
+    const memberAt = Number.isFinite(at) ? at : -Infinity;
+    if (!found || memberAt > foundAt) {
+      found = member;
+      foundAt = memberAt;
+    }
   }
   return found;
 }
@@ -51,11 +59,14 @@ export function noteAnswer(
     if (!sameCode(one, grant) || !one.direct) continue;
     const to = recipientOf(one, peerId);
     if (!to) continue;
+    // Terminal answers stay final, and "asked" never downgrades to waiting/outdated.
+    if (to.answer === "accepted" || to.answer === "declined") continue;
+    if (to.answer === "asked" && (answer === "waiting" || answer === "outdated")) continue;
     if (to.answer !== answer) {
       to.answer = answer;
       changed = true;
     }
-    if (answer === "accepted" && one.direct.startSecs !== null) {
+    if (answer === "accepted" && !one.revoked && one.direct.startSecs !== null) {
       one.policy.expiresAt = new Date(now + one.direct.startSecs * 1000).toISOString();
       one.usage.windowStartedAt = new Date(now).toISOString();
       one.direct.startSecs = null;
@@ -99,7 +110,7 @@ export function entryNames(state: PersistedState, entries: Map<string, BorrowedG
 
 /** How much of a share is left, to put the bigger one first. */
 function left({ quota, ticket }: BorrowedGrant): number {
-  const size = quota.planShare?.percent ?? ticket.policy.maxCostUsd ?? 0;
+  const size = quota.planShare?.percent ?? ticket.policy.planShare?.percent ?? ticket.policy.maxCostUsd ?? 0;
   return (size * (100 - quota.usedPercent)) / 100;
 }
 
@@ -110,6 +121,7 @@ export function pickDirect(
   skip: ReadonlySet<string> = new Set(),
 ): BorrowedGrant | null {
   const rank = (one: BorrowedGrant) => [
+    one.quota.online && !one.quota.paused && one.quota.usedPercent < 100 ? 1 : 0,
     one.quota.usedPercent < 100 ? 1 : 0,
     one.ticket.grantId === last ? 1 : 0,
     left(one),

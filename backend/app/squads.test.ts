@@ -7,8 +7,10 @@ import {
   getSquadCode,
   joinSquad,
   leaveSquad,
+  removeSquadMember,
 } from "./squads";
-import { world } from "./testing";
+import { shareWith } from "./direct";
+import { claudeReading, world } from "./testing";
 
 const computers = world();
 afterEach(async () => {
@@ -111,6 +113,62 @@ describe("squads and invites", () => {
       "invite code is from someone who has left it",
     );
     expect(cy.store.state.squads).toEqual([]);
+  });
+
+  it("removes a member and immediately revokes direct shares sent only to them", async () => {
+    const ana = await computers.computer("Ana");
+    const bo = await computers.computer("Bo");
+    claudeReading(ana);
+    const squad = await createSquad(ana, "The crew");
+    const code = await getSquadCode(ana, squad.id);
+    await joinSquad(bo, decodeSquadInvite(code), false);
+    await shareWith(ana, {
+      squadId: squad.id,
+      to: bo.network.id,
+      localProviderIds: ["claude-code"],
+      mode: "perFriendBudget",
+      planShare: { window: "weekly", percent: 20 },
+      ends: { kind: "never" },
+      maxCostUsd: null,
+      maxTokens: null,
+      lenderMinRemainingPct: null,
+      windowSecs: null,
+    });
+    expect(ana.store.state.issuedGrants[0].revoked).toBe(false);
+
+    // Pause background sync so we verify removeSquadMember itself ends orphan shares synchronously.
+    await bo.network.close();
+    await removeSquadMember(ana, squad.id, bo.network.id);
+    expect(ana.store.state.issuedGrants[0].revoked).toBe(true);
+  });
+
+  it("rolls back in-memory state when saving createSquad or leaveSquad fails", async () => {
+    const ana = await computers.computer("Ana");
+    vi.spyOn(ana.store, "save").mockRejectedValueOnce(new Error("disk full"));
+    await expect(createSquad(ana, "Fail")).rejects.toThrow("disk full");
+    expect(ana.store.state.squads).toEqual([]);
+
+    const squad = await createSquad(ana, "Keep");
+    const bo = await computers.computer("Bo");
+    await joinSquad(bo, decodeSquadInvite(await getSquadCode(ana, squad.id)), false);
+    claudeReading(ana);
+    await shareWith(ana, {
+      squadId: squad.id,
+      to: bo.network.id,
+      localProviderIds: ["claude-code"],
+      mode: "perFriendBudget",
+      planShare: { window: "weekly", percent: 20 },
+      ends: { kind: "never" },
+      maxCostUsd: null,
+      maxTokens: null,
+      lenderMinRemainingPct: null,
+      windowSecs: null,
+    });
+    vi.spyOn(ana.store, "save").mockRejectedValueOnce(new Error("disk full"));
+    await expect(leaveSquad(ana, squad.id)).rejects.toThrow("disk full");
+    expect(ana.store.state.squads.map((s) => s.id)).toEqual([squad.id]);
+    expect(ana.store.state.issuedGrants[0].revoked).toBe(false);
+    expect(ana.store.state.squads[0].members[ana.network.id].left).toBe(false);
   });
 });
 

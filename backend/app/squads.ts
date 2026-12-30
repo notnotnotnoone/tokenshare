@@ -76,7 +76,12 @@ export async function createSquad(context: AppContext, name: string): Promise<Sq
   const { store } = context;
   store.state.squads.push(squad);
   refreshOwn(peerContextFor(context), clock(context));
-  await store.save();
+  try {
+    await store.save();
+  } catch (error) {
+    store.state.squads = store.state.squads.filter((one) => one.id !== squad.id);
+    throw error;
+  }
   return viewOf(context, squad.id);
 }
 
@@ -198,8 +203,23 @@ export async function removeSquadMember(context: AppContext, squadId: string, pe
   const squad = store.state.squads.find((one) => one.id === squadId);
   if (!squad) throw new Error(GONE);
   if (peerId === network.id) throw new Error("Use Leave squad to remove yourself.");
+  const hadRemoved = squad.removed !== undefined;
+  const prevRemoved = squad.removed && Object.hasOwn(squad.removed, peerId) ? squad.removed[peerId] : undefined;
   if (!markRemoved(squad, network.id, peerId, clock(context), network.sign)) return;
-  await store.save();
+  const unrevoked = store.state.issuedGrants.filter((grant) => grant.direct && !grant.revoked);
+  endOrphans(store.state);
+  const flipped = unrevoked.filter((grant) => grant.revoked);
+  try {
+    await store.save();
+  } catch (error) {
+    if (prevRemoved !== undefined && squad.removed) squad.removed[peerId] = prevRemoved;
+    else if (squad.removed) {
+      delete squad.removed[peerId];
+      if (!hadRemoved && Object.keys(squad.removed).length === 0) delete squad.removed;
+    }
+    for (const grant of flipped) grant.revoked = false;
+    throw error;
+  }
   void syncSquad(peerContextFor(context), squadId).catch((error) =>
     context.log.warn("Couldn't share squad member removal yet", error),
   );
@@ -214,17 +234,38 @@ export async function leaveSquad(context: AppContext, squadId: string): Promise<
   const me = network.id;
   const now = clock(context);
   const others = presentMembers(squad).filter(([peer]) => peer !== me);
+  const prevOwn = Object.hasOwn(squad.members, me) ? squad.members[me] : undefined;
+  const key = groupKey(squadId);
+  const hadExtras = Object.hasOwn(state.extras, key);
+  const prevExtras = state.extras[key];
+  const prevOffers = state.offers;
+  const prevBorrowed = state.borrowedGrants;
+  const unrevoked = state.issuedGrants.filter((grant) => grant.direct && !grant.revoked);
+
   markLeft(squad, me, now, network.sign);
   state.squads.splice(at, 1);
-  delete state.extras[groupKey(squadId)];
+  delete state.extras[key];
   // Shares carry on with anyone you are still in another squad with.
   endOrphans(state);
+  const flipped = unrevoked.filter((grant) => grant.revoked);
   const still = new Set(state.squads.flatMap((one) => presentMembers(one).map(([peer]) => peer)));
   state.offers = state.offers.filter((offer) => still.has(offer.lenderPeerId));
   state.borrowedGrants = state.borrowedGrants.filter(({ direct, ticket }) => !direct || still.has(ticket.lenderNodeId));
   // Remove legacy entries in T3 Code before dropping the squad from disk so transient errors don't orphan them.
   await connectDirectT3(context, [squad]);
-  await store.save();
+  try {
+    await store.save();
+  } catch (error) {
+    if (prevOwn !== undefined) Object.defineProperty(squad.members, me, { value: prevOwn, enumerable: true, writable: true, configurable: true });
+    else delete squad.members[me];
+    state.squads.splice(Math.min(at, state.squads.length), 0, squad);
+    if (hadExtras) state.extras[key] = prevExtras;
+    else delete state.extras[key];
+    state.offers = prevOffers;
+    state.borrowedGrants = prevBorrowed;
+    for (const grant of flipped) grant.revoked = false;
+    throw error;
+  }
   if (others.length > 0) {
     const goodbyes = others.map(([peer, member]) =>
       squadSync(network, memberAddr(peer, member), squad, 3_000).catch(() => undefined),

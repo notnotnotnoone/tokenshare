@@ -121,6 +121,11 @@ describe("a Squad chat", () => {
     expect(findSquadChat(bo, "squad-2")).toBeNull();
     expect(findSquadChat(bo, "constructor")).toBeNull();
 
+    // Prototype keys must not corrupt squadChats or get lost.
+    await noteSquadChat(bo, { ...chat, thread: "__proto__", started: false });
+    expect(Object.getPrototypeOf(bo.store.state.squadChats)).toBe(Object.prototype);
+    expect(findSquadChat(bo, "__proto__")).toMatchObject({ entry: providerInstanceId, name: "Cy" });
+
     await takeBack(cy);
     await sync(bo);
     expect(findSquadChat(bo, "squad-1")?.why).toBe("Cy has this chat, and isn't sharing Claude Code with you any more. Start a new chat to use someone else's.");

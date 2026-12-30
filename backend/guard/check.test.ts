@@ -45,7 +45,7 @@ describe("file tools", () => {
     }
     expect(use("NotebookEdit", { notebook_path: "../a.ipynb" })).not.toBeNull();
     expect(use("Grep", { pattern: "x", path: home })).not.toBeNull();
-    for (const pattern of ["../**", "src/*/../../../home/*", `${home}/*`, "link/*", "{..,src}/*"]) expect(use("Glob", { pattern }), pattern).not.toBeNull();
+    for (const pattern of ["../**", "src/*/../../../home/*", `${home}/*`, "link/*", "{..,src}/*", "*\n/../home/*"]) expect(use("Glob", { pattern }), pattern).not.toBeNull();
     expect(use("Glob", { path: "src", pattern: "../../home/*" })).not.toBeNull();
   });
 

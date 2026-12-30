@@ -208,6 +208,18 @@ describe("grant", () => {
     expect(
       why(evaluateGrant(brokenPlan, true, null, quotaWindow(40, at(NOW + 2 * HOUR)), NOW)).kind,
     ).toBe("usageUnreadable");
+
+    const nanWindow = sampleGrant({ planShare: { window: "session", percent: 30 } });
+    expect(evaluateGrant(nanWindow, true, null, quotaWindow(Number.NaN, at(NOW + 2 * HOUR)), NOW).allowed).toBe(false);
+    expect(emptyUntil(reading([quotaWindow(Number.NaN, at(NOW + 2 * HOUR))]), NOW)).toEqual({ backAt: null });
+
+    const negativeCost = { ...grant, usage: { ...grant.usage, usedCostUsd: -5 } };
+    expect(why(evaluateGrant(negativeCost, true, null, null, NOW)).kind).toBe("usageUnreadable");
+    const negativePlan = sampleGrant({ planShare: { window: "session", percent: 30 } });
+    negativePlan.usage.planUsedPct = -10;
+    expect(
+      why(evaluateGrant(negativePlan, true, null, quotaWindow(40, at(NOW + 2 * HOUR)), NOW)).kind,
+    ).toBe("usageUnreadable");
   });
 
   it("immense window lengths are capped and never reset every turn or overflow dates", () => {
