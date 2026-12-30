@@ -1,9 +1,9 @@
 import { promises as fs } from "node:fs";
-import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
+import { request as httpRequest, Server as HttpServer, type IncomingHttpHeaders } from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { choiceId } from "../domain/choice";
 import { silentLog } from "../log";
@@ -814,6 +814,160 @@ describe("client and local helpers", () => {
     expect(await localKey(folder)).toBe(keys[0]);
     await fs.writeFile(keyPath(folder), "tiny");
     await expect(localKey(folder)).rejects.toThrow("damaged");
+  });
+
+  it("retries transient Windows lock errors when reading local.key and preserves valid keys on startup failure", async () => {
+    const folder = await fs.mkdtemp(join(tmpdir(), "tokenshare-key-retry-"));
+    cleanups.push(() => fs.rm(folder, { recursive: true, force: true, maxRetries: 5 }));
+    const created = await localKey(folder);
+    const realRead = fs.readFile.bind(fs);
+    let failures = 0;
+    const readSpy = vi.spyOn(fs, "readFile").mockImplementation((async (path: unknown, ...rest: unknown[]) => {
+      if (String(path) === keyPath(folder) && failures < 2) {
+        failures++;
+        throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+      }
+      return (realRead as (...args: unknown[]) => unknown)(path, ...rest);
+    }) as typeof fs.readFile);
+    try {
+      expect(await localKey(folder)).toBe(created);
+      expect(failures).toBe(2);
+    } finally {
+      readSpy.mockRestore();
+    }
+
+    const permSpy = vi.spyOn(fs, "readFile").mockImplementation((async (path: unknown, ...rest: unknown[]) => {
+      if (String(path) === keyPath(folder)) {
+        throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+      }
+      return (realRead as (...args: unknown[]) => unknown)(path, ...rest);
+    }) as typeof fs.readFile);
+    try {
+      const store = await Store.open(folder);
+      const hub = memoryHub();
+      await expect(
+        startDaemon({
+          store,
+          network: hub.peer(),
+          version: "test",
+          log: silentLog,
+          localCommand: async () => null,
+          pickShare: async () => null,
+          afterSession: async () => null,
+          port: 0,
+        }),
+      ).rejects.toThrow("EPERM");
+    } finally {
+      permSpy.mockRestore();
+    }
+    expect((await fs.readFile(keyPath(folder), "utf8")).trim()).toBe(created);
+  });
+
+  it("does not leave a daemon listening if close() races with a retry listen()", async () => {
+    const folder = await fs.mkdtemp(join(tmpdir(), "tokenshare-daemon-race-"));
+    cleanups.push(() => fs.rm(folder, { recursive: true, force: true, maxRetries: 5 }));
+    const store = await Store.open(folder);
+    const hub = memoryHub();
+    const holder = net.createServer((socket) => socket.destroy());
+    const busy = await new Promise<number>((resolve, reject) => {
+      holder.once("error", reject);
+      holder.listen(0, "127.0.0.1", () => resolve((holder.address() as net.AddressInfo).port));
+    });
+    cleanups.push(() => new Promise<void>((done) => holder.close(() => done())));
+    const daemon = await startDaemon({
+      store,
+      network: hub.peer(),
+      version: "test",
+      log: silentLog,
+      localCommand: async () => null,
+      pickShare: async () => null,
+      afterSession: async () => null,
+      port: busy,
+      retryMs: 20,
+    });
+    await new Promise<void>((done) => holder.close(() => done()));
+    // Intercept the next listen() call on the daemon's HTTP server and call close() before listening fires.
+    let closing: Promise<void> | null = null;
+    const realListen = HttpServer.prototype.listen;
+    const listenSpy = vi.spyOn(HttpServer.prototype, "listen").mockImplementation(function (this: HttpServer, ...args: unknown[]) {
+      listenSpy.mockRestore();
+      const result = realListen.apply(this, args as Parameters<HttpServer["listen"]>);
+      closing = daemon.close();
+      return result;
+    });
+    try {
+      for (let i = 0; i < 100 && !closing; i++) await sleep(5);
+      expect(closing).not.toBeNull();
+      await closing;
+      await sleep(30);
+      expect(await whoAnswers(busy, 200)).toEqual({ kind: "nothing" });
+    } finally {
+      listenSpy.mockRestore();
+      if (!closing) await daemon.close();
+    }
+  });
+
+  it("does not flush queued frames, calls no afterSession, and persists paused state on initial direct denial", async () => {
+    const borrower = await worldComputers.computer("Bo");
+    const lender = await worldComputers.computer("Ana");
+    const ticket = ticketFor(lender, lend(lender));
+    borrow(borrower, ticket);
+    const seenAfterHello: BorrowerFrame[] = [];
+    lender.network.listen({
+      [ALPN_ACP]: async (channel) => {
+        await receiveAs(channel, acpHello, MAX_HELLO_LINE);
+        await sleep(30);
+        await channel.send({
+          type: "denied",
+          message: "Your friend has paused sharing.",
+          quota: ticketQuota(ticket, { paused: true }),
+        });
+        // Keep reading briefly to catch any frames leaked after denial.
+        const maybe = await withTimeout(channel.receive(MAX_ACP_LINE), 80, "idle").catch(() => null);
+        if (maybe) seenAfterHello.push(maybe as BorrowerFrame);
+      },
+    });
+    const after: GrantTicket[] = [];
+    const daemon = await openDaemon(borrower, {
+      afterSession: async (ended) => {
+        after.push(ended);
+      },
+    });
+    const key = await localKey(borrower.store.dataDir);
+    const client = await dial(daemon.port, `/ws/acp/${ticket.grantId}`, { [KEY_HEADER]: key });
+    client.send({
+      type: "acpJsonRpc",
+      line: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+      subfolder: null,
+    });
+    expect(await client.next()).toMatchObject({ type: "denied", message: "Your friend has paused sharing." });
+    await client.closed;
+    await sleep(100);
+    expect(seenAfterHello).toEqual([]);
+    expect(after).toEqual([]);
+    const reopened = await Store.open(borrower.store.dataDir);
+    expect(reopened.state.borrowedGrants[0]!.quota.paused).toBe(true);
+  });
+
+  it("sends an error frame when a direct lender closes immediately after hello", async () => {
+    const borrower = await worldComputers.computer("Bo");
+    const lender = await worldComputers.computer("Ana");
+    const ticket = ticketFor(lender, lend(lender));
+    borrow(borrower, ticket);
+    lender.network.listen({
+      [ALPN_ACP]: async (channel) => {
+        await receiveAs(channel, acpHello, MAX_HELLO_LINE);
+        await channel.close();
+      },
+    });
+    const daemon = await openDaemon(borrower);
+    const key = await localKey(borrower.store.dataDir);
+    const client = await dial(daemon.port, `/ws/acp/${ticket.grantId}`, { [KEY_HEADER]: key });
+    expect(await client.next()).toEqual({
+      type: "error",
+      message: "The connection to your friend's computer closed.",
+    });
+    await client.closed;
   });
 });
 

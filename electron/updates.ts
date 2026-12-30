@@ -56,6 +56,7 @@ function installer({ log, updater: load, stopApp, relaunch, onProgress }: Update
     error: (message: unknown) => log.warn(String(message)),
   };
   let activeReopen: ((error: unknown) => void) | null = null;
+  let installing = false;
   // Keep a persistent listener so failed checks/downloads don't trigger uncaughtException.
   updater.on("error", (error) => {
     if (activeReopen) activeReopen(error);
@@ -91,11 +92,13 @@ function installer({ log, updater: load, stopApp, relaunch, onProgress }: Update
     }
     if (!version) throw new Error("You already have the newest version.");
     onProgress?.({ stage: "installing", percent: null });
+    installing = true;
     await stopApp();
     let reopening = false;
     const reopen = (error: unknown) => {
       if (reopening) return;
       reopening = true;
+      installing = false;
       activeReopen = null;
       log.warn("Couldn't start the installer", error);
       relaunch();
@@ -111,7 +114,7 @@ function installer({ log, updater: load, stopApp, relaunch, onProgress }: Update
   let running: Promise<void> | null = null;
   return {
     async check() {
-      activeReopen = null;
+      if (!installing) activeReopen = null;
       try {
         const version = await newer();
         return version ? { version, install: "app" } : null;

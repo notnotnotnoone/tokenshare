@@ -21,7 +21,12 @@ export async function readLocalKey(dataDir: string): Promise<string | null> {
     try {
       if ((await fs.stat(path)).size <= 1024) text = (await fs.readFile(path, "utf8")).trim();
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return null;
+      if (attempt < 4 && ["EPERM", "EACCES", "EBUSY"].includes(code ?? "")) {
+        await sleep(20 * (attempt + 1));
+        continue;
+      }
       throw error;
     }
     if (KEY.test(text)) {

@@ -91,9 +91,9 @@ export async function removeLocalProvider(
 
 export async function acknowledgeStateRecovery(runtime: Runtime): Promise<void> {
   if (runtime.store.loadError === null) return;
-  runtime.store.loadError = null;
-  // Saving replaces the unreadable file with a good one, so the warning doesn't come back.
+  // Save first so a failed write keeps the warning visible while the unreadable file is still on disk.
   await runtime.store.save();
+  runtime.store.loadError = null;
 }
 
 /** Chooses what a friend's or group's Claude may use. Null goes back to not having chosen. */

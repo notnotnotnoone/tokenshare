@@ -81,6 +81,7 @@ export async function startDaemon(context: DaemonContext): Promise<Daemon> {
   const { dataDir } = context.store;
   // Made now, so the connector never finds it half written. A damaged one is only ever replaced here.
   await localKey(dataDir).catch(async (error) => {
+    if (!(error instanceof Error && error.message.includes("is damaged"))) throw error;
     log.warn("Making a new local key", error);
     await fs.rm(keyPath(dataDir), { force: true });
     await localKey(dataDir);
@@ -216,6 +217,11 @@ export async function startDaemon(context: DaemonContext): Promise<Daemon> {
       };
       const listening = () => {
         server.removeListener("error", failed);
+        if (closed) {
+          server.close();
+          server.closeAllConnections();
+          return done();
+        }
         port = (server.address() as AddressInfo).port;
         problem = null;
         log.info(`TokenShare local daemon listening on http://127.0.0.1:${port}`);

@@ -50,8 +50,12 @@ export async function repairT3Now(runtime: Runtime, grant: string | null): Promi
     now: runtime.now(),
     grant,
   });
-  // An explicit repair is the user asking for tools that were kept out of T3 Code before.
-  for (const squad of store.state.squads) setT3Allowed(store, squad.id, true);
+  // An explicit full repair is the user asking for tools that were kept out of T3 Code before.
+  if (!grant && store.state.squads.some((squad) => squad.t3OptOut)) {
+    await store.update((state) => {
+      for (const squad of state.squads) setT3Allowed(store, squad.id, true);
+    });
+  }
   return changed;
 }
 

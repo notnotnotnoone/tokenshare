@@ -12,7 +12,7 @@ import type { QuotaReading } from "../types";
 import type { Runtime } from "./context";
 
 /** What is left on the tightest limit T3 Code or the CLI reported, like `ProviderQuota.remainingPct`. */
-export function readingRemaining(reading: QuotaReading, now: number): number {
+export function readingRemaining(reading: QuotaReading, now: number): number | null {
   let used = 0;
   let current = 0;
   for (const window of reading.windows) {
@@ -22,7 +22,7 @@ export function readingRemaining(reading: QuotaReading, now: number): number {
     current++;
     used = Math.max(used, Number.isFinite(window.usedPercent) ? window.usedPercent : 100);
   }
-  if (current === 0) return 0;
+  if (current === 0) return null;
   return Math.min(100, Math.max(0, 100 - used));
 }
 
@@ -32,11 +32,13 @@ export function dashboardSnapshot(runtime: Runtime): DashboardSnapshot {
   const { state } = store;
   const providerQuotas: Record<string, ProviderQuota> = {};
   for (const [id, reading] of store.quotaReadings) {
+    const remainingPct = readingRemaining(reading, now);
+    if (remainingPct === null) continue;
     providerQuotas[id] = {
       source: reading.source,
       checkedAt: reading.checkedAt,
       windows: reading.windows.map((window) => ({ ...window })),
-      remainingPct: readingRemaining(reading, now),
+      remainingPct,
     };
   }
   const pace: DashboardSnapshot["pace"] = {};

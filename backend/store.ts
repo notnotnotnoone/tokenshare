@@ -1,7 +1,7 @@
 // Everything TokenShare remembers, in ~/.tokenshare: saved state, this computer's network key,
 // and the facts that only matter while it runs.
 import { createHash, randomBytes } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { constants, promises as fs } from "node:fs";
 import net from "node:net";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
@@ -127,11 +127,26 @@ export class Store {
     const path = join(this.dataDir, "identity.key");
     if (!(await fs.stat(path).then(() => true, () => false))) {
       const temp = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
-      await fs.writeFile(temp, randomBytes(32), { mode: 0o600 });
+      const handle = await fs.open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
       try {
-        await fs.link(temp, path);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        try {
+          await handle.writeFile(randomBytes(32));
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        try {
+          await fs.link(temp, path);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+            // Another process created it first.
+          } else {
+            // Some file systems have no hard links.
+            await fs.copyFile(temp, path, constants.COPYFILE_EXCL).catch((copyError: NodeJS.ErrnoException) => {
+              if (copyError.code !== "EEXIST") throw copyError;
+            });
+          }
+        }
       } finally {
         await fs.rm(temp, { force: true }).catch(() => {});
       }
@@ -199,16 +214,17 @@ export async function holdFolder(dataDir: string): Promise<() => Promise<void>> 
   try {
     await listen();
   } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
     // A Unix socket file outlives a crash. Only take it over once nobody answers on EADDRINUSE.
     if (
       process.platform === "win32" ||
-      (error as NodeJS.ErrnoException).code !== "EADDRINUSE" ||
+      code !== "EADDRINUSE" ||
       (await answers(address))
     ) {
       server.close();
-      throw error instanceof Error && (error as NodeJS.ErrnoException).code !== "EADDRINUSE" && process.platform !== "win32"
-        ? error
-        : new Error("Another TokenShare is using this folder");
+      throw code === "EADDRINUSE"
+        ? new Error("Another TokenShare is using this folder")
+        : error;
     }
     await fs.rm(address, { force: true });
     try {

@@ -1,8 +1,10 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { promises as fs, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultState, holdFolder, isHeld, Store } from "./store";
+import { writeAtomic } from "./util";
 
 let dir: string;
 beforeEach(() => (dir = mkdtempSync(join(tmpdir(), "ts-store-"))));
@@ -117,5 +119,52 @@ describe("Store", () => {
     expect(store.using()).toEqual(["g"]);
     two();
     expect(store.using()).toEqual([]);
+  });
+
+  it("removes temporary file if writeAtomic fails during write or sync", async () => {
+    const target = join(dir, "state.json");
+    const realOpen = fs.open.bind(fs);
+    const openSpy = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await realOpen(...args);
+      vi.spyOn(handle, "sync").mockRejectedValueOnce(new Error("ENOSPC: no space left"));
+      return handle;
+    });
+    try {
+      await expect(writeAtomic(target, "{}")).rejects.toThrow("ENOSPC");
+    } finally {
+      openSpy.mockRestore();
+    }
+    expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("falls back to exclusive copy when hard links are unsupported in identity()", async () => {
+    const store = await Store.open(dir);
+    const linkError = Object.assign(new Error("EXDEV: cross-device link"), { code: "EXDEV" });
+    const linkSpy = vi.spyOn(fs, "link").mockRejectedValueOnce(linkError);
+    try {
+      const key = await store.identity();
+      expect(key.length).toBe(32);
+      expect(await store.identity()).toEqual(key);
+    } finally {
+      linkSpy.mockRestore();
+    }
+    expect(readdirSync(dir).filter((name) => name.includes(".tmp"))).toEqual([]);
+  });
+
+  it("does not disguise non-EADDRINUSE lock errors as another running instance", async () => {
+    const realCreateServer = net.createServer.bind(net);
+    const createSpy = vi.spyOn(net, "createServer").mockImplementation((...args) => {
+      const server = realCreateServer(...(args as [any]));
+      vi.spyOn(server, "listen").mockImplementation((() => {
+        process.nextTick(() => server.emit("error", Object.assign(new Error("EINVAL: bad pipe"), { code: "EINVAL" })));
+        return server;
+      }) as typeof server.listen);
+      return server;
+    });
+    try {
+      await expect(holdFolder(dir)).rejects.toThrow("EINVAL");
+    } finally {
+      createSpy.mockRestore();
+    }
   });
 });

@@ -129,9 +129,9 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
     const quota = { ...said, grantId, providerInstanceId, displayName };
     const borrowed = context.store.state.borrowedGrants.find((b) => b.ticket.grantId === grantId);
     if (!borrowed) return;
-    const ended = quota.revoked !== borrowed.quota.revoked;
+    const stateChanged = quota.revoked !== borrowed.quota.revoked || quota.paused !== borrowed.quota.paused;
     borrowed.quota = quota;
-    if (ended) void context.store.save().catch((error) => log.warn("Couldn't save that a code ended", error));
+    if (stateChanged) void context.store.save().catch((error) => log.warn("Couldn't save that a code changed", error));
   };
 
   const reach = async (ticket: GrantTicket, ms: number) => {
@@ -189,12 +189,13 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
         own?.answered(said, first?.type === "ready", why);
         if (first?.type === "ready") log.info(note("Friend's computer answered", answer));
         else log.warn(note("Friend's computer answered", answer));
-        if (direct || (first && first.type !== "denied" && first.type !== "error")) {
+        if (first && first.type !== "denied" && first.type !== "error") {
           return { channel: to, ticket, first };
         }
         void to.close();
         refusal = first ?? { type: "error", message: CLOSED };
         missed = () => own?.failed(ticket, tried, true, why ?? CLOSED);
+        if (direct) break;
       } catch (error) {
         void to?.close();
         log.warn(note(`Couldn't reach ${ticket.lenderName}`, { grant: ticket.grantId, ms: Date.now() - tried }), error);
@@ -220,6 +221,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
   }
 
   let ticket: GrantTicket | null = null;
+  let started = false;
   try {
     const adopted = await adopt();
     if ("refusal" in adopted) {
@@ -242,7 +244,10 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
         log.warn(note("Friend's computer sent a problem", { type: frame.type, why: frame.message }));
       }
       own?.received(frame);
-      if (frame.type === "ready") release ??= context.store.useShare(ticket.grantId);
+      if (frame.type === "ready") {
+        started = true;
+        release ??= context.store.useShare(ticket.grantId);
+      }
       await tell(frame);
       frame = await next(channel);
       observed = false;
@@ -261,7 +266,7 @@ export async function relay(ws: WebSocket, id: string, context: DaemonContext): 
     release?.();
     if (!failed) ws.close(1000);
     if (channel) await withTimeout(Promise.resolve().then(() => channel?.close()), 2000, "Closing took too long").catch(() => {});
-    if (ticket) {
+    if (ticket && started) {
       const ending = ticket;
       void withTimeout(Promise.resolve().then(() => context.afterSession(ending)), AFTER_MS, "It took too long").catch(
         (error) => log.warn("Couldn't swap usage records after a session", error),

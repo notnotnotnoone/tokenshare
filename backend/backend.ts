@@ -42,7 +42,7 @@ import { adoptShellPath, findProgram } from "./tools/find";
 import { spawnHelperUpdates } from "./tools/helper";
 import type { QuotaReading } from "./types";
 import { writeLaunchers } from "./launcher";
-import { shortName } from "./util";
+import { shortName, withTimeout } from "./util";
 import { ALPN_ACP, ALPN_CONTROL } from "./wire";
 
 /** Extra controls for tests and unusual launches. None of these change how the app behaves. */
@@ -188,6 +188,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       take: async (providerId: string, reading: QuotaReading): Promise<boolean> => {
         const isClaude = store!.state.localProviders.find((one) => one.id === providerId)?.kind === "claudeCode";
         if (isClaude) await ownCost.refresh();
+        if (stopping) return false;
         const { issuedGrants } = store!.state;
         const before = turns.reading(providerId);
         const readAt = Date.parse(reading.checkedAt);
@@ -197,21 +198,27 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
         past.takeReading(providerId, reading, (from, to) => ownUses(providerId, from, to));
         const line = describeReading(providerId, before, reading, parts, charged, issuedGrants);
         if (line) log.info(line);
-        if (changed) {
+        if (changed && !stopping) {
           await store!.save().catch((error) => log.warn("Couldn't save what friends used", error));
         }
         return changed;
       },
     };
     let soonTimer: NodeJS.Timeout | undefined;
-    const refreshQuotasNow = async (
+    const quotasInFlight = new Set<Promise<void>>();
+    const refreshQuotasNow = (
       opts: { staleAfterMs?: number; mayProbe?: boolean } = {},
     ): Promise<void> => {
-      await quota.refresh(store!.state.localProviders, sink, {
-        staleAfterMs: opts.staleAfterMs ?? STALE_AFTER_MS,
-        mayProbe: opts.mayProbe ?? true,
-        now: now(),
-      });
+      const work = quota
+        .refresh(store!.state.localProviders, sink, {
+          staleAfterMs: opts.staleAfterMs ?? STALE_AFTER_MS,
+          mayProbe: opts.mayProbe ?? true,
+          now: now(),
+        })
+        .then(() => undefined)
+        .finally(() => quotasInFlight.delete(work));
+      quotasInFlight.add(work);
+      return work;
     };
     const refreshQuotasSoon = () => {
       if (stopping) return;
@@ -220,6 +227,7 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
       if (soonTimer) clearTimeout(soonTimer);
       soonTimer = setTimeout(() => {
         soonTimer = undefined;
+        if (stopping) return;
         void refreshQuotasNow({ staleAfterMs: REFRESH_SOON_STALE_MS, mayProbe: true }).catch((error) =>
           log.warn("Checking plan limits failed", error),
         );
@@ -375,6 +383,9 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
             await network.close().catch((error) => log.warn("Couldn't close the network", error));
             network = null;
           }
+          if (quotasInFlight.size > 0) {
+            await withTimeout(Promise.allSettled([...quotasInFlight]), 3000, "Quota refresh took too long").catch(() => {});
+          }
           await chats?.close().catch(() => log.warn("Couldn't save friends' chats on the way out"));
           await own?.close();
           await history?.close().catch((error) => log.warn("Couldn't save the history on the way out", error));
@@ -393,9 +404,17 @@ export async function startBackend(options: BackendStartOptions): Promise<Backen
     return backend;
   } catch (error) {
     log.error("TokenShare couldn't start", error);
+    for (const stop of stops.splice(0).reverse()) {
+      try {
+        await stop();
+      } catch {
+        // Best-effort cleanup after startup failure.
+      }
+    }
     await daemon?.close().catch(() => {});
     await network?.close().catch(() => {});
     await chats?.close().catch(() => {});
+    await own?.close().catch(() => {});
     await history?.close().catch(() => {});
     if (releaseLock) await releaseLock().catch(() => {});
     throw error;

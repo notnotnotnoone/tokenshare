@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   CodePreview,
   DashboardSnapshot,
@@ -502,5 +502,97 @@ describe("folder lock, recovery, settings and diagnostics", () => {
     await ana.invoke("set_background", { keepRunning: false, startWithComputer: false });
     expect(ana.backend.keepRunning()).toBe(false);
     expect(autostartOn).toBe(false);
+  });
+
+  it("keeps stateLoadError when acknowledge_state_recovery fails to save", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ts-backend-ack-fail-"));
+    world.dirs.push(dir);
+    writeFileSync(join(dir, "state.json"), "{ not json");
+    const recovered = await world.computerIn("RecoveredFail", dir);
+    expect((await recovered.invoke<DashboardSnapshot>("get_dashboard")).stateLoadError).toMatch(/couldn't read/i);
+    const spy = vi.spyOn(recovered.runtime.store, "save").mockRejectedValueOnce(new Error("ENOSPC"));
+    try {
+      await expect(recovered.invoke("acknowledge_state_recovery")).rejects.toThrow("ENOSPC");
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await recovered.invoke<DashboardSnapshot>("get_dashboard")).stateLoadError).toMatch(/couldn't read/i);
+  });
+
+  it("persists cleared squad t3OptOut after explicit repairT3", async () => {
+    const ana = await world.computer("AnaRepair", { t3: true });
+    const squad = await ana.invoke<{ id: string }>("create_squad", { name: "Crew" });
+    await ana.runtime.store.update((state) => {
+      state.squads.find((s) => s.id === squad.id)!.t3OptOut = true;
+    });
+    const key = await readLocalKey(ana.dir);
+    const body = JSON.stringify({ do: "repairT3" });
+    const res = await daemonRequest(
+      ana.runtime.daemon.port,
+      "POST",
+      "/local",
+      { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)), "x-tokenshare-key": key! },
+      body,
+    );
+    expect(res.status).toBe(200);
+    // Check state.json directly without shutting down (shutdown flushes memory and hides missing saves).
+    const onDisk = JSON.parse(readFileSync(join(ana.dir, "state.json"), "utf8")) as {
+      squads: Array<{ id: string; t3OptOut?: boolean }>;
+    };
+    expect(onDisk.squads.find((s) => s.id === squad.id)?.t3OptOut).toBeUndefined();
+  });
+
+  it("waits for an in-flight quota refresh during shutdown", async () => {
+    const ana = await world.computer("AnaShutdownQuota");
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const spy = vi.spyOn(ana.runtime.quota, "refresh").mockImplementation(async () => {
+      await gate;
+      order.push("quota-end");
+      return { probed: false, changed: false };
+    });
+    try {
+      const refreshing = ana.runtime.refreshQuotas();
+      const closing = ana.backend.shutdown().then(() => {
+        order.push("shutdown-done");
+      });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      release();
+      await Promise.all([refreshing, closing]);
+      expect(order).toEqual(["quota-end", "shutdown-done"]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("omits an expired reading from providerQuotas instead of reporting 0% left", async () => {
+    const ana = await world.computer("AnaExpiredReading");
+    const past = ana.clock.value - 60_000;
+    ana.runtime.store.quotaReadings.set("claude-code", {
+      source: "cli",
+      checkedAt: new Date(past - 60_000).toISOString(),
+      windows: [{ id: "five_hour", label: "Session", usedPercent: 100, resetsAt: new Date(past).toISOString() }],
+    });
+    const dashboard = await ana.invoke<DashboardSnapshot>("get_dashboard");
+    expect(dashboard.providerQuotas["claude-code"]).toBeUndefined();
+  });
+
+  it("cleans up OwnTurns and background timers if startup fails in onStart", async () => {
+    const { OwnTurns } = await import("./history/own");
+    const closeSpy = vi.spyOn(OwnTurns.prototype, "close");
+    try {
+      await expect(
+        world.computer("FailStart", {
+          background: true,
+          onStart: () => {
+            throw new Error("boom during onStart");
+          },
+        }),
+      ).rejects.toThrow("boom during onStart");
+      expect(closeSpy).toHaveBeenCalled();
+    } finally {
+      closeSpy.mockRestore();
+    }
   });
 });

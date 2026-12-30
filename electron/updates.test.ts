@@ -142,6 +142,41 @@ describe("updates on Windows", () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(events).toEqual(["check", "download", "stop", "install true true", "relaunch"]);
   });
+
+  it("still reopens TokenShare if check() runs while quitAndInstall is in progress", async () => {
+    const events: string[] = [];
+    let releaseInstall!: () => void;
+    const waitInstall = new Promise<void>((resolve) => (releaseInstall = resolve));
+    let onError: ((error: Error) => void) | null = null;
+    const updater: Updater = {
+      autoDownload: true,
+      autoInstallOnAppQuit: true,
+      logger: null,
+      async checkForUpdates() {
+        events.push("check");
+        return { isUpdateAvailable: true, updateInfo: { version: "0.4.2" } };
+      },
+      async downloadUpdate() {
+        events.push("download");
+      },
+      quitAndInstall() {
+        events.push("install");
+        void waitInstall.then(() => onError?.(new Error("no installer")));
+      },
+      on(event, listener) {
+        if (event === "error") onError = listener as (error: Error) => void;
+      },
+      once(_event, listener) {
+        onError = listener;
+      },
+    };
+    const updates = make("win32", { updater }, events)!;
+    await updates.install();
+    await updates.check();
+    releaseInstall();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(events).toContain("relaunch");
+  });
 });
 
 describe("updates on a Mac", () => {
