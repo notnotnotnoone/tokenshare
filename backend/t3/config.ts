@@ -258,20 +258,29 @@ async function acquireLock(lockPath: string): Promise<() => Promise<void>> {
         }
       };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      const code = (error as NodeJS.ErrnoException).code;
+      // On Windows, opening a lockfile as another process deletes or holds it can report EPERM/EACCES.
+      if (code !== "EEXIST" && code !== "EPERM" && code !== "EACCES") {
         throw new Error("Couldn't lock T3 Code's settings.json", { cause: error });
       }
-      try {
-        const info = await fs.stat(lockPath);
-        if (Date.now() - info.mtimeMs > LOCK_STALE_MS) {
-          await fs.rm(lockPath, { force: true }).catch(() => {});
-          continue;
+      if (code === "EEXIST") {
+        try {
+          const info = await fs.stat(lockPath);
+          if (Date.now() - info.mtimeMs > LOCK_STALE_MS) {
+            const removed = await fs.rm(lockPath, { force: true }).then(() => true, () => false);
+            if (removed && Date.now() < deadline) continue;
+          }
+        } catch (statError) {
+          if ((statError as NodeJS.ErrnoException).code === "ENOENT" && Date.now() < deadline) continue;
         }
-      } catch (statError) {
-        if ((statError as NodeJS.ErrnoException).code === "ENOENT") continue;
       }
       if (Date.now() >= deadline) {
-        throw new Error("T3 Code's settings.json is being edited by another program; try again");
+        throw new Error(
+          code === "EEXIST"
+            ? "T3 Code's settings.json is being edited by another program; try again"
+            : "Couldn't lock T3 Code's settings.json",
+          { cause: error },
+        );
       }
       await sleep(Math.min(20 + attempt * 10, 150));
     }

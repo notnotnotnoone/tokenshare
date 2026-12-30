@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Log } from "../log";
 import { cleaner } from "./clean";
 import { Chats, KEEP_DAYS } from "./store";
@@ -200,6 +200,65 @@ describe("friends' chats", () => {
     expect((await chats.read(good.id, null, 0)).items).toHaveLength(2);
     expect(lines.length).toBeGreaterThan(1);
     expect(lines.join("\n")).not.toMatch(/keep-me|Sam/);
+  });
+
+  it("does not wipe or cache empty chat items on transient readFile errors", async () => {
+    const { clock, open } = await setup();
+    let chats = await open();
+    await chats.hear("friend", { share: true, at: 1 });
+    (await chats.begin(start("important history")))!.end("done", null, 0.5);
+    clock.now += 20 * DAY;
+    (await chats.begin(start("recent turn", { turnId: "turn-2" })))!.end("done", null, 0.5);
+    const id = chats.list()[0].id;
+    await chats.close();
+
+    chats = await open();
+    const realReadFile = fs.readFile.bind(fs);
+    const spy = vi.spyOn(fs, "readFile").mockImplementation(async (path, ...rest) => {
+      if (String(path).endsWith("chat.jsonl")) {
+        throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+      }
+      return (realReadFile as any)(path, ...rest);
+    });
+    try {
+      await expect(chats.read(id, null, 0)).rejects.toThrow();
+      clock.now += (KEEP_DAYS - 19) * DAY;
+      await chats.tidy();
+      expect(chats.list().map((one) => one.id)).toEqual([id]);
+    } finally {
+      spy.mockRestore();
+    }
+
+    const page = await chats.read(id, null, 0);
+    expect(page.items.filter((item) => item.kind === "asked")).toHaveLength(2);
+  });
+
+  it("preserves item order when a failed save is retried after newer items are added", async () => {
+    const { open } = await setup();
+    let chats = await open();
+    await chats.hear("friend", { share: true, at: 1 });
+    const turn = (await chats.begin(start("first message")))!;
+    const realAppend = fs.appendFile.bind(fs);
+    let failed = false;
+    const spy = vi.spyOn(fs, "appendFile").mockImplementation(async (path, ...rest) => {
+      if (!failed && String(path).endsWith("chat.jsonl")) {
+        failed = true;
+        // Another item arrives while the write is in flight before it fails.
+        turn.end("done", null, 0.25);
+        throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+      }
+      return (realAppend as any)(path, ...rest);
+    });
+    try {
+      await chats.save();
+    } finally {
+      spy.mockRestore();
+    }
+    await chats.close();
+
+    chats = await open();
+    const page = await chats.read(chats.list()[0].id, null, 0);
+    expect(page.items.map((item) => item.kind)).toEqual(["asked", "ended"]);
   });
 });
 

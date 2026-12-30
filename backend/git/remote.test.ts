@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { safePath } from "./apply";
+import { PackInbox } from "./pack";
 import { alternateUrl, checkRemoteUrl, isOid, isSessionId, shadowRefName, withoutCredentials } from "./remote";
 import { insideCopy } from "./lender";
 
@@ -105,5 +109,36 @@ describe("names from the other computer", () => {
     }
     expect(safePath("nul.txt")).toBe(process.platform !== "win32");
     expect(safePath("a:stream")).toBe(process.platform !== "win32");
+  });
+});
+
+describe("PackInbox", () => {
+  it("rejects non-positive or non-integer total sizes before allocating a folder", async () => {
+    let allocated = 0;
+    const inbox = new PackInbox(async () => {
+      allocated++;
+      return await fs.mkdtemp(join(tmpdir(), "ts-pack-test-"));
+    });
+    for (const bad of [0, -1, Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
+      await expect(inbox.add(bad, Buffer.from("abc"))).rejects.toThrow();
+    }
+    expect(allocated).toBe(0);
+  });
+
+  it("drops the partial pack folder if writing a chunk fails", async () => {
+    const dir = await fs.mkdtemp(join(tmpdir(), "ts-pack-err-"));
+    try {
+      const inbox = new PackInbox(async () => dir);
+      await inbox.add(10, Buffer.from("1234"));
+      const spy = vi.spyOn(fs, "appendFile").mockRejectedValueOnce(Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }));
+      try {
+        await expect(inbox.add(10, Buffer.from("5678"))).rejects.toThrow("ENOSPC");
+      } finally {
+        spy.mockRestore();
+      }
+      await expect(fs.access(dir)).rejects.toThrow();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });

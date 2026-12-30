@@ -298,7 +298,7 @@ export async function addAll(git: Git, extraEnv: Record<string, string>): Promis
 // The folder arrives through the environment, so nothing in it is read as script. The boundary keeps
 // `sess-1` from matching `sess-1-2`, `sess-1.log`, or `sess-1 (copy)`.
 const STOP_IN_FOLDER = String.raw`$inside = [regex]::Escape($env:TOKENSHARE_FOLDER.Replace('/', '\').TrimEnd('\')) + '(?=[\\/]|$|\s|"|'')'
-Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Replace('/', '\') -match $inside } |
+Get-CimInstance Win32_Process -Property ProcessId,CommandLine | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Replace('/', '\') -match $inside } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
 
 /**
@@ -315,7 +315,7 @@ export async function stopProcessesIn(folder: string): Promise<void> {
       env: { ...process.env, TOKENSHARE_FOLDER: folder },
       windowsHide: true,
       stdio: "ignore",
-      timeout: 8_000,
+      timeout: 30_000,
     });
     child.on("error", () => resolve());
     child.on("close", () => resolve());

@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, promises as fs, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "jsonc-parser";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeLaunchers } from "../launcher";
 import {
   defaultT3SettingsPath,
@@ -437,6 +437,51 @@ describe("T3 Code provider edits", () => {
     const instances = readJson().providerInstances;
     for (const id of ids) expect(instances[id].displayName).toBe(id);
     expect(readdirSync(dirname(settingsPath)).filter((name) => name.endsWith(".lock") || name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("times out cleanly instead of spinning forever on an undeletable stale lock", { timeout: 10_000 }, async () => {
+    writeFileSync(settingsPath, "{}");
+    const lockPath = `${settingsPath}.tokenshare.lock`;
+    writeFileSync(lockPath, "stale\n");
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(lockPath, old, old);
+    const realRm = fs.rm.bind(fs);
+    let rmCalls = 0;
+    const spy = vi.spyOn(fs, "rm").mockImplementation(async (path, ...rest) => {
+      if (String(path) === lockPath) {
+        rmCalls++;
+        throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+      }
+      return (realRm as any)(path, ...rest);
+    });
+    try {
+      await expect(upsertT3AcpProvider(settingsPath, "ts-1", "One", SHIM, "g-1", 4242)).rejects.toThrow(/being edited by another program/);
+      expect(rmCalls).toBeLessThan(200);
+    } finally {
+      spy.mockRestore();
+      rmSync(lockPath, { force: true });
+    }
+  });
+
+  it("retries transient EPERM errors when acquiring the lock", async () => {
+    writeFileSync(settingsPath, "{}");
+    const lockPath = `${settingsPath}.tokenshare.lock`;
+    const realOpen = fs.open.bind(fs);
+    let blocked = 0;
+    const spy = vi.spyOn(fs, "open").mockImplementation(async (path, ...rest) => {
+      if (String(path) === lockPath && blocked < 2) {
+        blocked++;
+        throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+      }
+      return (realOpen as any)(path, ...rest);
+    });
+    try {
+      await upsertT3AcpProvider(settingsPath, "ts-1", "One", SHIM, "g-1", 4242);
+      expect(readJson().providerInstances["ts-1"].displayName).toBe("One");
+      expect(blocked).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

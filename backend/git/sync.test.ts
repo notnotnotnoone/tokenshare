@@ -746,4 +746,18 @@ describe("git in the copy", () => {
     });
     expect(await log(w, w.project, "main")).toBe("Daniel|again\nDaniel|work");
   });
+
+  it("does not crash prepare when an opened subfolder path is now a file in the commit", async () => {
+    const w = await world();
+    await w.commit({ "app.txt": "one\n" });
+    const blob = await w.git(w.project, "hash-object", "-w", "app.txt");
+    await w.git(w.project, "update-index", "--add", "--cacheinfo", `120000,${blob},apps`);
+    await w.git(w.project, "commit", "--quiet", "-m", "apps is a link");
+    await w.git(w.project, "reset", "--hard", "--quiet", "HEAD");
+    const { sync, copies } = await w.session();
+    const opened = await copies.open("sess-1", "apps/web");
+    expect(opened).not.toBeNull();
+    const { copy } = await send(sync, copies);
+    expect((await fs.lstat(join(copy, "apps"))).isFile()).toBe(true);
+  });
 });

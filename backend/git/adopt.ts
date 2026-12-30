@@ -92,10 +92,15 @@ export async function adoptChange(
   };
 
   const placed = new Map<string, string | null>();
+  // Delete removed branches first so a name like "feat/old" doesn't block creating "feat".
+  for (const { name, from, to } of change.branches) {
+    // Only a branch that is still exactly what Claude saw goes.
+    if (to === null && from && name !== now.branch && !elsewhere.has(name)) {
+      await git(["update-ref", "-d", `refs/heads/${name}`, from]).catch(() => {});
+    }
+  }
   for (const { name, from, to } of change.branches) {
     if (to !== null) placed.set(name, await settle(name, from, to));
-    // Only a branch that is still exactly what Claude saw goes.
-    else if (from && name !== now.branch && !elsewhere.has(name)) await git(["update-ref", "-d", `refs/heads/${name}`, from]).catch(() => {});
   }
   for (const { name, to } of change.tags) {
     if (to !== null) await git(["update-ref", `refs/tags/${name}`, to, nobody]).catch(() => {});
@@ -119,17 +124,19 @@ export async function adoptChange(
       await git(["read-tree", "-i", "-m", sent.head, landed]).catch(async () => {
         // A file that is only partly staged is in the way. Only what the commits touch changes, so the rest stays staged.
         const input = await git(["diff-tree", "-r", "-z", "--name-only", "--no-renames", sent.head, landed]);
-        await git(["reset", "--quiet", landed, "--pathspec-from-file=-", "--pathspec-file-nul"], { input, extraEnv: { GIT_LITERAL_PATHSPECS: "1" } });
+        if (input.length) {
+          await git(["reset", "--quiet", landed, "--pathspec-from-file=-", "--pathspec-file-nul"], { input, extraEnv: { GIT_LITERAL_PATHSPECS: "1" } });
+        }
       });
     }
   }
 
   // Without a remote there was nothing it could have pushed to.
   if (remote === null || lfs) return notes;
-  await push(git, remote, place.network, change.pushes, notes);
+  const pushed = await push(git, remote, place.network, change.pushes, notes);
   for (const { name, to } of change.branches) {
     const here = placed.get(name);
-    if (to === null || here !== name || !change.pushes.some((one) => one.name === `refs/heads/${name}`)) continue;
+    if (to === null || here !== name || !pushed.has(`refs/heads/${name}`)) continue;
     if (await git.line(["config", "--get", `branch.${name}.remote`]).catch(() => "")) continue;
     await git(["branch", "--quiet", `--set-upstream-to=${remote}/${name}`, name]).catch(() => {});
   }
@@ -137,8 +144,9 @@ export async function adoptChange(
 }
 
 /** Makes the pushes for real, each only if the remote still has what Claude saw there. */
-async function push(git: Git, remote: string, network: Record<string, string>, pushes: RefChange[], notes: string[]): Promise<void> {
+async function push(git: Git, remote: string, network: Record<string, string>, pushes: RefChange[], notes: string[]): Promise<Set<string>> {
   const done: string[] = [];
+  const pushed = new Set<string>();
   for (const { name, from, to } of pushes) {
     const short = name.replace(/^refs\/(heads|tags)\//, "");
     try {
@@ -147,6 +155,7 @@ async function push(git: Git, remote: string, network: Record<string, string>, p
           `--force-with-lease=${name}:${from ?? ""}`, "--", remote, `${to ?? ""}:${name}`],
         { extraEnv: network },
       );
+      pushed.add(name);
       done.push(to === null ? `the removal of ${short}` : short);
     } catch (error) {
       const stale = /stale info|fetch first|non-fast-forward/i.test(String((error as { stderr?: string }).stderr));
@@ -154,4 +163,5 @@ async function push(git: Git, remote: string, network: Record<string, string>, p
     }
   }
   if (done.length) notes.unshift(`pushed ${names(done)} to ${remote}`);
+  return pushed;
 }

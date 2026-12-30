@@ -317,7 +317,10 @@ export class Chats {
 
   async #readItems(chat: Chat): Promise<void> {
     if (chat.gone || chat.open) return;
-    const raw = await fs.readFile(join(this.#folder(chat), "chat.jsonl"), "utf8").catch(() => "");
+    const raw = await fs.readFile(join(this.#folder(chat), "chat.jsonl"), "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return "";
+      throw error;
+    });
     const items = new Map<string, ChatItem>();
     let damaged = 0;
     for (const line of raw.split("\n")) {
@@ -387,7 +390,11 @@ export class Chats {
       this.#failing = false;
     } catch {
       if (chat.gone) return;
-      if (!appended) for (const item of items) chat.unsaved.add(item);
+      if (!appended) {
+        const ordered = [...new Set([...items, ...chat.unsaved])].sort((a, b) => a.rev - b.rev);
+        chat.unsaved.clear();
+        for (const item of ordered) chat.unsaved.add(item);
+      }
       chat.aboutChanged = true;
       if (!this.#failing) this.#log.warn("Couldn't save friends' chats");
       this.#failing = true;
@@ -415,7 +422,12 @@ export class Chats {
   /** Takes the old part out of a chat that is still being used. */
   async #trim(chat: Chat, cutoff: number): Promise<void> {
     await this.save();
-    await this.#ready(chat);
+    try {
+      await this.#ready(chat);
+    } catch {
+      this.#log.warn("Couldn't read a friend's chat to trim it");
+      return;
+    }
     if (!chat.open || chat.running.size || chat.gone) return;
     const kept = [...chat.open.items.values()].filter((item) => item.at >= cutoff);
     if (!kept.length) return this.#remove(chat);

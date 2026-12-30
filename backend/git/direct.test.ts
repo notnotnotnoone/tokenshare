@@ -274,6 +274,18 @@ describe("a project sent straight there", () => {
     expect(await w.read(w.project, "app.txt")).toBe("one\n");
     expect(await w.git(w.project, "rev-parse", "HEAD")).toBe(head);
   });
+
+  it("updates workspace git config when author identity or remote name changes in direct mode", async () => {
+    const w = await world();
+    await w.init();
+    const s = await w.session();
+    await s.send();
+    await w.git(w.project, "config", "user.name", "Alice");
+    await w.git(w.project, "config", "user.email", "alice@test.local");
+    const second = await s.send();
+    expect(await w.git(second.copy, "config", "--get", "user.name")).toBe("Alice");
+    expect(await w.git(second.copy, "config", "--get", "user.email")).toBe("alice@test.local");
+  });
 });
 
 

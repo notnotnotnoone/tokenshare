@@ -107,9 +107,30 @@ export async function openWorkspace(
   const slashed = (path: string) => path.replaceAll("\\", "/");
   const { branch, remote } = theirs;
 
+  const pairs = settled.map((setting): [string, string] => [setting.slice(0, setting.indexOf("=")), setting.slice(setting.indexOf("=") + 1)]);
+  const seedConfig = configFile([
+    ["core.repositoryformatversion", "0"],
+    ["core.bare", "false"],
+    ["core.worktree", slashed(folder)],
+    ["core.logAllRefUpdates", "true"],
+    ...pairs,
+    ["gc.auto", "0"],
+    ["push.default", "current"],
+    ["push.autoSetupRemote", "true"],
+    ["user.name", theirs.name],
+    ["user.email", theirs.email],
+    ...(url === null ? [] : [
+      [`remote.${remote}.url`, url],
+      [`remote.${remote}.fetch`, `+refs/heads/*:refs/remotes/${remote}/*`],
+      [`url.${slashed(origin)}.insteadOf`, url],
+    ] as [string, string][]),
+  ]);
+
   const open = async () => {
     const shares = `${slashed(join(bare, "objects"))}\n`;
-    const same = await fs.readFile(join(own, "objects", "info", "alternates"), "utf8").then((found) => found === shares, () => false);
+    const same =
+      (await fs.readFile(join(own, "objects", "info", "alternates"), "utf8").then((found) => found === shares, () => false)) &&
+      (await fs.readFile(join(dir, "config.seed"), "utf8").then((found) => found === seedConfig, () => false));
     if (!same) {
       await removeFolder(dir);
       await fs.mkdir(dir, { recursive: true });
@@ -120,27 +141,8 @@ export async function openWorkspace(
         await fs.writeFile(join(made, "objects", "info", "alternates"), shares);
         if (shallow.length) await fs.writeFile(join(made, "shallow"), shallow.map((oid) => `${oid}\n`).join(""));
       }
-      const pairs = settled.map((setting): [string, string] => [setting.slice(0, setting.indexOf("=")), setting.slice(setting.indexOf("=") + 1)]);
-      await fs.writeFile(
-        join(own, "config"),
-        configFile([
-          ["core.repositoryformatversion", "0"],
-          ["core.bare", "false"],
-          ["core.worktree", slashed(folder)],
-          ["core.logAllRefUpdates", "true"],
-          ...pairs,
-          ["gc.auto", "0"],
-          ["push.default", "current"],
-          ["push.autoSetupRemote", "true"],
-          ["user.name", theirs.name],
-          ["user.email", theirs.email],
-          ...(url === null ? [] : [
-            [`remote.${remote}.url`, url],
-            [`remote.${remote}.fetch`, `+refs/heads/*:refs/remotes/${remote}/*`],
-            [`url.${slashed(origin)}.insteadOf`, url],
-          ] as [string, string][]),
-        ]),
-      );
+      await fs.writeFile(join(own, "config"), seedConfig);
+      await fs.writeFile(join(dir, "config.seed"), seedConfig);
     }
     const quiet = ["fetch", "--quiet", "--prune", "--no-tags", "--no-write-fetch-head"];
     await at(origin)([...quiet, bare, "+refs/origin/*:refs/heads/*", "+refs/tags/*:refs/tags/*"]);

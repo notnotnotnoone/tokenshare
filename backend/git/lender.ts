@@ -552,7 +552,22 @@ export function lenderCopies(
           }),
         );
         // A thread opened in a subfolder that git doesn't keep still needs it to be there.
-        for (const inside of opened(name)) await fs.mkdir(inside, { recursive: true });
+        // Skip paths where the checkout placed a file or link instead of a directory.
+        for (const inside of opened(name)) {
+          let at = folder;
+          for (const part of relative(folder, inside).split(sep).filter(Boolean)) {
+            at = join(at, part);
+            const stat = await fs.lstat(at).catch((error: NodeJS.ErrnoException) => {
+              if (error.code === "ENOENT") return null;
+              throw error;
+            });
+            if (stat) {
+              if (!stat.isDirectory()) break;
+            } else {
+              await fs.mkdir(at);
+            }
+          }
+        }
         ready.set(name, { bare, admin, url: used, base: wanted, known });
         return folder;
       }).catch(explain);

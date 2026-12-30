@@ -142,6 +142,9 @@ export class PackInbox {
   add(total: number, data: Buffer): Promise<{ got: number; file: PackFile | null }> {
     return this.#queue(async () => {
       if (!this.#open) {
+        if (!Number.isSafeInteger(total) || total <= 0) {
+          throw new SyncError("the project arrived damaged. Send your message again");
+        }
         if (total > MAX_PACK) throw new SyncError("this project is too big to send");
         const folder = await this.folder(total);
         this.#open = { folder, path: join(folder, "in.pack"), total, got: 0 };
@@ -151,7 +154,12 @@ export class PackInbox {
         await this.#drop();
         throw new SyncError("the project arrived damaged. Send your message again");
       }
-      await fs.appendFile(open.path, data);
+      try {
+        await fs.appendFile(open.path, data);
+      } catch (error) {
+        await this.#drop();
+        throw error;
+      }
       open.got += data.length;
       if (open.got < total) return { got: open.got, file: null };
       this.#open = null;
