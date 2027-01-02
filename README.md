@@ -13,7 +13,7 @@ TokenShare lets a few friends share the unused part of their AI coding plans, ri
 ## What you get
 
 - **A friend's plan in your T3 Code.** Invite someone once. When they share a slice of theirs, their Claude Code or OpenCode shows up in your T3 Code as a provider ("Sam's Claude Code"), with what's left of it in Usage → Limits. No restart, no config files to edit.
-- **Your plan, on your terms.** Share a percentage of the 5-hour or weekly limit, a dollar amount (estimated at API prices), a token cap, or a time limit — until your next reset, after a set time, or with no end. A safety floor stops lending when your own quota gets low, and one switch pauses all sharing.
+- **Your plan, on your terms.** Share a percentage of your week, shown on linked 5-hour, weekly and monthly sliders (dollars for tools whose limits can't be read), with an optional token cap or time limit — until your next reset, after a set time, or with no end. A safety floor stops lending when your own quota gets low, and one switch pauses all sharing.
 - **Turns run on the lender's computer, not in a proxy.** They use the lender's own signed-in Claude Code or OpenCode, each in its own copy of the borrower's project, so several friends can use your quota at once. Commits, branches and tags made during a turn land in the borrower's repository; pushes go from their computer with their own sign-in, never yours.
 - **No shared repo needed.** The project goes straight between the two computers (both on 0.7.0 or later) — any git project with at least one commit, history and uncommitted changes included, git-ignored files left behind. The first time sends everything; after that, only what's new.
 - **T3 Code picks who has the most left.** One "Squad's Claude Code" entry sends each new chat to whoever is online with the most left, and keeps it with them. If the first message can't get through, the next person gets it. It never falls back to your own plan.
@@ -48,7 +48,7 @@ Closing the window can leave TokenShare in the tray. Updates check themselves: W
 ## Invite, share, work
 
 1. **Invite.** Press **Invite a friend** and send the `SQ-...` invite; they paste it into **Enter a code**. Nobody can use anything yet.
-2. **Share.** Pick the tools, how much and how long — say 20% of every 5-hour limit for 7 days, or $15. They press **Accept**, and the tool appears in their T3 Code with what's left on it.
+2. **Share.** Pick the tools, how much and how long — say 10% of your week for 7 days. They press **Accept**, and the tool appears in their T3 Code with what's left on it.
 3. **Work.** They open a project in T3 Code and pick your provider. The turn runs on your computer, in its own copy of their project.
 4. **Sync back.** Commits, branches and tags made during the turn are added to their repository, and pushes go from their computer with their own sign-in. If a returning edit conflicts with something they changed, their files are left alone and the friend's version is saved as a `.patch` in the project's `.git` folder.
 

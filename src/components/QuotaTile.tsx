@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { clientLog } from "../lib/log";
 import { countdown, floorRange, isQuotaStale, isRefused, percentText, planWindow, quotaTools, readBy, readByShort, remainingOn, windowName } from "../lib/model";
-import { lastsText, limitBars, limitsNow, promiseWarning, totalOf, type Bar, type LimitNow } from "../lib/promised";
+import { lastsText, limitBars, limitsNow, linkedPromises, promiseWarning, totalOf, type Bar, type LimitNow } from "../lib/promised";
 import type { DashboardSnapshot, ProviderQuota } from "../types";
 import { Options } from "./ui";
+import { limitsFor, pct, toolOf } from "../lib/share";
 
 const log = clientLog("quota-tile");
 const BARS = 50;
@@ -93,19 +94,20 @@ function emptyText(data: DashboardSnapshot, providerId: string, limits: LimitNow
 }
 
 function Windows({ data, providerId, quota, stale, now, onSplit }: { data: DashboardSnapshot; providerId: string; quota: ProviderQuota; stale: boolean; now: number; onSplit: () => void }) {
-  const limits = limitsNow(data, providerId, quota, stale, now);
-  const others = quota.windows.filter((w) => !limits.some(({ kind }) => planWindow(quota, kind) === w));
+  const tool = toolOf(data.localProviders.find((p) => p.id === providerId)?.kind);
+  const own = limitsNow(data, providerId, quota, stale, now);
+  const limits = tool ? own.map((limit) => ({ ...limit, promises: linkedPromises(data, providerId, tool, limit.kind, now) })) : own;
+  const monthly = tool === "opencode" ? limitsFor(tool, quota, now).find((l) => l.id === "monthly" && l.left !== null) : undefined;
+  const monthlyPromises = monthly ? linkedPromises(data, providerId, "opencode", "monthly", now) : [];
+  const others = quota.windows.filter((w) => !(monthly && w.id === "go_monthly") && !limits.some(({ kind }) => planWindow(quota, kind) === w));
   const { high, guarded } = floorRange(data, providerId, now);
-  const warnings = limits.flatMap(({ kind, left, ...l }) => (left === null ? [] : (promiseWarning({ window: kind, left, ...l }, now)?.text ?? [])));
+  // Warnings stick to what was actually shared on that limit, not to converted amounts.
+  const warnings = own.flatMap(({ kind, left, ...l }) => (left === null ? [] : (promiseWarning({ window: kind, left, ...l }, now)?.text ?? [])));
   const warning = emptyText(data, providerId, limits, now) ?? warnings.join(" ");
   // One color a person, whichever limit it is on.
   const names = new Map<string, { color: CSSProperties; amounts: string[] }>();
-  for (const { kind, promises } of limits) {
-    for (const { name, color, points } of promises) {
-      const person = names.get(name) ?? { color, amounts: [] };
-      person.amounts.push(`${percentText(points)}${kind === "weekly" ? " weekly" : ""}`);
-      names.set(name, person);
-    }
+  for (const { name, color, points } of tool ? linkedPromises(data, providerId, tool, "weekly", now) : []) {
+    names.set(name, { color, amounts: [`${pct(points)} of your week`] });
   }
   const short = limits.find((l) => l.left !== null && totalOf(l.promises) > l.left)?.promises[0];
   const quotaError = data.quotaErrors?.[providerId];
@@ -115,6 +117,21 @@ function Windows({ data, providerId, quota, stale, now, onSplit }: { data: Dashb
       {limits.map((limit, i) => (
         <WindowRow key={limit.kind} first={i === 0} limit={limit} stale={stale} now={now} />
       ))}
+      {monthly && (
+        <div className="window-row">
+          <span className="num">
+            {Math.round(monthly.left!)}
+            <small>%</small>
+          </span>
+          <h3>Monthly limit left</h3>
+          <span className="muted">{monthly.resetsAt ? `Resets in ${countdown(monthly.resetsAt - now)}` : ""}</span>
+          <div className="meter" aria-hidden="true">
+            {limitBars(monthly.left!, monthlyPromises, BARS).map((bar, i) => (
+              <i key={i} className={bar.kind} style={"color" in bar ? bar.color : undefined} />
+            ))}
+          </div>
+        </div>
+      )}
       {warning && (
         <p className="drained" role="status">
           {warning}

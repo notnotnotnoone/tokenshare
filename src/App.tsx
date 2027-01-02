@@ -469,9 +469,8 @@ export default function App() {
                 await refresh();
                 return ticketCode;
               }
-              const { grants } = await api.shareWith({ ...limits, squadId: open.to.squadId, to: open.to.peerId });
+              const { grants } = await api.shareWith({ ...limits, squadId: open.to.squadId, to: open.to.peerId, replace: true });
               await refresh();
-              close();
               showNotice(sentText(grants));
               return null;
             }}

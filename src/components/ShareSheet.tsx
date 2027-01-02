@@ -1,43 +1,15 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { explain, type ShareLimits, FRIEND_SETUP_PROMPT } from "../lib/api";
-import {
-  compactTokens,
-  DEFAULT_FLOOR,
-  durationText,
-  everyWindow,
-  isOnce,
-  joinNames,
-  percentText,
-  planWindow,
-  previewColor,
-  shareText,
-  usdShort,
-  windowName,
-  type Limit,
-} from "../lib/model";
+import { compactTokens, DEFAULT_FLOOR, previewColor, usdShort } from "../lib/model";
 import { DOWNLOAD, type SetupTools } from "../lib/useSetup";
-import type { DashboardSnapshot, PlanWindow } from "../types";
+import type { DashboardSnapshot, Grant } from "../types";
 import { DAY, endsError, endsOf, endsText, fitLasts, HOUR, lastsFor, LastsPicker, resetsFor, type Lasts } from "./Lasts";
 import { CopyButton, Options, Problem, Sheet, Units } from "./ui";
+import { ceiling, convert, limitsFor, pct, toolOf, type Limit, type Tool } from "../lib/share";
 
-const PLAIN_NUMBER = /^\d+(?:\.\d+)?$/;
-const MIN_DOLLARS = 0.01;
-const MAX_DOLLARS = 100_000;
-const MIN_PERCENT = 1;
-const MAX_PERCENT = 100;
 const MAX_TOKENS = 10_000_000_000;
-
-/** Reads a typed amount (plain decimal only, no scientific notation). Blank is null; unusable is NaN. */
-function amount(text: string): number | null {
-  const clean = text.replace(/[$%,\s]/g, "");
-  if (!clean) return null;
-  if (!PLAIN_NUMBER.test(clean)) return NaN;
-  const value = Number(clean);
-  return Number.isFinite(value) && value > 0 ? value : NaN;
-}
-
-const usable = (value: number | null): value is number => value !== null && !Number.isNaN(value);
+const MAX_DOLLARS = 100_000;
 
 export function ShareSheet({
   data,
@@ -55,109 +27,104 @@ export function ShareSheet({
   onClose: () => void;
 }) {
   const providers = data.localProviders.filter((p) => p.enabled);
-  const ready = providers.filter((p) => setup.state(p).ready);
-  const fallback = providers.find((p) => setup.found(p.id)) ?? providers[0];
-  const defaults = ready.length ? ready : fallback ? [fallback] : [];
+  /** What they already have on each tool. Saving changes it. */
+  const [had] = useState(() => {
+    const found: Record<string, Grant> = {};
+    for (const g of data.issuedGrants) {
+      if (!to || !g.direct || g.revoked || !(g.policy.planShare || g.policy.maxCostUsd) || g.direct.everyone !== to.everyone) continue;
+      if (to.everyone || g.borrowerName === to.name) found[g.localProviderId] = g;
+    }
+    return found;
+  });
 
   const [name, setName] = useState(to?.name ?? "");
-  /** Null until the choice is touched, so tools that turn out ready are still picked. */
-  const [chosen, setChosen] = useState<string[] | null>(null);
-  // Default to the first readable plan window, falling back to dollars on manual/unmeasured plans.
-  const [unit, setUnit] = useState<PlanWindow | "usd">(() => {
-    const ids = defaults.map((p) => p.id);
-    if (ids.length && ids.every((id) => planWindow(data.providerQuotas[id], "session"))) return "session";
-    if (ids.length && ids.every((id) => planWindow(data.providerQuotas[id], "weekly"))) return "weekly";
-    return "usd";
-  });
-  const [percentTyped, setPercentTyped] = useState("20");
-  const [cap, setCap] = useState<number | "other">(15);
-  const [otherCap, setOtherCap] = useState("");
-  const [lastsPicked, setLasts] = useState<Lasts>(lastsFor(7 * DAY));
+  const [toolId, setToolId] = useState(() => (providers.find((p) => had[p.id]) ?? providers.find((p) => setup.state(p).ready) ?? providers[0])?.id ?? "");
+  /** Only what was changed here. The rest stays as they have it. */
+  const [drafts, setDrafts] = useState<Record<string, number>>({});
+  /** Null until picked. */
+  const [pickedLasts, setLasts] = useState<Lasts | null>(null);
   const [more, setMore] = useState(false);
   const [tokenCap, setTokenCap] = useState("");
-  /** Null means the usual one for the kind of limit picked. */
+  /** Null means the usual one for the kind of limit. */
   const [ownFloor, setOwnFloor] = useState<number | null>(null);
+  /** Only for tools shared in dollars. */
   const [refill, setRefill] = useState(0);
-  const [problem, setProblem] = useState<{ field: "name" | "tools" | "amount" | "lasts" | "tokens" | "all"; text: string } | null>(null);
+  const [problem, setProblem] = useState<{ field: "name" | "amount" | "lasts" | "tokens" | "all"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<{ code: string; name: string } | null>(null);
   const copyCodeRef = useRef<HTMLButtonElement>(null);
-  const toolStatusRefs = useRef<Record<string, HTMLElement | null>>({});
 
   useEffect(() => {
     if (made) copyCodeRef.current?.focus();
   }, [made]);
 
-  const picked = chosen ? providers.filter((p) => chosen.includes(p.id)) : defaults;
-  const toolNames = joinNames(picked.map((p) => p.displayName));
+  const provider = providers.find((p) => p.id === toolId);
+  const tool = toolOf(provider?.kind);
+  const limits = tool ? limitsFor(tool, data.providerQuotas[toolId], Date.now()) : [];
+  const priced = tool !== null && limits.some((l) => l.left !== null);
+  const max = tool ? ceiling(tool, limits) : { percent: 100, by: null };
 
-  const inPlan = unit !== "usd";
-  const typedPercent = amount(percentTyped);
-  const percent = usable(typedPercent) && typedPercent >= MIN_PERCENT && typedPercent <= MAX_PERCENT ? typedPercent : null;
-  const rawDollars = cap === "other" ? amount(otherCap) : cap;
-  const dollars = usable(rawDollars) && rawDollars >= MIN_DOLLARS && rawDollars <= MAX_DOLLARS ? Math.round(rawDollars * 100) / 100 : null;
-  const resets = resetsFor(data, picked.map((p) => p.id), unit);
-  const lasts = fitLasts(lastsPicked, resets);
-  const ends = endsOf(lasts);
-  const tokens = amount(tokenCap);
-  const validTokens = usable(tokens) && Number.isInteger(tokens) && tokens >= 1 && tokens <= MAX_TOKENS ? tokens : null;
-  const floor = ownFloor ?? (inPlan ? 0 : DEFAULT_FLOOR);
-  const unreadable = inPlan ? picked.filter((p) => !planWindow(data.providerQuotas[p.id], unit)) : [];
-  const preparing = picked.some((p) => setup.state(p).busy);
-  const downloads = picked.some((p) => setup.needsDownload(p.id));
-  const color = previewColor(made?.name ?? name);
-
-  const policy = {
-    mode: floor ? ("combined" as const) : ("perFriendBudget" as const),
-    planShare: inPlan ? { window: unit, percent: percent ?? 0 } : null,
-    maxCostUsd: !inPlan && dollars !== null ? dollars : null,
-    maxTokens: validTokens,
-    windowSecs: inPlan ? null : refill || null,
+  // Shares are percents of the week. One made on the 5-hour limit is shown converted, its use too.
+  const asWeek = (g: Grant, points: number) => {
+    const t = toolOf(providers.find((p) => p.id === g.localProviderId)?.kind);
+    return g.policy.planShare && t ? convert(t, points, g.policy.planShare.window, "weekly") : 0;
   };
-  const lastsText = endsText(ends, unit);
-  const big = inPlan ? (percent === null ? "?" : percentText(percent)) : dollars !== null ? usdShort(dollars) : "$";
-  const once = inPlan && isOnce(ends, unit);
-  const dollarOverTime = !inPlan && !refill && ends?.kind === "after";
-  const unitText = inPlan
-    ? `of ${once ? "your" : "every"} ${windowName(unit)}`
-    : dollarOverTime
-      ? `over ${durationText(ends.secs)}`
-      : everyWindow(refill || null);
-  const drawn: Limit = inPlan
-    ? { kind: "plan", window: unit, cap: 100, left: percent ?? 0 }
-    : dollars !== null
-      ? { kind: "usd", cap: dollars, left: dollars }
-      : { kind: "open" };
+  const weekOf = (g: Grant) => asWeek(g, g.policy.planShare?.percent ?? 0);
+  /** Where a tool's limits can't be read, there is nothing to take a percent of, so it is shared in dollars. */
+  const readable = (id: string) => {
+    const t = toolOf(providers.find((p) => p.id === id)?.kind);
+    return t !== null && limitsFor(t, data.providerQuotas[id], Date.now()).some((l) => l.left !== null);
+  };
+  const saved = (id: string) => (!had[id] ? 0 : readable(id) ? weekOf(had[id]) : (had[id].policy.maxCostUsd ?? 0));
+  const amountOf = (id: string) => drafts[id] ?? saved(id);
+  const show = (id: string, value: number) => (readable(id) ? pct(value) : usdShort(value));
+  const amount = amountOf(toolId);
+  const changed = providers.filter((p) => amountOf(p.id) > 0 && (!had[p.id] || amountOf(p.id) !== saved(p.id)));
 
-  // Summarize active non-default settings inside collapsed "More limits".
+  const usedOf = (g: Grant) => asWeek(g, g.usage.planUsedPct ?? 0);
+  const left = Math.max(0, amount - (had[toolId] ? usedOf(had[toolId]) : 0));
+  const others = data.issuedGrants
+    .filter((g) => !g.revoked && g.localProviderId === toolId && g.id !== had[toolId]?.id)
+    .reduce((sum, g) => sum + Math.max(0, weekOf(g) - usedOf(g)), 0);
+
+  const lasts = pickedLasts ?? lastsFor("never");
+  const resets = resetsFor(data, [toolId], priced ? "weekly" : "usd");
+  const ends = endsOf(fitLasts(lasts, resets));
+  const floor = ownFloor ?? (priced ? 0 : DEFAULT_FLOOR);
+  const tokens = tokenCap.trim() ? Number(tokenCap.replace(/[,\s]/g, "")) : null;
+  const validTokens = tokens !== null && Number.isInteger(tokens) && tokens >= 1 && tokens <= MAX_TOKENS ? tokens : null;
+  const at = provider ? setup.state(provider) : null;
+  const preparing = changed.some((p) => setup.state(p).busy);
+  const downloads = changed.some((p) => setup.needsDownload(p.id));
+  const color = previewColor(made?.name ?? name);
+  const many = changed.length > 1;
+
   const activeMore: string[] = [];
-  if (inPlan && floor > 0) activeMore.push(`${floor}% floor`);
-  if (!inPlan && ownFloor !== null && ownFloor !== DEFAULT_FLOOR) activeMore.push(floor > 0 ? `${floor}% floor` : "no floor");
-  if (!inPlan && refill > 0) activeMore.push(everyWindow(refill));
+  if (floor > 0) activeMore.push(`${floor}% floor`);
   if (validTokens !== null) activeMore.push(`${compactTokens(validTokens)} tokens`);
 
+  const worth = priced ? `${pct(amount)} of your week` : usdShort(amount);
+  const big = show(toolId, amount);
   const clear = () => setProblem(null);
   const title = !to ? "Make a one-time code" : `Share with ${to.everyone ? "everyone" : to.name}`;
   const howLong = to ? "How long can they use it?" : "How long does the code work?";
   let submitText = downloads ? "Download and create code" : "Create code";
-  if (to) submitText = downloads ? "Download and share" : "Share";
+  if (to) submitText = Object.keys(had).length ? "Save" : downloads ? "Download and share" : "Share";
   if (busy) submitText = to ? "Sending" : "Creating code";
   if (preparing) submitText = "Getting it ready";
 
-  function toggle(id: string) {
-    const ids = picked.map((p) => p.id);
-    setChosen(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+  const give = (weekly: number) => {
+    const most = priced ? max.percent : MAX_DOLLARS;
+    const places = priced ? 10 : 100;
+    setDrafts({ ...drafts, [toolId]: Math.round(Math.max(0, Math.min(Number.isFinite(weekly) ? weekly : 0, most)) * places) / places });
     clear();
-  }
+  };
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
     if (!to && !name.trim()) return setProblem({ field: "name", text: "Add a name so you know whose code this is." });
-    if (!picked.length) return setProblem({ field: "tools", text: "Pick at least one tool." });
-    if (inPlan && percent === null) return setProblem({ field: "amount", text: "Enter a percent from 1 to 100." });
-    if (!inPlan && dollars === null) return setProblem({ field: "amount", text: "Enter a dollar amount between $0.01 and $100,000." });
-    if (unreadable.length) return setProblem({ field: "amount", text: `Switch to dollars, or leave out ${joinNames(unreadable.map((p) => p.displayName))}.` });
+    if (!changed.length) return setProblem({ field: "amount", text: priced ? "Drag a slider first." : "Enter an amount first." });
     const durationErr = endsError(lasts);
     if (durationErr || !ends) return setProblem({ field: "lasts", text: durationErr ?? "Enter how long it should last." });
     if (tokens !== null && validTokens === null) {
@@ -167,20 +134,31 @@ export function ShareSheet({
     clear();
     setBusy(true);
     try {
-      // A share of a tool that doesn't start would only fail later, on the friend's side.
-      for (const tool of picked) {
-        if (!setup.state(tool).ready && !(await setup.prepare(tool.id))) {
-          setProblem({ field: "tools", text: `${tool.displayName} isn't ready yet — see the note above.` });
-          toolStatusRefs.current[tool.id]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      for (const p of changed) {
+        if (!setup.state(p).ready && !(await setup.prepare(p.id))) {
+          setToolId(p.id);
+          setProblem({ field: "all", text: `${p.displayName} isn't ready yet. See the note above.` });
           return;
         }
       }
-      const limits = { localProviderIds: picked.map((p) => p.id), ...policy, lenderMinRemainingPct: floor || null, ends };
-      const code = await onSend(limits, name.trim());
-      if (code === null) return;
-      // Kept as picked, so the message still matches the code if a tool changes state meanwhile.
-      setChosen(picked.map((p) => p.id));
-      setMade({ code, name: name.trim() });
+      // A code covers the one tool on screen. Sent shares can change several at once.
+      for (const p of to ? changed : [provider!]) {
+        const code = await onSend(
+          {
+            localProviderIds: [p.id],
+            mode: (ownFloor ?? (readable(p.id) ? 0 : DEFAULT_FLOOR)) ? "combined" : "perFriendBudget",
+            planShare: readable(p.id) ? { window: "weekly", percent: amountOf(p.id) } : null,
+            maxCostUsd: readable(p.id) ? null : amountOf(p.id),
+            maxTokens: validTokens,
+            windowSecs: readable(p.id) ? null : refill || null,
+            lenderMinRemainingPct: (ownFloor ?? (readable(p.id) ? 0 : DEFAULT_FLOOR)) || null,
+            ends,
+          },
+          name.trim(),
+        );
+        if (code !== null) setMade({ code, name: name.trim() });
+      }
+      if (to) onClose();
     } catch (error) {
       setProblem({ field: "all", text: explain(error) });
     } finally {
@@ -188,14 +166,7 @@ export function ShareSheet({
     }
   }
 
-  let summary: string;
-  if (dollarOverTime && ends?.kind === "after") {
-    const caps = [policy.maxCostUsd ? usdShort(policy.maxCostUsd) : null, policy.maxTokens ? `${compactTokens(policy.maxTokens)} tokens` : null].filter(Boolean);
-    summary = caps.length ? `${caps.join(" or ")} over ${durationText(ends.secs)}` : `${shareText(policy, once)}, ${endsText(ends, unit, "my")}`;
-  } else {
-    summary = `${shareText(policy, once)}${ends?.kind === "never" ? "" : `, ${endsText(ends, unit, "my")}`}`;
-  }
-  const message = made && `Hey ${made.name}, you can use my ${toolNames}: ${summary}. Paste this into TokenShare:\n\n${made.code}`;
+  const message = made && `Hey ${made.name}, you can use my ${provider?.displayName}: ${worth}. Paste this into TokenShare:\n\n${made.code}`;
 
   return (
     <Sheet title={title} split locked={busy || preparing} onClose={onClose}>
@@ -207,13 +178,13 @@ export function ShareSheet({
           {big}
         </span>
         <span className="text-[13px]" style={{ fontWeight: 500 }}>
-          {unitText}
-          {!dollarOverTime && lastsText && `, ${lastsText}`}
+          {priced ? "of your week" : "to use"}
+          {ends && `, ${endsText(ends, priced ? "weekly" : "usd")}`}
         </span>
         <span className="mt-auto text-[13px]" style={{ fontWeight: 500 }}>
-          {inPlan && <span className="mb-1 block text-[11px] opacity-80">{percent === null ? "?%" : percentText(percent)} of your plan</span>}
-          <Units limit={drawn} />
-          {toolNames || "No tool picked"}
+          {priced && amount > 0 && <span className="mb-1 block text-[11px] opacity-80">{pct(left)} left to use</span>}
+          <Units limit={amount <= 0 ? { kind: "open" } : priced ? { kind: "plan", window: "weekly", cap: 100, left } : { kind: "usd", cap: amount, left: amount }} />
+          {provider?.displayName ?? "No tool picked"}
           {validTokens !== null && `. At most ${compactTokens(validTokens)} tokens`}
           {floor > 0 && `. Stops if you hit ${floor}%`}
         </span>
@@ -222,9 +193,7 @@ export function ShareSheet({
       {made && message ? (
         <div className="self-center">
           <h2>Send this to {made.name}</h2>
-          <p>
-            They paste it into TokenShare and can use your {toolNames}. Anyone who has the code can use it, so send it privately.
-          </p>
+          <p>They paste it into TokenShare and can use your {provider?.displayName}. Anyone who has the code can use it, so send it privately.</p>
           <p className="code">{made.code}</p>
           <div className="actions">
             <CopyButton text={message} onError={(text) => setProblem({ field: "all", text })}>
@@ -240,9 +209,6 @@ export function ShareSheet({
               Copy setup instructions
             </CopyButton>
           </div>
-          <Problem agentGoal="share" onError={(text) => setProblem({ field: "all", text })}>
-            {problem?.text}
-          </Problem>
           <p className="mt-4">
             {setup.setup?.keepRunning
               ? "It works whenever this computer is on and awake, even with this window closed."
@@ -255,9 +221,9 @@ export function ShareSheet({
       ) : (
         <form className="share-form" onSubmit={(event) => void submit(event)} noValidate>
           <h2>{title}</h2>
-          {!to && <p>For someone you don't want to invite. Whoever has the code can use it.</p>}
           {!to && (
             <>
+              <p>For someone you don't want to invite. Whoever has the code can use it.</p>
               <label className="label" htmlFor="friend-name">
                 Who is it for?
               </label>
@@ -282,160 +248,86 @@ export function ShareSheet({
           <span className="label">What can they use?</span>
           <div className="toggles" role="group" aria-label="What can they use?">
             {providers.map((p) => (
-              <button key={p.id} type="button" aria-pressed={picked.includes(p)} onClick={() => toggle(p.id)}>
-                <Check size={15} aria-hidden="true" />
-                <span className="truncate">{p.displayName}</span>
+              <button key={p.id} type="button" aria-pressed={p.id === toolId} onClick={() => setToolId(p.id)}>
+                {amountOf(p.id) > 0 && <Check size={15} aria-hidden="true" />}
+                <span className="truncate">
+                  {p.displayName}
+                  {amountOf(p.id) > 0 && ` · ${show(p.id, amountOf(p.id))}`}
+                </span>
               </button>
             ))}
           </div>
-          {!to && providers.length > 1 && <p className="muted mt-2 text-[13px]">One code works for everything you pick.</p>}
-          {picked.map((p) => {
-            const at = setup.state(p);
-            if (at.fix) {
-              return (
-                <div
-                  key={p.id}
-                  ref={(node) => {
-                    toolStatusRefs.current[p.id] = node;
-                  }}
-                >
-                  <Problem agentGoal="share" onError={(text) => setProblem({ field: "all", text })}>
-                    {`${p.displayName}: ${at.text}. ${at.fix}`}
-                  </Problem>
-                </div>
-              );
-            }
-            return at.ready ? null : (
-              <p
-                key={p.id}
-                ref={(node) => {
-                  toolStatusRefs.current[p.id] = node;
-                }}
-                className="muted mt-2 text-[13px]"
-                role="status"
-              >
-                {setup.needsDownload(p.id) && !at.busy ? `${p.displayName} needs a ${DOWNLOAD} add-on before friends can use it.` : `${p.displayName}: ${at.text}.`}
+          {provider && at?.fix ? (
+            <Problem agentGoal="share" onError={(text) => setProblem({ field: "all", text })}>{`${provider.displayName}: ${at.text}. ${at.fix}`}</Problem>
+          ) : (
+            provider &&
+            !at?.ready && (
+              <p className="muted mt-2 text-[13px]" role="status">
+                {setup.needsDownload(provider.id) && !at?.busy ? `${provider.displayName} needs a ${DOWNLOAD} add-on before friends can use it.` : `${provider.displayName}: ${at?.text}.`}
               </p>
-            );
-          })}
+            )
+          )}
 
           <span className="label">How much?</span>
-          <Options<PlanWindow | "usd">
-            label="How much?"
-            value={unit}
-            onChange={(value) => {
-              setUnit(value);
-              clear();
-            }}
-            options={[
-              { value: "session", label: "5-hour limit" },
-              { value: "weekly", label: "Weekly limit" },
-              { value: "usd", label: "Dollars" },
-            ]}
-          />
-          {inPlan ? (
+          {priced && tool ? (
             <>
-              <div className="percent" style={color}>
-                <input
-                  type="range"
-                  min={1}
-                  max={100}
-                  value={percent ?? 1}
-                  style={{ "--p": (Math.max(1, percent ?? 1) - 1) / 99 } as CSSProperties}
-                  aria-label={`Percent of your ${windowName(unit)}`}
-                  aria-valuetext={`${percent ?? 0}% of your ${windowName(unit)}`}
-                  onChange={(event) => {
-                    setPercentTyped(event.target.value);
-                    clear();
-                  }}
-                />
-                <div className="suffixed">
-                  <input
-                    className="field"
-                    inputMode="decimal"
-                    aria-label="Exact percent"
-                    aria-invalid={problem?.field === "amount"}
-                    value={percentTyped}
-                    onChange={(event) => {
-                      setPercentTyped(event.target.value);
-                      clear();
-                    }}
-                  />
-                  <span aria-hidden="true">%</span>
-                </div>
-              </div>
-              <div className="mt-2">
-                <Options
-                  label="Quick percents"
-                  value={percent ?? 0}
-                  onChange={(value) => {
-                    setPercentTyped(String(value));
-                    clear();
-                  }}
-                  options={[10, 20, 30, 50].map((v) => ({ value: v, label: `${v}%` }))}
-                />
-              </div>
-              {unreadable.length > 0 ? (
-                <>
-                  <Problem>
-                    TokenShare can't read the {windowName(unit)} on {joinNames(unreadable.map((p) => p.displayName))}, so it can't share a percent of it. Share dollars instead.
-                  </Problem>
-                  <button
-                    type="button"
-                    className="btn mt-2"
-                    onClick={() => {
-                      setUnit("usd");
-                      clear();
-                    }}
-                  >
-                    Use dollars
-                  </button>
-                </>
-              ) : (
-                <p className="muted mt-2 text-[13px]">
-                  {once ? `They get this once. It doesn't refill.` : `Refills each time your ${windowName(unit)} resets.`}
-                  {picked.length > 1 && " Counted separately per tool."}
-                </p>
-              )}
+              {limits.map((limit) => (
+                <Slider key={limit.id} tool={tool} limit={limit} amount={amount} others={others} color={color} onAmount={give} />
+              ))}
+              <p className="legend" style={color}>
+                <span>
+                  <i className="key give" />
+                  Theirs
+                </span>
+                {others > 0 && (
+                  <span>
+                    <i className="key offered" />
+                    Offered to others
+                  </span>
+                )}
+                <span>
+                  <i className="key yours" />
+                  Yours
+                </span>
+                <span>
+                  <i className="key" />
+                  Used
+                </span>
+              </p>
+              <p className="muted mt-2 text-[12px]" aria-live="polite">
+                Saved as a percent of your week, and refills with it.
+                {max.by && ` Up to ${pct(max.percent)}, then your ${max.by.short} runs out.`}
+                {amount > 0 && others + amount > max.percent && " Others have offers too, so whoever gets there first uses it."}
+              </p>
             </>
           ) : (
             <>
               <div className="mt-2">
-                <Options<number | "other">
+                <Options
                   label="Dollars"
-                  value={cap}
-                  onChange={(value) => {
-                    setCap(value);
-                    clear();
-                  }}
-                  options={[...[5, 10, 15, 25, 50].map((v) => ({ value: v, label: `$${v}` })), { value: "other" as const, label: "Other" }]}
+                  value={amount}
+                  onChange={give}
+                  options={[5, 10, 15, 25, 50].map((v) => ({ value: v, label: `$${v}` }))}
                 />
               </div>
-              {cap === "other" && (
-                <input
-                  className="field mt-2"
-                  inputMode="decimal"
-                  placeholder="Dollars, like 40"
-                  aria-label="Dollars"
-                  autoFocus
-                  aria-invalid={problem?.field === "amount"}
-                  value={otherCap}
-                  onChange={(event) => {
-                    setOtherCap(event.target.value);
-                    clear();
-                  }}
-                />
-              )}
-              <p className="muted mt-2 text-[13px]">
-                Estimated at API prices, not what your plan costs you.{picked.length > 1 && " All the tools share this one amount."}
-              </p>
+              <input
+                className="field mt-2"
+                type="number"
+                min={0}
+                aria-label="Dollars"
+                placeholder="Dollars, like 40"
+                aria-invalid={problem?.field === "amount"}
+                value={amount || ""}
+                onChange={(event) => give(Number(event.target.value))}
+              />
+              <p className="muted mt-2 text-[12px]">TokenShare can't read this tool's limits, so this is in dollars, estimated at API prices.</p>
             </>
           )}
 
           <span className="label">{howLong}</span>
           <LastsPicker
             label={howLong}
-            value={lasts}
+            value={fitLasts(lasts, resets)}
             resets={resets}
             invalid={problem?.field === "lasts"}
             onChange={(value) => {
@@ -443,10 +335,7 @@ export function ShareSheet({
               clear();
             }}
           />
-          {to && ends?.kind === "after" && (
-            <p className="muted mt-2 text-[13px]">{to.everyone ? "Starts when the first of them accepts." : "Starts when they accept."}</p>
-          )}
-          {ends?.kind === "reset" && picked.length > 1 && <p className="muted mt-2 text-[13px]">Each tool stops at its own reset.</p>}
+          {to && ends?.kind === "after" && <p className="muted mt-2 text-[13px]">{to.everyone ? "Starts when the first of them accepts." : "Starts when they accept."}</p>}
 
           <button type="button" className="more" aria-expanded={more} onClick={() => setMore(!more)}>
             <ChevronRight size={15} aria-hidden="true" />
@@ -460,9 +349,9 @@ export function ShareSheet({
                 label="Stop them when you're down to"
                 value={floor}
                 onChange={setOwnFloor}
-                options={[...[20, 30, 50, 70].map((v) => ({ value: v, label: `${v}%` })), { value: 0, label: "Never" }]}
+                options={[...[20, DEFAULT_FLOOR, 50, 70].map((v) => ({ value: v, label: `${v}%` })), { value: 0, label: "Never" }]}
               />
-              {!inPlan && (
+              {!priced && (
                 <>
                   <span className="label">Refill the dollars</span>
                   <Options
@@ -504,12 +393,63 @@ export function ShareSheet({
             <button type="button" className="btn" disabled={busy || preparing} onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn solid" disabled={busy || preparing}>
+            <button type="submit" className="btn solid" disabled={busy || preparing || (!changed.length && Object.keys(had).length > 0)}>
               {submitText}
+              {to && many && ` ${changed.length} tools`}
             </button>
           </div>
         </form>
       )}
     </Sheet>
+  );
+}
+
+const BARS = 40;
+
+/** One plan limit as the quota tile draws it: theirs, offered to others, still yours, used. */
+function Slider({ tool, limit, amount, others, color, onAmount }: { tool: Tool; limit: Limit; amount: number; others: number; color: CSSProperties; onAmount: (weekly: number) => void }) {
+  const points = convert(tool, amount, "weekly", limit.id);
+  // A 5-hour budget past 100% shows as whole limits beside the slider and the remainder on it.
+  const extra = limit.id === "session" && points > 100 ? Math.ceil(points / 100 - 1e-9) - 1 : 0;
+  const shown = Math.min(100, points - extra * 100);
+  const held = useRef<number | null>(null);
+  const left = limit.left ?? 0;
+  const theirs = Math.min(convert(tool, others, "weekly", limit.id), Math.max(0, left - shown));
+  const fill = (at: number) => {
+    if (at < shown) return at < left ? "give" : "give later";
+    if (at >= left) return "";
+    return at < shown + theirs ? "offered" : "open";
+  };
+
+  return (
+    <div className="limit" style={color}>
+      <div className="limit-head">
+        <h3>{limit.name}</h3>
+        <span className="muted">{limit.left === null ? "no reading" : `${pct(left)} left`}</span>
+        <span className="limit-value num">
+          {extra > 0 && `${extra}× + `}
+          {pct(shown)}
+        </span>
+      </div>
+      <div className="strip" style={{ "--p": shown / 100 } as CSSProperties}>
+        {Array.from({ length: BARS }, (_, i) => (
+          <i key={i} className={fill(((i + 0.5) * 100) / BARS)} style={{ "--i": i } as CSSProperties} />
+        ))}
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={0.5}
+          value={shown}
+          aria-label={`${limit.name} part of this budget`}
+          aria-valuetext={`${extra ? `${extra} whole limits and ` : ""}${pct(shown)}`}
+          onPointerDown={() => (held.current = extra)}
+          onPointerUp={() => (held.current = null)}
+          onChange={(e) => onAmount(convert(tool, (held.current ?? extra) * 100 + Number(e.target.value), limit.id, "weekly"))}
+        />
+        <span className="handle" />
+      </div>
+      {limit.id === "session" && (extra > 0 || shown > left + 0.5) && <small className="muted">The faded part waits for the reset.</small>}
+    </div>
   );
 }

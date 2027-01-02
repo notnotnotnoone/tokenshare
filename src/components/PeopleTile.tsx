@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Shuffle, Users } from "lucide-react";
+import { Shuffle } from "lucide-react";
 import { chatsMean } from "../lib/chats";
 import { friendColor, joinNames, percentText, windowName, type Borrowed, type Friend } from "../lib/model";
 import { forEveryone, nextUp, offerText, outsiders, peopleIn, squadKind, squadTitle, waitingText, type Person } from "../lib/people";
 import type { DashboardSnapshot, Offer, PlanLeft, Squad, SquadChoice } from "../types";
+import { SquadFocus } from "./SquadFocus";
 import { Avatar, Menu } from "./ui";
 
 const TICKS = 12;
@@ -93,6 +94,24 @@ export function PeopleTile({
         </Menu>
       </div>
 
+      {squad && people.length > 0 ? (
+        <>
+          {data.offers.map((offer) => (
+            <OfferCard key={offer.id} offer={offer} days={data.keepChatsDays} onAnswer={onAnswer} />
+          ))}
+          <SquadFocus
+            data={data}
+            people={people}
+            rest={rest}
+            together={together}
+            choices={data.squadChoices}
+            onOpen={onOpen}
+            onOpenEveryone={() => onOpen(everyoneKey(squad))}
+            onOpenSquad={onOpenSquad}
+            onShare={(person) => onShare(squad, person ? { peerId: person.peerId!, name: person.name } : null)}
+          />
+        </>
+      ) : (
       <div ref={listRef} className={`people-list ${overflows ? "has-more" : ""}`}>
         {data.offers.map((offer) => (
           <OfferCard key={offer.id} offer={offer} days={data.keepChatsDays} onAnswer={onAnswer} />
@@ -117,7 +136,7 @@ export function PeopleTile({
               </button>
             </div>
           </div>
-        ) : !people.length ? (
+        ) : (
           <div className="people-none">
             <p className="pitch">Nobody has joined yet.</p>
             <p className="muted">Send a friend the invite. They show up here as soon as they paste it into TokenShare.</p>
@@ -127,36 +146,6 @@ export function PeopleTile({
               </button>
             </div>
           </div>
-        ) : (
-          <ul>
-            {data.squadChoices.length > 0 && <SquadRow choices={data.squadChoices} onOpen={onOpenSquad} />}
-            {people.map((person) => (
-              <PersonRow
-                key={person.key}
-                person={person}
-                onOpen={onOpen}
-                onShare={() => onShare(squad, { peerId: person.peerId!, name: person.name })}
-              />
-            ))}
-            {(people.length > 1 || together.length > 0) && (
-              <li style={friendColor("Everyone")}>
-                <span className="avatar" aria-hidden="true">
-                  <Users size={15} />
-                </span>
-                <div className="who-name">
-                  <button type="button" className="cover" onClick={() => onOpen(everyoneKey(squad))}>
-                    Everyone
-                  </button>
-                </div>
-                {people.length > 1 && (
-                  <button type="button" className="btn" aria-label="Share with everyone" onClick={() => onShare(squad, null)}>
-                    Share
-                  </button>
-                )}
-                <Lanes gives={[]} gets={together} none="One amount for all of them, first come, first served" />
-              </li>
-            )}
-          </ul>
         )}
 
         {rest.length > 0 && (
@@ -170,6 +159,7 @@ export function PeopleTile({
           </>
         )}
       </div>
+      )}
     </section>
   );
 }

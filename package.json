@@ -1,7 +1,7 @@
 {
   "name": "tokenshare",
   "productName": "TokenShare",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "private": true,
   "license": "MIT",
   "description": "Share your AI coding plans with friends, peer to peer.",

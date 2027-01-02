@@ -315,6 +315,19 @@ describe("sharing with someone in a squad", () => {
     await expect(shareWith(ana, share(squad.id, "peer-nobody"))).rejects.toThrow("aren't in that squad");
   });
 
+  it("changes what someone has when asked to replace it, keeping what they used", async () => {
+    const { people: [ana, bo], squadId } = await group("Ana", "Bo");
+    const weekly = (percent: number) => share(squadId, bo.network.id, { planShare: { window: "weekly", percent }, replace: true });
+    await shareWith(ana, weekly(20));
+    ana.store.state.issuedGrants[0].usage.planUsedPct = 5;
+    await shareWith(ana, weekly(30));
+
+    const live = ana.store.state.issuedGrants.filter((grant) => !grant.revoked);
+    expect(live).toHaveLength(1);
+    expect(live[0].policy.planShare?.percent).toBe(30);
+    expect(live[0].usage.planUsedPct).toBe(5);
+  });
+
   it("retires a permanently used-up dollar share when sharing more of the same tool to the same person", async () => {
     const { people: [ana, bo], squadId } = await group("Ana", "Bo");
     const dollarShare = (maxCostUsd: number) =>

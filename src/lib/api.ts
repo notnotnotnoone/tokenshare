@@ -98,6 +98,8 @@ export interface ShareWithInput extends ShareLimits {
   squadId: string;
   /** Someone's peer id, or null for everyone in the squad now. */
   to: string | null;
+  /** Changes what they already have on these tools, where sharing would otherwise add to it. */
+  replace?: boolean;
 }
 
 export interface AddProviderInput {

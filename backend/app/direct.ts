@@ -25,7 +25,7 @@ export async function shareWith(context: AppContext, input: ShareWithInput) {
   if (chosen.length === 0) {
     throw new Error(input.to === null ? "Add someone to the squad first." : "They aren't in that squad any more.");
   }
-  const { squadId, to: _to, ...limits } = input;
+  const { squadId, to: _to, replace, ...limits } = input;
   const name = chosen.length === 1 ? chosen[0][1].name : squad.name || "Everyone";
   const grants = buildGrants(context, { ...limits, borrowerName: name || "Friend" });
   // A length of time starts with the first yes, not while they are asleep.
@@ -52,6 +52,16 @@ export async function shareWith(context: AppContext, input: ShareWithInput) {
   const allBefore = store.state.issuedGrants;
   for (const existing of allBefore) {
     if (existing.revoked || !sameRecipient(existing) || !providers.has(existing.localProviderId)) continue;
+    if (replace) {
+      // The dialog changes what they have, so the old share goes and no second allowance is added.
+      const grant = grants.find((one) => one.localProviderId === existing.localProviderId)!;
+      const sameLimit = grant.policy.planShare?.window === existing.policy.planShare?.window;
+      // What they already used still counts, unless the old share was used up for good.
+      if (sameLimit && !isPermanentlySpent(existing, allBefore, now)) grant.usage = { ...existing.usage };
+      existing.revoked = true;
+      retired.push(existing);
+      continue;
+    }
     if (!isPermanentlySpent(existing, allBefore, now)) continue;
     for (const sibling of allBefore) {
       if (!sibling.revoked && sameCode(sibling, existing) && isPermanentlySpent(sibling, allBefore, now)) {

@@ -90,7 +90,7 @@ export const schemas = {
   share_with: z
     .object({
       input: limits
-        .extend({ squadId: z.string().min(1).max(64), to: z.string().min(1).max(64).nullable() })
+        .extend({ squadId: z.string().min(1).max(64), to: z.string().min(1).max(64).nullable(), replace: z.boolean().optional() })
         .strict(),
     })
     .strict(),

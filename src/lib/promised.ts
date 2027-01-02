@@ -3,6 +3,7 @@
 import type { CSSProperties } from "react";
 import type { DashboardSnapshot, Pace, PlanWindow, ProviderQuota, QuotaWindow } from "../types";
 import { countdown, friendColor, isRefused, joinNames, nameOf, percentLeft, percentText, planWindow, windowName } from "./model";
+import { convert, type Tool, type Window } from "./share";
 
 export interface Promised {
   name: string;
@@ -124,4 +125,17 @@ export function lastsText(pace: Pace | undefined, resetsAt: number | null, now: 
   if (pace.status === "lasts" || pace.at === null) return "Lasts until it resets at this pace";
   const early = resetsAt === null ? "" : `, ${countdown(Math.max(0, resetsAt - pace.at))} early`;
   return `At this pace it runs out ${clock(pace.at, now)}${early}`;
+}
+
+/** One share drawn on every limit: what each friend may still use, as points of that limit. */
+export function linkedPromises(data: DashboardSnapshot, providerId: string, tool: Tool, window: Window, now: number): Promised[] {
+  const people = new Map<string, number>();
+  for (const g of data.issuedGrants) {
+    const share = g.policy.planShare;
+    if (g.revoked || isRefused(g) || g.localProviderId !== providerId || !share) continue;
+    if (g.policy.expiresAt && Date.parse(g.policy.expiresAt) <= now) continue;
+    const left = share.percent - (g.usage.planUsedPct ?? 0);
+    if (left > 0) people.set(nameOf(g, data), (people.get(nameOf(g, data)) ?? 0) + convert(tool, left, share.window, window));
+  }
+  return [...people].map(([name, points]) => ({ name, color: friendColor(name), points })).sort((a, b) => b.points - a.points);
 }

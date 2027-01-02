@@ -3,6 +3,7 @@ import { compactTokens, elapsed, headline, resetText, usd, type Friend } from ".
 import type { TurnHistory } from "../lib/useDashboard";
 import type { RunningTurn } from "../types";
 import { Line } from "./ui";
+import { StopTurn } from "./StopTurn";
 
 function Ticker({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now());
@@ -33,6 +34,7 @@ export function LiveTile({
   onLending: (enabled: boolean) => void;
 }) {
   const [focus, setFocus] = useState<string | null>(null);
+  const [problem, setProblem] = useState("");
   const live = friends.filter((f) => f.session);
   const friend = live.find((f) => f.id === focus) ?? live[0];
 
@@ -120,6 +122,19 @@ export function LiveTile({
         {unit} {caption}
         {friend.everyone && `, shared with everyone`}
       </p>
+      {turn && (
+        <div className="doing">
+          <div>
+            <b className="truncate">{turn.now ?? "Working"}</b>
+            <span>
+              {turn.project && `In ${turn.project}, `}
+              {usd(turn.usd)} this turn
+            </span>
+          </div>
+          <StopTurn turnId={turn.id} stopping={turn.stopping} className="btn danger" onError={setProblem} />
+        </div>
+      )}
+      {problem && <p role="alert">{problem}</p>}
       {sizes.length ? (
         <div className="turns" role="img" aria-label={`Size of the last ${sizes.length} turns since you opened TokenShare`}>
           {Array.from({ length: 12 }, (_, i) => {
@@ -129,7 +144,7 @@ export function LiveTile({
           })}
         </div>
       ) : (
-        <p className="turns empty">Each prompt adds a bar here.</p>
+        <div className="turns" />
       )}
       <div className="reset">
         <Line label="Resets in">{resetText(friend.resetsAt, friend.windowSecs, now)}</Line>

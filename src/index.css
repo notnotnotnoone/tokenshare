@@ -2020,3 +2020,278 @@
     }
   }
 }
+
+/* Squad focus, linked share sliders, live turn and refill rows. Unlayered so they win over the reset. */
+.sq {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  margin-top: 12px;
+  overflow-y: auto;
+}
+
+.sq > * {
+  flex: none;
+}
+
+.sq-title {
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.sq-bars {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+}
+
+.sq-bars i {
+  flex: 1;
+  border-radius: 2px;
+  background: var(--dim);
+}
+
+.sq-bars i.lit {
+  background: linear-gradient(var(--a), var(--b));
+}
+
+.card .sq-bars i {
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+.card .sq-bars i.lit {
+  background: var(--ink);
+}
+
+.sq-name {
+  position: relative;
+  z-index: 1;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.away {
+  opacity: 0.6;
+}
+
+.sq-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.sq-tabs button {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  justify-items: center;
+  min-width: 0;
+  padding: 8px 4px;
+  border-radius: 12px;
+}
+
+.sq-tabs button[aria-pressed="true"] {
+  background: var(--up);
+  font-weight: 600;
+}
+
+.sq-face {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 13px;
+  background: linear-gradient(150deg, var(--a) 40%, var(--b));
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.sq-lately button {
+  display: grid;
+  grid-template-columns: 6px minmax(0, 1fr) minmax(0, 96px) 48px 56px;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 5px 0;
+  font-size: 12px;
+  text-align: left;
+}
+
+.sq-lately button:enabled:hover {
+  background: var(--up);
+}
+
+.sq-lately i {
+  width: 6px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--a);
+}
+
+.sq-lately b,
+.sq-lately button > :last-child {
+  text-align: right;
+}
+
+.sq > .sq-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.sq-yours {
+  border-radius: 14px;
+  background: var(--up);
+}
+
+.sq-block header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.sq-yours .btn {
+  background: var(--card);
+}
+
+.sq-amounts {
+  display: flex;
+  gap: 20px;
+  margin-block: auto;
+}
+
+.sq-amount {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.sq-amount b {
+  font-size: 36px;
+  line-height: 1;
+}
+
+.sq-amount .sq-bars {
+  height: 16px;
+  margin: 4px 0 2px;
+}
+
+.sq-when {
+  min-height: 1.35em;
+  font-size: 12px;
+}
+
+.sq-yours .sq-when {
+  color: var(--mu);
+}
+
+.sq-empty {
+  margin-block: auto;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.limit {
+  margin: 12px 0;
+}
+
+.limit-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.limit-head h3 {
+  font-weight: 600;
+}
+
+.limit-head .muted {
+  font-size: 12px;
+}
+
+.limit-value {
+  margin-left: auto;
+  font-size: 22px;
+  line-height: 1.1;
+}
+
+.limit .strip {
+  flex: none;
+  height: 28px;
+  margin-top: 8px;
+}
+
+.limit .strip > i.give,
+.key.give {
+  background: linear-gradient(var(--a), var(--b));
+}
+
+.limit .strip > i.later {
+  opacity: 0.4;
+}
+
+.limit .strip > i.offered,
+.key.offered {
+  background: repeating-linear-gradient(135deg, var(--mu) 0 2px, var(--dim) 2px 5px);
+}
+
+.held {
+  text-align: right;
+  font-size: 12px;
+}
+
+.doing {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.doing > div {
+  display: grid;
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.doing b {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.refill {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.refill p {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.refill .timeline-bar {
+  height: 6px;
+  padding: 0;
+  border-radius: 3px;
+}
+
+.sq-squad {
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

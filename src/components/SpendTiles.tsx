@@ -40,6 +40,7 @@ export function LentTile({ friends }: { friends: Friend[] }) {
         <h2>Used by friends</h2>
         <span className="muted">at API prices</span>
       </div>
+      <p className="muted">Since each share last refilled</p>
       <div className="mt-1 flex items-baseline justify-between gap-2">
         <span className="num total">{usd(total)}</span>
         {cap !== null && <span className="muted">of {usdShort(cap)}</span>}
@@ -80,6 +81,7 @@ function Block({ share, small }: { share: Share; small?: boolean }) {
 
 const HOUR = 3_600_000;
 
+
 export function ResetsTile({
   data,
   friends,
@@ -102,9 +104,9 @@ export function ResetsTile({
     : undefined;
 
   const upcoming = [
-    ...(own?.resetsAt ? [{ id: "you", name: "You", color: YOUR_COLOR, at: Date.parse(own.resetsAt) }] : []),
-    ...friends.filter((f) => !f.revoked && !waitingText(f)).map((f) => ({ id: f.id, name: f.name, color: f.color, at: f.resetsAt })),
-    ...borrowed.map((b) => ({ id: b.id, name: `From ${b.name}`, color: b.color, at: b.resetsAt })),
+    ...(own?.resetsAt ? [{ id: "you", name: "Your own 5-hour limit", color: YOUR_COLOR, at: Date.parse(own.resetsAt) }] : []),
+    ...friends.filter((f) => !f.revoked && !waitingText(f)).map((f) => ({ id: f.id, name: `To ${f.name} · ${f.tool}`, color: f.color, at: f.resetsAt })),
+    ...borrowed.map((b) => ({ id: b.id, name: `From ${b.name} · ${b.tool}`, color: b.color, at: b.resetsAt })),
   ]
     .filter((r): r is typeof r & { at: number } => r.at !== null && r.at > now)
     .sort((a, b) => a.at - b.at)
@@ -116,30 +118,21 @@ export function ResetsTile({
   return (
     <section className="tile" style={{ gridArea: "resets" }}>
       <div className="head">
-        <h2>Next resets</h2>
+        <h2>When limits refill</h2>
       </div>
+      {upcoming.length > 0 && <p className="muted">Time left until each is full again</p>}
       {upcoming.length ? (
         <div className="timeline">
           {upcoming.map((r) => {
             const part = (r.at - now) / scale;
             const timeText = countdown(r.at - now);
-            const label = (
-              <>
-                <span className="truncate">{r.name}</span>
-                <span className="fig">{timeText}</span>
-              </>
-            );
-            // Labels sit inside long bars and beside short ones in a full-width flex row.
-            return part >= 0.55 ? (
-              <div key={r.id} className="timeline-row" title={`${r.name}: ${timeText}`}>
-                <div className="timeline-bar" style={{ ...r.color, width: `${part * 100}%` }}>
-                  {label}
-                </div>
-              </div>
-            ) : (
-              <div key={r.id} className="timeline-row" title={`${r.name}: ${timeText}`}>
+            return (
+              <div key={r.id} className="refill" title={`${r.name}: ${timeText}`}>
+                <p>
+                  <span className="truncate">{r.name}</span>
+                  <span className="fig">{timeText}</span>
+                </p>
                 <div className="timeline-bar" style={{ ...r.color, width: `${part * 100}%` }} />
-                <span className="timeline-out">{label}</span>
               </div>
             );
           })}
